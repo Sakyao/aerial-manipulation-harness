@@ -24,6 +24,16 @@ Isaac Lab runtime. The environment variables `AMBENCH_CHECKOUT`,
 corresponding dependencies. Outputs are written under `runs/` by default,
 including the schedule, source hashes, tool events, metrics and videos.
 
+The launcher also writes `stage_dashboard.md` and `stage_results.json`.
+The reports count camera detections, masks, 3D localization, grasp candidates,
+grasp selection and execution, and the remaining workflow steps. Official
+task completion is reported alongside these outputs. To summarize a saved
+run again:
+
+```bash
+PYTHONPATH=src python3 -m ambench_harness.stage_report /absolute/path/to/eval
+```
+
 ## Execution contract
 
 The VLM gets the instruction and skill descriptions once. Its response contains

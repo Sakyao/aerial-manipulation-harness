@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from .backends import MODULES
 from .report import write_report
+from .stage_report import write_stage_report
 
 
 TASK_PROMPTS = {
@@ -367,7 +368,10 @@ def _write_snapshot(output_dir: Path, manifest: dict, episodes: list[dict]) -> N
 
 
 def _fingerprint_artifacts(output_dir: Path) -> None:
-    filenames = ("manifest.json", "eval_summary.json", "dashboard.html", "episodes.csv", "episodes.jsonl", "tool_events.jsonl")
+    filenames = (
+        "manifest.json", "eval_summary.json", "dashboard.html", "episodes.csv", "episodes.jsonl",
+        "tool_events.jsonl", "stage_dashboard.md", "stage_results.json",
+    )
     contents = "".join(f"{_sha256(output_dir / name)}  {name}\n" for name in filenames)
     (output_dir / "SHA256SUMS").write_text(contents, encoding="utf-8")
     print(contents.rstrip(), flush=True)
@@ -441,6 +445,7 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
 
     manifest["finished_at_utc"] = _utc_now()
     _write_snapshot(output_dir, manifest, episodes)
+    write_stage_report(output_dir)
     _fingerprint_artifacts(output_dir)
     if interrupted:
         return 130
