@@ -12,12 +12,16 @@ LABELS = {
     "detection": "目标检测",
     "segmentation": "目标分割",
     "localization_3d": "RGB-D 三维定位",
+    "operation_points": "操作点候选生成",
+    "operation_point_selection": "操作点选取",
     "grasp_candidates": "抓姿候选生成",
     "grasp_selection": "抓姿选取",
-    "grasp_execution": "接近、闭爪与夹持",
-    "extract": "摘取",
+    "grasp_approach": "抓取接近",
+    "grasp_execution": "抓取执行与夹持",
+    "extract": "摘取与持物撤离",
     "destination": "目的地定位",
     "place": "搬运与释放",
+    "post_release_retreat": "释放后撤离",
     "guide": "导轨定位",
     "contact": "接触",
     "push_along": "沿导轨推动",
@@ -104,15 +108,18 @@ def _visual_rows(run_dir, native, event, segmenter):
 
 def _grasp_rows(run_dir, native, event):
     if event is None:
-        return [row(stage, "not_reached") for stage in ("grasp_candidates", "grasp_selection", "grasp_execution")]
+        return [row(stage, "not_reached") for stage in
+                ("grasp_candidates", "grasp_selection", "grasp_approach", "grasp_execution")]
     traces = sorted((native / "grasp_trace").glob("*/grasps.csv"))
     total = 0
     for trace in traces:
         with trace.open(encoding="utf-8") as source:
             total += sum(bool(line.strip()) for line in source)
     detail = event.get("detail")
+    diagnostics = event.get("diagnostics", {})
+    total = diagnostics.get("candidate_count", total if traces else None)
     unavailable = event["outcome"] == "tool_unavailable"
-    if traces:
+    if total is not None:
         candidate_state = "ok" if total else "failed"
     elif detail == "no_target_depth":
         candidate_state = "not_reached"
@@ -125,14 +132,55 @@ def _grasp_rows(run_dir, native, event):
                                   "official_episode_succeeded", "episode_ended")
     selection = "ok" if picked else "unknown"
     if unavailable:
-        selection = "failed" if total else "not_reached" if traces or candidate_state != "unknown" else "unknown"
-    chosen = row("grasp_selection", selection, evidence="waypoints_issued" if picked else detail)
+        selection = "failed" if total else "not_reached" if candidate_state != "unknown" else "unknown"
+    chosen = row("grasp_selection", selection, evidence="waypoints_issued" if picked else detail,
+                 selected_grasp=diagnostics.get("selected_grasp"))
     executed = _event_row("grasp_execution", event) if picked else row("grasp_execution", "not_reached")
-    executed.update(error_m=event.get("error_m"), angle_rad=event.get("angle_rad"))
+    executed.update(error_m=event.get("error_m"), angle_rad=event.get("angle_rad"),
+                    planned_waypoints=len(event["planned_waypoints"]) if "planned_waypoints" in event else None,
+                    completed_waypoints=event.get("completed_waypoints"))
     if picked and all(event.get(field) is not None for field in ("duration_s", "blocked_start_s", "blocked_end_s")):
         executed["wall_s"] = max(0., event["duration_s"] - (event["blocked_end_s"] - event["blocked_start_s"]))
-    return [row("grasp_candidates", candidate_state, backend=event.get("backend"), candidates=total if traces else None,
-                artifacts=[p.relative_to(run_dir).as_posix() for p in traces]), chosen, executed]
+    approaching = row("grasp_approach", "unknown" if picked else "not_reached")
+    preclose = diagnostics.get("preclose_waypoints")
+    if picked and preclose is not None and event.get("completed_waypoints") is not None:
+        completed = min(event["completed_waypoints"], preclose)
+        reached = completed == preclose
+        state = "ok" if reached else executed["state"]
+        approaching = row("grasp_approach", state, completed_waypoints=completed, planned_waypoints=preclose,
+                          outcome=event["outcome"] if not reached else None,
+                          error_m=event.get("error_m") if not reached else None)
+        if not reached:
+            executed = row("grasp_execution", "not_reached")
+    candidates = row("grasp_candidates", candidate_state, backend=event.get("backend"), candidates=total,
+                     wall_s=diagnostics.get("candidate_generation_wall_s"),
+                     target_depth_samples=diagnostics.get("target_depth_samples"),
+                     artifacts=[p.relative_to(run_dir).as_posix() for p in traces])
+    return [candidates, chosen, approaching, executed]
+
+
+def _operation_point_rows(event, *, direct_pose=False):
+    stages = ("operation_points", "operation_point_selection")
+    if direct_pose:
+        return [row(stage, "not_applicable", evidence="直接生成抓姿") for stage in stages]
+    if event is None:
+        return [row(stage, "not_reached") for stage in stages]
+    point = event.get("diagnostics", {}).get("selected_operation_point")
+    if point is not None:
+        return [row("operation_points", "not_applicable", evidence="使用单个测得的几何参考点"),
+                row("operation_point_selection", "ok", **point)]
+    return [row(stage, "unknown") for stage in stages]
+
+
+def _retreat_row(event, detach):
+    if not detach:
+        return row("extract", "not_applicable", evidence="detach=false")
+    result = _event_row("extract", event)
+    if event and "withdrawal" in event:
+        withdrawal = event["withdrawal"]
+        result.update(withdrawal_summary={k: v for k, v in withdrawal.items() if k != "samples"},
+                      samples=len(withdrawal["samples"]), artifacts=["tool_events.jsonl"])
+    return result
 
 
 def _per_episode(run_dir, episode, events, methods):
@@ -151,15 +199,20 @@ def _per_episode(run_dir, episode, events, methods):
     if skill:
         stages.extend(_visual_rows(run_dir, native, tools.get(("locate", "object")), methods.get("segment")))
     if skill == "acquire_and_place":
-        stages.extend(_grasp_rows(run_dir, native, tools.get(("grasp", None))))
-        stages.append(_event_row("extract", tools.get(("extract", None))) if args.get("detach") is True
-                      else row("extract", "not_applicable", evidence="detach=false"))
+        grasp = tools.get(("grasp", None))
+        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp") == "gpd"))
+        stages.extend(_grasp_rows(run_dir, native, grasp))
+        stages.append(_retreat_row(tools.get(("extract", None)), args.get("detach") is True))
         stages.extend((_event_row("destination", tools.get(("locate", "destination"))),
                        _event_row("place", tools.get(("place", None)))))
+        if methods.get("place", "native") == "native":
+            stages.append(row("post_release_retreat", "not_applicable", evidence="原生 place 在释放后结束"))
     elif skill == "contact_manipulation":
+        contact = tools.get(("contact", None))
+        stages.extend(_operation_point_rows(contact))
         stages.append(_event_row("guide", tools.get(("locate", "guide"))) if args.get("motion") == "slide"
                       else row("guide", "not_applicable"))
-        stages.append(_event_row("contact", tools.get(("contact", None))))
+        stages.append(_event_row("contact", contact))
         if args.get("motion") == "slide":
             stages.append(_event_row("push_along", tools.get(("push_along", None))))
     official_state = "unknown" if episode["status"] == "infra_error" else "ok" if episode["success"] else "failed"
@@ -185,6 +238,17 @@ def _details(item):
     if item.get("point_m") is not None:
         point = ", ".join(f"{value:.3f}" for value in item["point_m"])
         details.append(f"三维点 `[{point}] m`")
+    if point := item.get("point_local_m"):
+        details.append("参考点 `[" + ", ".join(f"{value:.3f}" for value in point) + "] m`")
+    if grasp := item.get("selected_grasp"):
+        details.append(f"候选第 {grasp['detector_rank']} 名，分数 {grasp['score']:.3f}，"
+                       f"预测夹宽 {grasp['predicted_width_m']:.3f} m")
+    if item.get("completed_waypoints") is not None:
+        details.append(f"完成路点 {item['completed_waypoints']}/{item['planned_waypoints']}")
+    if withdrawal := item.get("withdrawal_summary"):
+        reached = "到位" if withdrawal["goal_reached"] else "未到位"
+        details.append(f"{reached}，实测路长 {withdrawal['measured_path_length_m']:.3f} m，"
+                       f"仿真用时 {withdrawal['sim_duration_s']:.3f} s，{item['samples']} 个采样点")
     for path in item.get("artifacts", []):
         details.append(f"[记录]({path})")
     if item.get("subtasks"):

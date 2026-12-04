@@ -40,6 +40,14 @@ def target_landmark(args: dict, context: ToolContext) -> Landmark:
 
 
 def _plan_native(tool: str, args: dict, context: ToolContext) -> list[Step]:
+    if tool in ("contact", "place"):
+        target = landmark(context.landmarks, args.get("target"))
+        if target is not None:
+            context.diagnostics["selected_operation_point"] = {
+                "source": "measured_landmark",
+                "camera": target.camera,
+                "point_local_m": target.point.tolist(),
+            }
     return plan_motion(
         tool, args, context.observation, context.landmarks, context.gripper, context.jaw
     )

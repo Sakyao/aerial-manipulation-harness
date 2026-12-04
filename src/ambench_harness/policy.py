@@ -1,7 +1,7 @@
 """Run a single VLM-selected skill with fail-fast tool execution."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 
 import numpy as np
@@ -24,6 +24,9 @@ class Motion:
     steps: deque
     started: float
     prepared: float
+    diagnostics: dict
+    planned_waypoints: list
+    withdrawal_samples: list = field(default_factory=list)
     elapsed: float = 0.
     settled: float = 0.
     deadline: float = 0.
@@ -80,9 +83,12 @@ class HarnessPolicy:
             steps = self.registry.plan(stage.tool, backend, stage.args, context)
         except ToolUnavailable as error:
             self.failure = "tool_unavailable"
-            self._record(stage, backend, self.failure, started, detail=str(error))
+            self._record(stage, backend, self.failure, started, detail=str(error), diagnostics=context.diagnostics)
             return self.command
-        self.motion = Motion(backend, deque(steps), started, monotonic())
+        self.motion = Motion(backend, deque(steps), started, monotonic(), context.diagnostics,
+                             [step.goal.tolist() for step in steps])
+        if stage.tool == "extract":
+            self._sample_withdrawal(observation)
         self._begin_step()
         return self.command
 
@@ -137,6 +143,8 @@ class HarnessPolicy:
         motion = self.motion
         step = motion.steps[0]
         stage = self.stages[self.index]
+        if stage.tool == "extract":
+            self._sample_withdrawal(observation)
         previous_jaw = self.command[-1]
         self.command = motion_action(self.command, step.goal, step.speed * self.dt, 1.5 * self.dt)
         error = np.linalg.norm(observation.pose[:3] - step.goal[:3])
@@ -178,7 +186,26 @@ class HarnessPolicy:
 
     def _end_motion(self, outcome, **detail):
         motion, self.motion = self.motion, None
-        self._record(self.stages[self.index], motion.backend, outcome, motion.started, motion.prepared, **detail)
+        if motion.withdrawal_samples:
+            positions = np.asarray([sample["pose_local"][:3] for sample in motion.withdrawal_samples])
+            detail["withdrawal"] = {
+                "samples": motion.withdrawal_samples,
+                "measured_path_length_m": float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum()),
+                "sim_duration_s": motion.withdrawal_samples[-1]["sim_s"] - motion.withdrawal_samples[0]["sim_s"],
+                "goal_reached": not motion.steps,
+            }
+        self._record(self.stages[self.index], motion.backend, outcome, motion.started, motion.prepared,
+                     diagnostics=motion.diagnostics, planned_waypoints=motion.planned_waypoints,
+                     completed_waypoints=len(motion.planned_waypoints) - len(motion.steps), **detail)
+
+    def _sample_withdrawal(self, observation):
+        if np.isfinite(observation.pose).all():
+            width = observation.jaw_width
+            self.motion.withdrawal_samples.append({
+                "sim_s": self.tick * self.dt,
+                "pose_local": observation.pose.tolist(),
+                "jaw_width_m": float(width) if np.isfinite(width) else None,
+            })
 
     def close(self, outcome):
         if self.motion is not None:

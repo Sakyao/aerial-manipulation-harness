@@ -27,7 +27,11 @@ including the schedule, source hashes, tool events, metrics and videos.
 The launcher also writes `stage_dashboard.md` and `stage_results.json`.
 The reports count camera detections, masks, 3D localization, grasp candidates,
 grasp selection and execution, and the remaining workflow steps. Official
-task completion is reported alongside these outputs. To summarize a saved
+task completion is reported alongside these outputs. Tool events record the
+selected GPD pose, commanded waypoints, waypoint completion, and measured
+end-effector samples during extraction. A native contact uses the measured
+landmark as its reference point. A GPD action directly proposes a pose.
+Native placement ends with release. To summarize a saved
 run again:
 
 ```bash

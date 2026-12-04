@@ -1,14 +1,16 @@
 import unittest
 from time import monotonic
+from unittest.mock import patch
 
 import numpy as np
 
 from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
+from ambench_harness.backends.grasp import Gpd
 from ambench_harness.policy import HarnessPolicy
 from ambench_harness.skills import bind_skill
 from ambench_harness.tools import Step, ToolContext, make_builtin_registry
-from ambench_harness.tools.contracts import GripperGeometry, Observation
+from ambench_harness.tools.contracts import GripperGeometry, Observation, TargetObservation
 
 
 class Planner:
@@ -48,6 +50,44 @@ class CleanPipelineTest(unittest.TestCase):
             np.testing.assert_array_equal(received.goal, native.goal)
             self.assertEqual((received.speed, received.tolerance, received.hold_seconds),
                              (native.speed, native.tolerance, native.hold_seconds))
+
+    def test_gpd_records_the_compatible_pose_that_is_actually_used(self):
+        landmark = measure(self.view, [8, 8, 24, 24], "front")
+        mask = np.ones_like(self.view.depth, dtype=bool)
+        context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
+                              1., False, {"object": TargetObservation(self.view, mask)})
+        adapter = object.__new__(Gpd)
+        frames = np.array([np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.9, 0.2],
+                           np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.6, 0.05]])
+        with patch.object(adapter, "detect", return_value=frames):
+            steps = adapter.plan({"target": "object"}, context)
+        self.assertEqual(context.diagnostics["candidate_count"], 2)
+        self.assertEqual(context.diagnostics["selected_grasp"]["detector_rank"], 2)
+        self.assertEqual(context.diagnostics["selected_grasp"]["ee_goal_local"], steps[-1].goal.tolist())
+        self.assertEqual(context.diagnostics["preclose_waypoints"], len(steps) - 1)
+
+    def test_native_extraction_records_trajectory_and_arrival(self):
+        registry = make_builtin_registry()
+        landmark = measure(self.view, [8, 8, 24, 24], "front")
+        policy = HarnessPolicy(Planner(), registry, {}, "Detach the part", self.gripper,
+                               self.initial, 0.05, monotonic())
+        policy.skill = "acquire_and_place"
+        policy.stages = bind_skill(policy.skill, {"target": "part", "destination": "tray", "detach": True})
+        policy.index = 2
+        policy.landmarks["object"] = landmark
+        policy.holding = True
+        policy.command[-1] = -1.
+        for _ in range(80):
+            if policy.index != 2 or policy.failure:
+                break
+            policy.action(Observation(policy.command.copy(), 0.05), {"front": self.view})
+        self.assertIsNone(policy.failure)
+        event = policy.events[-1]
+        self.assertEqual(event["tool"], "extract")
+        self.assertEqual(event["completed_waypoints"], 1)
+        self.assertTrue(event["withdrawal"]["goal_reached"])
+        self.assertGreater(len(event["withdrawal"]["samples"]), 1)
+        self.assertAlmostEqual(event["withdrawal"]["measured_path_length_m"], 0.12, places=2)
 
     def test_grasp_and_place_failure_each_stop_after_one_execution(self):
         for frozen_stage in ("grasp", "place"):

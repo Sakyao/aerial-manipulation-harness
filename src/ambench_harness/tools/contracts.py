@@ -37,6 +37,7 @@ class ToolContext:
     jaw: float
     holding: bool
     target_observations: dict[str, TargetObservation] = field(default_factory=dict)
+    diagnostics: dict[str, object] = field(default_factory=dict)
 
 
 Planner = Callable[[dict, ToolContext], Iterable[Step]]
