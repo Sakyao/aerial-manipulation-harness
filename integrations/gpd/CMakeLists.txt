@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(ambench_gpd LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(GPD_SOURCE "" CACHE PATH "Checkout of atenpas/gpd")
+if(NOT EXISTS "${GPD_SOURCE}/include/gpd/grasp_detector.h")
+  message(FATAL_ERROR "Set GPD_SOURCE to the upstream atenpas/gpd checkout")
+endif()
+find_package(Eigen3 CONFIG REQUIRED)
+get_target_property(EIGEN3_INCLUDE_DIR Eigen3::Eigen INTERFACE_INCLUDE_DIRECTORIES)
+find_package(PCL 1.9 REQUIRED)
+find_package(OpenCV REQUIRED)
+# Capture GPD's generated classifier headers and link its unchanged detector.
+add_subdirectory("${GPD_SOURCE}" gpd)
+# Match the alignment of generic prebuilt PCL libraries. The upstream
+# project hard-codes AVX and LTO flags in its directory.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  get_property(GPD_TARGETS DIRECTORY "${GPD_SOURCE}" PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(target IN LISTS GPD_TARGETS)
+    target_compile_options(${target} PRIVATE -mno-avx -mno-avx2 -mno-fma -fno-lto)
+    target_link_options(${target} PRIVATE -fno-lto)
+  endforeach()
+endif()
+add_executable(ambench-gpd grasp_csv.cpp)
+target_include_directories(ambench-gpd PRIVATE "${GPD_SOURCE}/include" "${CMAKE_CURRENT_BINARY_DIR}/gpd"
+                           ${PCL_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(ambench-gpd PRIVATE gpd_grasp_detector Eigen3::Eigen ${PCL_LIBRARIES} ${OpenCV_LIBS})

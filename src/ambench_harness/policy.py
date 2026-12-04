@@ -1,0 +1,185 @@
+"""Run a single VLM-selected skill with fail-fast tool execution."""
+
+from collections import deque
+from dataclasses import dataclass
+from time import monotonic
+
+import numpy as np
+from PIL import Image
+from ambench_learn.policies.vlm_tools.skills import motion_action, orientation_error
+
+from .images import encode_jpeg
+from .skills import SKILL_DESCRIPTIONS, bind_skill
+from .tools import ToolContext, ToolUnavailable
+from .tools.locate import locate
+from .vlm import VlmError
+
+
+_LANGUAGE_FRAME = encode_jpeg(Image.new("RGB", (128, 128), (125, 125, 125)))
+
+
+@dataclass
+class Motion:
+    backend: str
+    steps: deque
+    started: float
+    prepared: float
+    elapsed: float = 0.
+    settled: float = 0.
+    deadline: float = 0.
+
+
+class HarnessPolicy:
+    def __init__(self, client, registry, methods, instruction, gripper, action, dt, started, *,
+                 perception_trace=None):
+        self.client = client
+        self.registry = registry
+        self.methods = methods
+        self.instruction = instruction
+        self.gripper = gripper
+        self.command = action.copy()
+        self.dt = dt
+        self.started = started
+        self.trace = perception_trace
+        self.skill = None
+        self.stages = ()
+        self.index = 0
+        self.landmarks = {}
+        self.target_observations = {}
+        self.holding = False
+        self.motion = None
+        self.events = []
+        self.failure = None
+        self.finished = False
+        self.tick = 0
+
+    def action(self, observation, views):
+        self.tick += 1
+        if self.failure or self.finished:
+            return self.command
+        if self.skill is None:
+            self._select_skill()
+            return self.command
+        if self.motion is not None:
+            self._execute(observation)
+            return self.command
+        if self.index == len(self.stages):
+            self.finished = True
+            return self.command
+        stage = self.stages[self.index]
+        started = monotonic()
+        if stage.tool == "locate":
+            if views or self.tick >= 20:
+                self._locate(stage, views, started)
+            return self.command
+
+        backend = self.methods.get(stage.tool, "native")
+        context = ToolContext(observation, self.landmarks, views, self.gripper,
+                              float(self.command[-1]), self.holding, self.target_observations)
+        try:
+            steps = self.registry.plan(stage.tool, backend, stage.args, context)
+        except ToolUnavailable as error:
+            self.failure = "tool_unavailable"
+            self._record(stage, backend, self.failure, started, detail=str(error))
+            return self.command
+        self.motion = Motion(backend, deque(steps), started, monotonic())
+        self._begin_step()
+        return self.command
+
+    def _locate(self, stage, views, started):
+        backend = self.methods["locate"]
+        selected, proposals = locate(self.registry, stage.args, views, backend, self.methods["segment"], self.trace)
+        if selected is None:
+            self.failure = "target_or_geometry_unconfirmed"
+            self._record(stage, backend, self.failure, started, proposals=proposals)
+            return
+        name = stage.args["name"]
+        self.landmarks[name] = selected.landmark
+        self.target_observations[name] = selected.observation
+        self._record(stage, backend, "ok", started, proposals=proposals, camera=selected.landmark.camera,
+                     box=list(selected.landmark.box), point_m=selected.landmark.point.tolist())
+        self.index += 1
+
+    def _select_skill(self):
+        started = monotonic()
+        try:
+            call, event = self.client.decide(
+                {"instruction": self.instruction, "tools": SKILL_DESCRIPTIONS},
+                {"instruction": _LANGUAGE_FRAME}, "select_skill",
+            )
+        except VlmError as error:
+            self.events.append({"stage": "select_skill", **error.event})
+            self.failure = "invalid_skill_call"
+            return
+        self.events.append({**event, "stage": "select_skill",
+                            "blocked_start_s": started - self.started, "blocked_end_s": monotonic() - self.started})
+        if call["tool"] == "unsupported":
+            self.failure = "unsupported_workflow"
+        else:
+            try:
+                self.stages = bind_skill(call["tool"], call["args"])
+            except (KeyError, ValueError):
+                self.failure = "invalid_skill_call"
+            else:
+                self.skill = call["tool"]
+        self.events.append({"kind": "transition", "stage": "select_skill", "skill": self.skill,
+                            "outcome": self.failure or "ok", "args": call["args"]})
+
+    def _begin_step(self):
+        motion = self.motion
+        step = motion.steps[0]
+        distance = np.linalg.norm(step.goal[:3] - self.command[:3])
+        angle = orientation_error(self.command[3:7], step.goal[3:7])
+        motion.deadline = 2.3 + 2 * distance / step.speed + angle
+        motion.elapsed = motion.settled = 0.
+
+    def _execute(self, observation):
+        motion = self.motion
+        step = motion.steps[0]
+        stage = self.stages[self.index]
+        previous_jaw = self.command[-1]
+        self.command = motion_action(self.command, step.goal, step.speed * self.dt, 1.5 * self.dt)
+        error = np.linalg.norm(observation.pose[:3] - step.goal[:3])
+        angle = orientation_error(observation.pose[3:7], step.goal[3:7])
+        reached = np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= 0.20
+        motion.settled = motion.settled + self.dt if reached else 0.
+        motion.elapsed += self.dt
+        if not reached or motion.settled < step.hold_seconds:
+            if motion.elapsed > motion.deadline:
+                self.failure = "motion_unreached"
+                self.command = observation.pose.copy()
+                self.command[-1] = previous_jaw
+                self._end_motion(self.failure, error_m=float(error), angle_rad=float(angle))
+            return
+        motion.steps.popleft()
+        if motion.steps:
+            self._begin_step()
+            return
+        if stage.tool in ("grasp", "extract"):
+            width = observation.jaw_width
+            self.holding = self.gripper.closed_width + 0.004 < width < self.gripper.open_width - 0.004
+            if not self.holding:
+                self.failure = "grasp_unconfirmed" if stage.tool == "grasp" else "grip_lost"
+        elif stage.tool == "place":
+            self.holding = False
+        self._end_motion(self.failure or "ok", jaw_width_m=float(observation.jaw_width))
+        if not self.failure:
+            self.index += 1
+
+    def _record(self, stage, backend, outcome, started, prepared=None, **detail):
+        now = monotonic()
+        self.events.append({
+            "kind": "tool", "stage": stage.tool, "tool": stage.tool, "stage_index": self.index,
+            "skill": self.skill, "backend": backend, "args": stage.args, "outcome": outcome,
+            "duration_s": now - started, "blocked_start_s": started - self.started,
+            "blocked_end_s": (prepared if prepared is not None else now) - self.started,
+            "sim_seconds": self.tick * self.dt, **detail,
+        })
+
+    def _end_motion(self, outcome, **detail):
+        motion, self.motion = self.motion, None
+        self._record(self.stages[self.index], motion.backend, outcome, motion.started, motion.prepared, **detail)
+
+    def close(self, outcome):
+        if self.motion is not None:
+            self._end_motion(outcome)

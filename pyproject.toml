@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ambench-harness-clean"
+version = "0.1.0"
+description = "Composable VLM policies and full-episode evaluation for AM-Bench"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6"]
+
+[project.optional-dependencies]
+video = ["imageio-ffmpeg>=0.4.9"]
+
+[project.scripts]
+ambench-harness = "ambench_harness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"ambench_harness.skills" = ["*/SKILL.md", "*/workflow.yaml"]

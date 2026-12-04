@@ -1,0 +1,38 @@
+inputs:
+  target:
+    type: visual_label
+  motion:
+    type: choice
+    choices: [press, slide]
+    error: contact manipulation requires motion press or slide
+  direction:
+    type: choice
+    choices: [left, right, up, down]
+    when: {motion: slide}
+    error: slide requires an image direction
+  guide:
+    type: visual_label
+    when: {motion: slide}
+
+stages:
+  - when: {motion: press}
+    tool: locate
+    args: {name: object, target: "{target}"}
+  - when: {motion: press}
+    tool: contact
+    args: {target: object}
+
+  - when: {motion: slide}
+    tool: locate
+    args: {name: guide, target: "{guide}"}
+  - when: {motion: slide}
+    tool: locate
+    args:
+      name: object
+      target: "{target}"
+  - when: {motion: slide}
+    tool: contact
+    args: {target: object}
+  - when: {motion: slide}
+    tool: push_along
+    args: {guide: guide, direction: "{direction}"}

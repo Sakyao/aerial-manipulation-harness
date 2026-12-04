@@ -1,0 +1,8 @@
+diff --git a/include/gpd/util/cloud.h b/include/gpd/util/cloud.h
+--- a/include/gpd/util/cloud.h
++++ b/include/gpd/util/cloud.h
+@@ -112,3 +112,3 @@
+      */
+-    bool operator()(const Eigen::Vector4i &a, const Eigen::Vector4i &b) {
++    bool operator()(const Eigen::Vector4i &a, const Eigen::Vector4i &b) const {
+       for (int i = 0; i < a.size() - 1; i++) {

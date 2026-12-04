@@ -1,0 +1,21 @@
+inputs:
+  target:
+    type: visual_label
+  destination:
+    type: visual_label
+  detach:
+    type: boolean
+    default: false
+
+stages:
+  - tool: locate
+    args: {name: object, target: "{target}"}
+  - tool: grasp
+    args: {target: object}
+  - when: {detach: true}
+    tool: extract
+    args: {target: object}
+  - tool: locate
+    args: {name: destination, target: "{destination}"}
+  - tool: place
+    args: {target: destination}
