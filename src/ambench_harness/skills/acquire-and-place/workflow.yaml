@@ -6,6 +6,9 @@ inputs:
   detach:
     type: boolean
     default: false
+  retreat_after_release:
+    type: boolean
+    default: false
 
 stages:
   - tool: locate
@@ -18,4 +21,7 @@ stages:
   - tool: locate
     args: {name: destination, target: "{destination}"}
   - tool: place
+    args: {target: destination}
+  - when: {retreat_after_release: true}
+    tool: retreat
     args: {target: destination}

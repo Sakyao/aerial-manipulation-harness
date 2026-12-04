@@ -1,0 +1,50 @@
+{
+  "tasks": [
+    "manipulation_room__place_the_green_cube_in_the_bowl"
+  ],
+  "seeds": [
+    0
+  ],
+  "env_profile": "FAHexa-Abs-MPC",
+  "disturbance": false,
+  "policy_hz": 10,
+  "video_cameras": [
+    "scene_camera"
+  ],
+  "perception_trace": true,
+  "vlm": {
+    "backend": "native",
+    "url": "http://127.0.0.1:8033",
+    "model": "Qwen3-VL-8B-Instruct",
+    "timeout_s": 45
+  },
+  "methods": {
+    "locate": "grounding_dino",
+    "segment": "sam2",
+    "grasp": "gpd",
+    "extract": "native",
+    "place": "native"
+  },
+  "backends": {
+    "grounding_dino": {
+      "model": "IDEA-Research/grounding-dino-tiny",
+      "local_model": "../../../models/ambench/grounding-dino-tiny"
+    },
+    "sam2": {
+      "model": "facebook/sam2.1-hiera-tiny",
+      "local_model": "../../../models/ambench/sam2.1-hiera-tiny"
+    },
+    "gpd": {
+      "executable": "../external/gpd-build/ambench-gpd",
+      "config": "../external/gpd/cfg/eigen_params.cfg",
+      "cwd": "../external/gpd/cfg",
+      "trace": true
+    }
+  },
+  "benchmark": "air_vla",
+  "worker_timeout_s": 1200,
+  "air_vla": {
+    "robot": "airvla",
+    "duration_s": 60
+  }
+}

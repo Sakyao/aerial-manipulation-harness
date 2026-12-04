@@ -14,7 +14,7 @@ from pathlib import Path
 _STATUSES = ("success", "timeout", "policy_failed", "infra_error")
 _TIMING_FIELDS = ("startup_seconds", "sim_seconds", "wall_seconds")
 _CSV_FIELDS = (
-    "task", "env_id", "seed", "status", "success", "official_subtasks",
+    "benchmark", "task", "env_id", "seed", "seed_semantics", "success_protocol", "status", "success", "official_subtasks",
     *_TIMING_FIELDS, "vlm_calls", "tool_calls", "vlm_input_tokens",
     "vlm_output_tokens", "vlm_calls_missing_tokens", "blocked_union_seconds",
     "last_reported_stage", "reason", "error",
@@ -90,9 +90,12 @@ def _episode_row(episode: dict) -> dict:
     inputs = [_measurement(call.get("input_tokens")) for call in calls]
     outputs = [_measurement(call.get("output_tokens")) for call in calls]
     return {
+        "benchmark": episode.get("benchmark", "ambench"),
         "task": episode["task"],
         "env_id": episode.get("env_id"),
         "seed": episode.get("seed"),
+        "seed_semantics": episode.get("seed_semantics", "simulation_seed"),
+        "success_protocol": episode.get("success_protocol"),
         "status": episode["status"],
         "success": episode["success"],
         "official_subtasks": episode.get("official_subtasks", {}),
@@ -226,6 +229,8 @@ def _value(value: object) -> str:
 
 def _dashboard(summary: dict, rows: list[dict]) -> str:
     overall = summary["overall"]
+    benchmark = "AIR-VLA" if summary["manifest"].get("benchmark") == "air_vla" else "AM-Bench"
+    trial_label = "重复编号" if benchmark == "AIR-VLA" else "种子"
     outcome_rows = []
     tasks = [("所有任务", overall), *summary["by_task"].items()]
     for name, stats in tasks:
@@ -281,7 +286,7 @@ def _dashboard(summary: dict, rows: list[dict]) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AM-Bench 评测看板</title>
+  <title>{benchmark} 评测看板</title>
   <style>
     body {{ color: #17253b; background: #f5f7fa; margin: 0; font: 16px/1.6 system-ui, sans-serif; }}
     main {{ max-width: 1160px; padding: 28px 24px 48px; margin: auto; }}
@@ -298,8 +303,8 @@ def _dashboard(summary: dict, rows: list[dict]) -> str:
 </head>
 <body>
 <main>
-  <h1>AM-Bench 评测看板</h1>
-  <p class="downloads"><a href="eval_summary.json">汇总 JSON</a><a href="episodes.csv">逐回合 CSV</a></p>
+  <h1>{benchmark} 评测看板</h1>
+  <p class="downloads"><a href="eval_summary.json">汇总 JSON</a><a href="episodes.csv">逐回合 CSV</a><a href="stage_dashboard.md">阶段记录</a></p>
   <section>
     <h2>任务结果</h2>
     <p>计分回合包括成功、超时和策略失败。基础设施异常单列，并计入总尝试数。</p>
@@ -328,7 +333,7 @@ def _dashboard(summary: dict, rows: list[dict]) -> str:
     <h2>失败与异常</h2>
     <p>末次记录阶段表示最近的有阶段标签的事件。</p>
     {_table(("状态", "末次记录阶段", "原因", "回合数"), failure_rows) if failure_rows else "<p>当前汇总没有失败或异常记录。</p>"}
-    {f'<h3>逐回合记录</h3>{_table(("任务", "种子", "状态", "末次记录阶段", "原因"), unsuccessful)}' if unsuccessful else ""}
+    {f'<h3>逐回合记录</h3>{_table(("任务", trial_label, "状态", "末次记录阶段", "原因"), unsuccessful)}' if unsuccessful else ""}
   </section>
 </main>
 </body>

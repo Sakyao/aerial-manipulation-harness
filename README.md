@@ -1,9 +1,35 @@
-# AM-Bench Harness Clean
+# Aerial Manipulation Harness
 
 A standalone harness source repository for evaluating Grounding DINO, SAM2 and
 upstream GPD. The AM-Bench environment, scoring, MPC and robot model come from
 the AM-Bench checkout. Model weights, meshes and native dependencies live outside
 this repository.
+
+## AIR-VLA backend
+
+```bash
+./scripts/evaluate.sh --benchmark air-vla --dry-run
+./scripts/evaluate.sh --benchmark air-vla --model Qwen3-VL-8B-Instruct
+./scripts/evaluate.sh --benchmark air-vla --all-tasks --dry-run
+```
+
+Both benchmarks use the same VLM, Skill catalogue, RGB-D tools, and reports.
+The AIR-VLA runner uses the local whole-body MPC adaptation and calls its
+sensor-only `--policy` API at the native 10 Hz callback. It supplies world xyz,
+WXYZ tool orientation, and gripper scalar. The original AIR-VLA paper instead
+uses four UAV movement values, seven arm joint targets, and one gripper command.
+
+Set `AIRVLA_ROOT`, `AIRVLA_PYTHON` or `AIRVLA_ACADOS_DIR` to override the
+server defaults. The launcher uses the AM-Bench Python environment for the VLM
+service and scheduler and the separate Isaac Lab 3 environment for AIR-VLA.
+`--robot airvla|amg` selects the local robot profile. `--duration` sets the
+episode budget in simulation seconds. AIR-VLA `--seeds` are repeat labels with
+the native fixed layout, which the manifest records. The default run is one
+single-object placement with the Panda profile. `--all-tasks` schedules all
+30 AIR-VLA instructions; the present Skill catalogue covers single-object
+placement and simple contact instructions. AIR-VLA requires clearance after
+release, so this backend enables a shared vertical retreat stage. The native
+physical judge determines success, and the legacy score is retained separately.
 
 ## Run
 

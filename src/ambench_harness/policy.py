@@ -34,7 +34,7 @@ class Motion:
 
 class HarnessPolicy:
     def __init__(self, client, registry, methods, instruction, gripper, action, dt, started, *,
-                 perception_trace=None):
+                 perception_trace=None, retreat_after_release=False):
         self.client = client
         self.registry = registry
         self.methods = methods
@@ -44,6 +44,7 @@ class HarnessPolicy:
         self.dt = dt
         self.started = started
         self.trace = perception_trace
+        self.retreat_after_release = retreat_after_release
         self.skill = None
         self.stages = ()
         self.index = 0
@@ -87,7 +88,7 @@ class HarnessPolicy:
             return self.command
         self.motion = Motion(backend, deque(steps), started, monotonic(), context.diagnostics,
                              [step.goal.tolist() for step in steps])
-        if stage.tool == "extract":
+        if stage.tool in ("extract", "retreat"):
             self._sample_withdrawal(observation)
         self._begin_step()
         return self.command
@@ -123,7 +124,7 @@ class HarnessPolicy:
             self.failure = "unsupported_workflow"
         else:
             try:
-                self.stages = bind_skill(call["tool"], call["args"])
+                self.stages = bind_skill(call["tool"], {**call["args"], "retreat_after_release": self.retreat_after_release})
             except (KeyError, ValueError):
                 self.failure = "invalid_skill_call"
             else:
@@ -143,7 +144,7 @@ class HarnessPolicy:
         motion = self.motion
         step = motion.steps[0]
         stage = self.stages[self.index]
-        if stage.tool == "extract":
+        if stage.tool in ("extract", "retreat"):
             self._sample_withdrawal(observation)
         previous_jaw = self.command[-1]
         self.command = motion_action(self.command, step.goal, step.speed * self.dt, 1.5 * self.dt)

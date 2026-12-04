@@ -1,0 +1,98 @@
+"""Run one native AIR-VLA episode and normalize its result for the shared dashboard."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from time import monotonic
+import traceback
+
+
+def normalize_result(request, native, harness, elapsed, code):
+    success = native.get("success") is True
+    if code:
+        status = "infra_error"
+    elif success:
+        status = "success"
+    elif harness.get("failure"):
+        status = "policy_failed"
+    else:
+        status = "timeout"
+    physical = native.get("physical_verification", {})
+    subtasks = physical.get("subtasks_done", [])
+    output = Path(request["output_dir"])
+    video = native.get("video")
+    return {
+        **{key: request[key] for key in ("task", "env_id", "seed", "benchmark", "seed_semantics")},
+        "status": status,
+        "success": status == "success",
+        "reason": harness.get("failure") if status == "policy_failed" else native.get("execution_reason"),
+        "official_subtasks": {f"subtask_{i}": done for i, done in enumerate(subtasks, 1)},
+        "official_progress": physical,
+        "success_protocol": native.get("success_protocol"),
+        "legacy_success": native.get("legacy_success"),
+        "legacy_scores": native.get("legacy_scores"),
+        "sim_seconds": native.get("simulation_seconds"),
+        "wall_seconds": elapsed,
+        "startup_seconds": None,
+        "events": harness.get("events", []),
+        "skill": harness.get("skill"),
+        "native_dir": str(output),
+        "videos": {"scene_camera": str(output / video)} if video else {},
+        "environment": {key: native.get(key) for key in ("robot", "scene", "control", "action_semantics",
+                                                          "control_revision", "episode_budget_seconds")},
+    }
+
+
+def _run(request_path, request):
+    options = request["config"]["air_vla"]
+    root = Path(options["root"])
+    reldir = Path(request["output_dir"])
+    for entry in (root / "scripts", root / "third_party/amg"):
+        sys.path.insert(0, str(entry))
+    os.environ["AIRVLA_HARNESS_REQUEST"] = str(request_path)
+    os.environ.setdefault("AIRVLA_MPC_CACHE", str(Path.home() / ".cache/ambench-harness/airvla-mpc"))
+    os.environ["OMNI_KIT_ACCEPT_EULA"] = "YES"
+    os.environ["ACADOS_SOURCE_DIR"] = options["acados"]
+    # The launcher sets this before this Python interpreter starts.
+    from run_amg import main as run_native
+
+    command = ["--robot", options["robot"], "--scene", request["scene"],
+               "--tasks-json", options["task_file"], "--task-index", str(request["task_index"]),
+               "--policy", "ambench_harness.airvla_policy:make_policy",
+               "--device", request["config"]["device"], "--duration", str(options["duration_s"]),
+               "--output", str(reldir)]
+    if request["config"]["video_cameras"]:
+        command.append("--video")
+    started = monotonic()
+    code = run_native(command)
+    elapsed = monotonic() - started
+    native = json.loads((reldir / "result.json").read_text())
+    events = reldir / "harness_events.json"
+    harness = json.loads(events.read_text()) if events.is_file() else {}
+    return normalize_result(request, native, harness, elapsed, code)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--request", type=Path, required=True)
+    path = parser.parse_args().request.resolve()
+    request = json.loads(path.read_text())
+    try:
+        result = _run(path, request)
+    except Exception as error:
+        traceback.print_exc()
+        result = {
+            **{key: request[key] for key in ("task", "env_id", "seed", "benchmark", "seed_semantics")},
+            "status": "infra_error", "success": False, "official_subtasks": {}, "events": [],
+            "error": f"{type(error).__name__}: {error}",
+        }
+    output_file = Path(request["result_path"])
+    temporary = output_file.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(output_file)
+
+
+if __name__ == "__main__":
+    main()

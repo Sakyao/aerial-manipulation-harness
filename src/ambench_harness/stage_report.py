@@ -25,7 +25,7 @@ LABELS = {
     "guide": "导轨定位",
     "contact": "接触",
     "push_along": "沿导轨推动",
-    "official": "AM-Bench 官方整任务",
+    "official": "基准整任务判分",
 }
 STATUS = {
     "ok": "产出或完成",
@@ -172,10 +172,10 @@ def _operation_point_rows(event, *, direct_pose=False):
     return [row(stage, "unknown") for stage in stages]
 
 
-def _retreat_row(event, detach):
+def _retreat_row(event, detach, *, stage="extract"):
     if not detach:
-        return row("extract", "not_applicable", evidence="detach=false")
-    result = _event_row("extract", event)
+        return row(stage, "not_applicable", evidence="detach=false")
+    result = _event_row(stage, event)
     if event and "withdrawal" in event:
         withdrawal = event["withdrawal"]
         result.update(withdrawal_summary={k: v for k, v in withdrawal.items() if k != "samples"},
@@ -205,7 +205,9 @@ def _per_episode(run_dir, episode, events, methods):
         stages.append(_retreat_row(tools.get(("extract", None)), args.get("detach") is True))
         stages.extend((_event_row("destination", tools.get(("locate", "destination"))),
                        _event_row("place", tools.get(("place", None)))))
-        if methods.get("place", "native") == "native":
+        if episode.get("benchmark") == "air_vla":
+            stages.append(_retreat_row(tools.get(("retreat", None)), True, stage="post_release_retreat"))
+        elif methods.get("place", "native") == "native":
             stages.append(row("post_release_retreat", "not_applicable", evidence="原生 place 在释放后结束"))
     elif skill == "contact_manipulation":
         contact = tools.get(("contact", None))
@@ -219,6 +221,7 @@ def _per_episode(run_dir, episode, events, methods):
     stages.append(row("official", official_state, outcome=episode.get("reason"),
                       subtasks=episode.get("official_subtasks", {})))
     return {"task": episode["task"], "seed": episode["seed"], "skill": skill,
+            "benchmark": episode.get("benchmark", "ambench"), "seed_semantics": episode.get("seed_semantics"),
             "status": episode["status"], "stages": stages}
 
 
@@ -264,7 +267,8 @@ def write_stage_report(run_dir):
         grouped.setdefault((event["task"], event["seed"]), []).append(event)
     methods = config["config"].get("methods", {})
     results = [_per_episode(run_dir, e, grouped.get((e["task"], e["seed"]), []), methods) for e in episodes]
-    lines = ["# AM-Bench 分阶段评测", "",
+    benchmark = "AIR-VLA" if config.get("benchmark") == "air_vla" else "AM-Bench"
+    lines = [f"# {benchmark} 分阶段评测", "",
              "模块的产出与官方任务判分分别记录。检测框、掩码和抓姿产出只说明工具有输出。"
              "目标身份、分割质量和抓姿质量需参照标注或执行结果。", "",
              "| 阶段 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
@@ -283,7 +287,8 @@ def write_stage_report(run_dir):
     if not results:
         lines.extend(("", "当前目录还没有已运行回合。"))
     for episode in results:
-        lines.extend(("", f"## {episode['task']} · seed {episode['seed']}", "",
+        trial = "repeat" if episode.get("seed_semantics") == "replicate_id_fixed_scene" else "seed"
+        lines.extend(("", f"## {episode['task']} · {trial} {episode['seed']}", "",
                       "| 阶段 | 状态 | 证据 |", "| --- | --- | --- |"))
         for item in episode["stages"]:
             lines.append(f"| {LABELS[item['stage']]} | {STATUS[item['state']]} | {_details(item)} |")

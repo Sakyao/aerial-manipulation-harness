@@ -10,11 +10,12 @@ gpu=
 model=
 vlm_gpu=
 video=false
+benchmark=
 dry_run=false
 options=()
 while (($#)); do
     case "$1" in
-        --config|--output-dir|--gpu|--model|--vlm-gpu)
+        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark)
             if (($# < 2)) || [[ "$2" == --* ]]; then
                 printf '%s requires a value\n' "$1" >&2
                 exit 2
@@ -25,6 +26,7 @@ while (($#)); do
                 --gpu) gpu=$2 ;;
                 --model) model=$2 ;;
                 --vlm-gpu) vlm_gpu=$2 ;;
+                --benchmark) benchmark=$2 ;;
             esac
             shift 2
             ;;
@@ -33,8 +35,9 @@ while (($#)); do
         -h|--help)
             cat <<'USAGE'
 Usage: ./scripts/evaluate.sh [--video | --config FILE] [--gpu INDEX]
+                             [--benchmark ambench|air-vla] [--robot airvla|amg] [--duration SEC]
                              [--model CHECKPOINT_NAME] [--vlm-gpu INDEX]
-                             [--output-dir DIR] [--tasks TASK ...]
+                             [--output-dir DIR] [--all-tasks | --tasks TASK ...]
                              [--seeds SEED ...] [--method TOOL=BACKEND] [--dry-run]
 
 The default config runs LemonHarvesting with seeds 101–105. --video
@@ -55,10 +58,17 @@ if [[ -n "$config" && "$video" == true ]]; then
     exit 2
 fi
 if [[ -z "$config" ]]; then
-    config=configs/default.json
-    if [[ "$video" == true ]]; then
+    case "$benchmark" in
+        ""|ambench) config=configs/default.json ;;
+        air-vla) config=configs/air-vla.json ;;
+        *) printf 'Unknown benchmark: %s\n' "$benchmark" >&2; exit 2 ;;
+    esac
+    if [[ "$video" == true && "$benchmark" != air-vla ]]; then
         config=configs/press-button-video.json
     fi
+elif [[ -n "$benchmark" ]]; then
+    printf 'Set benchmark in the configuration when using --config.\n' >&2
+    exit 2
 fi
 if [[ ! -f "$config" ]]; then
     printf 'Evaluation config not found at %s\n' "$config" >&2

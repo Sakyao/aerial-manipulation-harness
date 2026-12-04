@@ -1,0 +1,101 @@
+"""Adapt AIR-VLA camera and tool observations to the shared Harness policy."""
+
+import json
+import os
+from pathlib import Path
+from time import monotonic
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+from ambench_learn.policies.vlm_tools.vision import View
+
+from .backends import register_backends
+from .perception_trace import PerceptionTrace
+from .policy import HarnessPolicy
+from .tools import make_builtin_registry
+from .tools.contracts import GripperGeometry, Observation
+from .vlm import VlmClient
+
+
+def _rotation(wxyz):
+    return Rotation.from_quat(np.roll(wxyz, -1))
+
+
+def _quat(rotation):
+    return np.roll(rotation.as_quat(), 1)
+
+
+def _view(frame):
+    return View(np.asarray(frame["rgb"]), np.asarray(frame["depth_m"]), np.asarray(frame["intrinsics"]),
+                np.asarray(frame["position_m"]), _rotation(frame["optical_quat_wxyz"]).as_matrix())
+
+
+class AirVlaPolicy:
+    def __init__(self, request, instruction):
+        self.request = request
+        self.instruction = instruction
+        self.config = request["config"]
+        self.output = Path(request["output_dir"])
+        self.policy = None
+        self.jaw = 1.0
+        self.started = monotonic()
+
+        robot = self.config["air_vla"]["robot"]
+        if robot == "airvla":
+            # The Panda tool frame closes along Z. The shared gripper frame closes along Y.
+            self.policy_to_native = Rotation.from_euler("x", -90., degrees=True)
+            self.gripper = GripperGeometry(np.array([0.047, 0., 0.]), 0., 0.08)
+        else:
+            from amg.core.model.gripper import GripperConfig
+
+            self.policy_to_native = Rotation.identity()
+            self.gripper = GripperGeometry(np.zeros(3), 2 * GripperConfig.closeValue, 2 * GripperConfig.openValue)
+
+    def _initialize(self, pose):
+        config = self.config
+        model = config["vlm"]
+        key_env = model.get("api_key_env")
+        client = VlmClient(model["url"], backend=model["backend"], model=model.get("model"),
+                           timeout_s=model["timeout_s"], api_key=os.getenv(key_env) if key_env else None)
+        registry = make_builtin_registry()
+        backends = {name: dict(options) for name, options in config["backends"].items()}
+        if backends.get("gpd", {}).get("trace"):
+            backends["gpd"]["_trace_dir"] = str(self.output / "grasp_trace")
+        register_backends(registry, backends, config["methods"], config["device"], self.request["seed"])
+        trace = PerceptionTrace(self.output / "perception") if config["perception_trace"] else None
+        self.policy = HarnessPolicy(client, registry, config["methods"], self.instruction, self.gripper,
+                                    pose, 0.1, self.started, perception_trace=trace, retreat_after_release=True)
+
+    def __call__(self, observation):
+        robot = observation["robot"]
+        orientation = _rotation(robot["tool_quat_wxyz"]) * self.policy_to_native.inv()
+        width = float(robot["gripper_finger_m"]) * 2
+        if self.policy is None:
+            span = self.gripper.open_width - self.gripper.closed_width
+            self.jaw = float(np.clip(2 * (width - self.gripper.closed_width) / span - 1, -1., 1.))
+        pose = np.r_[robot["tool_pos"], _quat(orientation), self.jaw]
+        if self.policy is None:
+            self._initialize(pose)
+        views = {camera: _view(frame) for camera, frame in observation["cameras"].items()}
+        action = self.policy.action(Observation(pose, width), views).copy()
+        self.jaw = float(action[-1])
+        action[3:7] = _quat(_rotation(action[3:7]) * self.policy_to_native)
+        return action
+
+    def close(self):
+        policy = self.policy
+        if policy is None:
+            return
+        active = policy.motion is not None
+        policy.close("episode_ended")
+        (self.output / "harness_events.json").write_text(json.dumps({
+            "skill": policy.skill, "failure": policy.failure, "events": policy.events,
+            "ended_during_motion": active,
+        }, allow_nan=False), encoding="utf-8")
+
+
+def make_policy(scene, instruction):
+    request = json.loads(Path(os.environ["AIRVLA_HARNESS_REQUEST"]).read_text(encoding="utf-8"))
+    if scene != request["scene"] or instruction.replace("_", " ") != request["prompt"]:
+        raise ValueError("AIR-VLA task does not match the evaluation request")
+    return AirVlaPolicy(request, request["prompt"])
