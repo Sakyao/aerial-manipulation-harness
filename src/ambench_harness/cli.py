@@ -18,7 +18,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from . import airvla
+from . import airvla, airvla_worker
 from .backends import MODULES
 from .report import write_report
 from .stage_report import write_stage_report
@@ -353,9 +353,10 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
     native_dir.mkdir(parents=True)
     request_path = episode_dir / "request.json"
     result_path = episode_dir / "result.json"
-    _write_json(request_path, {
+    request = {
         **planned, "output_dir": str(native_dir), "result_path": str(result_path), "config": config,
-    })
+    }
+    _write_json(request_path, request)
     command = [
         sys.executable, "-m", "ambench_harness.worker", "--request", str(request_path),
         "--headless", "--device", config["device"],
@@ -388,6 +389,11 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
         result = _infra_error(planned, f"Worker launch failed ({type(error).__name__}): {command[0]}")
     else:
         try:
+            if config.get("benchmark") == "air_vla" and not result_path.is_file():
+                # Kit may terminate its process after the native result and video are saved.
+                recovered = airvla_worker.read_native_result(request, monotonic() - started, process.returncode)
+                _validate_result(recovered, planned)
+                _write_json(result_path, recovered)
             result = json.loads(result_path.read_text(encoding="utf-8"))
             _validate_result(result, planned)
         except (OSError, ValueError, UnicodeError) as error:

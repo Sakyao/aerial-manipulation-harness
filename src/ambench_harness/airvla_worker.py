@@ -12,12 +12,15 @@ import traceback
 
 def normalize_result(request, native, harness, elapsed, code):
     success = native.get("success") is True
-    if code:
+    reason = native.get("execution_reason")
+    if reason in ("startup_settling_failed", "scene_not_settled", "simulation_stopped"):
         status = "infra_error"
     elif success:
         status = "success"
-    elif harness.get("failure"):
+    elif harness.get("failure") or (reason in ("controller_failed", "mpc_failed") and harness.get("events")):
         status = "policy_failed"
+    elif code or reason in ("controller_failed", "mpc_failed"):
+        status = "infra_error"
     else:
         status = "timeout"
     physical = native.get("physical_verification", {})
@@ -28,7 +31,8 @@ def normalize_result(request, native, harness, elapsed, code):
         **{key: request[key] for key in ("task", "env_id", "seed", "benchmark", "seed_semantics")},
         "status": status,
         "success": status == "success",
-        "reason": harness.get("failure") if status == "policy_failed" else native.get("execution_reason"),
+        "reason": (harness.get("failure") or reason) if status == "policy_failed" else reason,
+        "error": native.get("error") if status == "infra_error" else None,
         "official_subtasks": {f"subtask_{i}": done for i, done in enumerate(subtasks, 1)},
         "official_progress": physical,
         "success_protocol": native.get("success_protocol"),
@@ -44,6 +48,14 @@ def normalize_result(request, native, harness, elapsed, code):
         "environment": {key: native.get(key) for key in ("robot", "scene", "control", "action_semantics",
                                                           "control_revision", "episode_budget_seconds")},
     }
+
+
+def read_native_result(request, elapsed, code):
+    output = Path(request["output_dir"])
+    native = json.loads((output / "result.json").read_text(encoding="utf-8"))
+    events = output / "harness_events.json"
+    harness = json.loads(events.read_text(encoding="utf-8")) if events.is_file() else {}
+    return normalize_result(request, native, harness, elapsed, code)
 
 
 def _run(request_path, request):
@@ -75,11 +87,7 @@ def _run(request_path, request):
     finally:
         if dump_interval > 0:
             faulthandler.cancel_dump_traceback_later()
-    elapsed = monotonic() - started
-    native = json.loads((reldir / "result.json").read_text())
-    events = reldir / "harness_events.json"
-    harness = json.loads(events.read_text()) if events.is_file() else {}
-    return normalize_result(request, native, harness, elapsed, code)
+    return read_native_result(request, monotonic() - started, code)
 
 
 def main():
