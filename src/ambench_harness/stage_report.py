@@ -27,7 +27,7 @@ STATUS = {
     "ok": "产出或完成",
     "failed": "失败",
     "not_reached": "未到达",
-    "not_applicable": "未要求",
+    "not_applicable": "流程未启用",
     "unknown": "证据不足",
 }
 
@@ -77,8 +77,9 @@ def _visual_rows(run_dir, native, event, segmenter):
                          "overlay": overlay, "wall_s": source.get("detection_seconds"),
                          "segmentation_error": source.get("segmentation_error")})
     count = sum(attempt["boxes"] for attempt in attempts)
+    detector_times = [attempt["wall_s"] for attempt in attempts if attempt["wall_s"] is not None]
     detected = row("detection", "ok" if count else "failed", boxes=count,
-                   wall_s=sum(a["wall_s"] for a in attempts if a["wall_s"] is not None) if attempts else None,
+                   wall_s=sum(detector_times) if detector_times else None,
                    cameras=[a["camera"] for a in attempts], backend=event.get("backend"),
                    artifacts=[a["overlay"] for a in attempts if a["overlay"]])
     measured_masks = [len(a["frame"].get("masks", {})) for a in attempts if a["frame"] is not None]
@@ -96,7 +97,8 @@ def _visual_rows(run_dir, native, event, segmenter):
     segmented = row("segmentation", mask_state, masks=sum(measured_masks) if measured_masks else None,
                     selected_mask=selected_mask, backend=segmenter)
     geometry = _event_row("localization_3d", event) if count else row("localization_3d", "not_reached")
-    geometry.update(point_m=event.get("point_m"), selected_box=event.get("box"), camera=event.get("camera"))
+    geometry.update(point_m=event.get("point_m"), selected_box=event.get("box"), camera=event.get("camera"),
+                    locate_wall_s=event.get("duration_s"), wall_s=None)
     return [detected, segmented, geometry]
 
 
@@ -127,6 +129,8 @@ def _grasp_rows(run_dir, native, event):
     chosen = row("grasp_selection", selection, evidence="waypoints_issued" if picked else detail)
     executed = _event_row("grasp_execution", event) if picked else row("grasp_execution", "not_reached")
     executed.update(error_m=event.get("error_m"), angle_rad=event.get("angle_rad"))
+    if picked and all(event.get(field) is not None for field in ("duration_s", "blocked_start_s", "blocked_end_s")):
+        executed["wall_s"] = max(0., event["duration_s"] - (event["blocked_end_s"] - event["blocked_start_s"]))
     return [row("grasp_candidates", candidate_state, backend=event.get("backend"), candidates=total if traces else None,
                 artifacts=[p.relative_to(run_dir).as_posix() for p in traces]), chosen, executed]
 
@@ -171,7 +175,8 @@ def _details(item):
                       ("masks", "掩码"), ("candidates", "候选抓姿"), ("camera", "相机")):
         if item.get(key) is not None:
             details.append(f"{name} `{item[key]}`")
-    for key, name in (("wall_s", "耗时"), ("sim_s", "仿真时刻"), ("error_m", "末端位置误差")):
+    for key, name in (("wall_s", "耗时"), ("locate_wall_s", "定位总耗时"),
+                      ("sim_s", "仿真时刻"), ("error_m", "末端位置误差")):
         if item.get(key) is not None:
             unit = "m" if key == "error_m" else "s"
             details.append(f"{name} {item[key]:.3f} {unit}")
@@ -198,7 +203,7 @@ def write_stage_report(run_dir):
     lines = ["# AM-Bench 分阶段评测", "",
              "模块的产出与官方任务判分分别记录。检测框、掩码和抓姿产出只说明工具有输出。"
              "目标身份、分割质量和抓姿质量需参照标注或执行结果。", "",
-             "| 阶段 | 产出或完成 | 失败 | 未到达 | 未要求 | 证据不足 | 耗时 P50（秒） |",
+             "| 阶段 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
              "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     summaries = []
     for stage, label in LABELS.items():
