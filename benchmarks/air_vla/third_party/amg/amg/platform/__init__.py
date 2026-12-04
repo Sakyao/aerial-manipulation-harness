@@ -1,0 +1,1 @@
+../../../../../../platforms/amg/amg/platform/__init__.py

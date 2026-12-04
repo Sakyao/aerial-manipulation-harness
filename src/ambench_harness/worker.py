@@ -30,8 +30,10 @@ def main():
     )
     if not client.health()["ready"]:
         raise RuntimeError("VLM service is not ready")
-    args.enable_cameras = True
-    app = AppLauncher(args).app
+    app = AppLauncher(
+        args, headless=True, enable_cameras=True, physics="physx",
+        visualizer=["none"], visualizer_explicit=True, multi_gpu=False,
+    ).app
     try:
         try:
             record = evaluate(request, args, app, client, started)
@@ -66,8 +68,8 @@ def evaluate(request, args, app, client, started):
         configure_env_cfg, make_scene_camera_cfg, validate_video_camera_names,
     )
     from ambench_learn.eval.run import EvalRun
-    from ambench_learn.policies.vlm_tools.eval import _numpy, _read_robot, _read_views
     from ambench_learn.policies.vlm_tools.skills import GripperGeometry
+    from .lab3_observation import read_robot, read_views
 
     from .assets import use_cached_assets
     from .policy import HarnessPolicy
@@ -77,6 +79,10 @@ def evaluate(request, args, app, client, started):
     config = request["config"]
     cameras = config.get("video_cameras", [])
     output = Path(request["output_dir"])
+    if config["robot"] == "amg":
+        from amg.benchmark.ambench_adapter import register_suite
+
+        register_suite()
     cfg = configure_env_cfg(
         parse_env_cfg=parse_env_cfg,
         task=env_id, device=args.device, num_envs=1, seed=request["seed"],
@@ -157,7 +163,7 @@ def evaluate(request, args, app, client, started):
         raw, _ = env.reset(seed=request["seed"])
         if video is not None:
             video.capture(0)
-        initial = _numpy(resolve_current_absolute_action(base))
+        initial = resolve_current_absolute_action(base).detach().cpu().numpy()
         widths = base.robot_io.compute_gripper_targets(
             torch.tensor([-1.0, 1.0], device=base.device, dtype=torch.float32)
         ).sum(dim=-1)
@@ -186,7 +192,7 @@ def evaluate(request, args, app, client, started):
                 status, reason = "infra_error", "app_stopped"
                 break
             if tick % stride == 0 and not (policy.failure or policy.finished):
-                target = policy.action(_read_robot(base, raw, jaw), _read_views(base))
+                target = policy.action(read_robot(base, raw, jaw), read_views(base))
                 if target.shape != (8,) or not np.isfinite(target).all():
                     policy.failure = "invalid_action"
                 else:

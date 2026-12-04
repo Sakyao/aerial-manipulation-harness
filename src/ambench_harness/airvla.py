@@ -5,31 +5,35 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 
 def resolve_config(options, config_dir):
     if not isinstance(options, dict):
         raise ValueError("air_vla must be a JSON object")
     options = dict(options)
-    paths = {
-        "root": ("AIRVLA_ROOT", "/home/datasets/AIR-VLA"),
-        "python": ("AIRVLA_PYTHON", "/home/ljf/miniconda3/envs/isaacsim/bin/python"),
-        "acados": ("AIRVLA_ACADOS_DIR", "/home/ljf/wrj/acados"),
-    }
-    for key, (variable, default) in paths.items():
-        value = os.environ.get(variable, options.get(key, default))
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"air_vla.{key} must be a path")
-        options[key] = str((config_dir / Path(value).expanduser()).absolute())
+    root = os.environ.get("AIRVLA_ROOT", options.get("root"))
+    if root is None:
+        checkout = Path(os.environ.get("AERIAL_HARNESS_ROOT", Path(__file__).resolve().parents[2]))
+        root = str(checkout / "benchmarks" / "air_vla")
+    if not isinstance(root, str) or not root.strip():
+        raise ValueError("air_vla.root must be a path")
+    options["root"] = str((config_dir / Path(root).expanduser()).resolve())
     task_file = options.get("task_file", "scripts/amg_expert_tasks_30.json")
     if not isinstance(task_file, str) or not task_file.strip():
         raise ValueError("air_vla.task_file must be a path")
     options["task_file"] = str((Path(options["root"]) / task_file).resolve())
-    options.setdefault("robot", "airvla")
-    if options["robot"] not in ("airvla", "amg"):
-        raise ValueError("AIR-VLA robot must be airvla or amg")
+    options["robot"] = native_robot(options.get("robot", "quad_panda"))
     options.setdefault("duration_s", 60)
     return options
+
+
+def native_robot(robot):
+    if robot in ("quad_panda", "airvla"):
+        return "airvla"
+    if robot == "amg":
+        return robot
+    raise ValueError("AIR-VLA robots are quad_panda and amg")
 
 
 def catalogue(path):
@@ -77,5 +81,4 @@ def provenance(options):
 
 
 def worker_command(config, request_path):
-    options = config["air_vla"]
-    return [options["python"], "-m", "ambench_harness.airvla_worker", "--request", str(request_path)]
+    return [sys.executable, "-m", "ambench_harness.airvla_worker", "--request", str(request_path)]

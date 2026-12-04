@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from . import airvla, airvla_worker
 from .backends import MODULES
 from .report import write_report
+from .runtime import check_runtime, installed_versions
 from .stage_report import write_stage_report
 
 
@@ -39,6 +40,10 @@ TASK_PROMPTS = {
     "CabinetPickPlace": "open the cabinet sliding door, pick up the red can, and place it on top of the cabinet",
 }
 
+_AM_BENCH_PROFILES = {
+    "fa_hexa": "FAHexa-Abs-MPC",
+    "amg": "AMGHexa-Abs-MPC",
+}
 _VIDEO_CAMERAS = {"base_camera", "ee_camera", "scene_camera"}
 _STATUSES = {"success", "timeout", "policy_failed", "infra_error"}
 _DEFAULT_CONFIG = {
@@ -49,7 +54,7 @@ _DEFAULT_CONFIG = {
     "disturbance": False,
     "device": "cuda:0",
     "policy_hz": 20,
-    "worker_timeout_s": 600,
+    "worker_timeout_s": 1800,
     "video_cameras": [],
     "methods": {"locate": "grounding_dino", "segment": "sam2", "grasp": "gpd"},
     "plugins": [],
@@ -129,7 +134,7 @@ def _load_config(
     if benchmark == "air_vla":
         options = airvla.resolve_config(config.get("air_vla", {}), path.parent)
         if robot is not None:
-            options["robot"] = robot
+            options["robot"] = airvla.native_robot(robot)
         if duration_s is not None:
             options["duration_s"] = duration_s
         _positive_number(options["duration_s"], "air_vla.duration_s")
@@ -144,8 +149,12 @@ def _load_config(
         if config["policy_hz"] != 10 or config["disturbance"]:
             raise ValueError("The AIR-VLA runner uses its native 10 Hz policy callback and environment settings")
     elif benchmark == "ambench":
-        if robot is not None or duration_s is not None:
-            raise ValueError("--robot and --duration are AIR-VLA options")
+        if duration_s is not None:
+            raise ValueError("--duration is an AIR-VLA option")
+        if robot is not None:
+            if robot not in _AM_BENCH_PROFILES:
+                raise ValueError("AM-Bench robots are fa_hexa and amg")
+            config["env_profile"] = _AM_BENCH_PROFILES[robot]
         choices = set(TASK_PROMPTS)
     else:
         raise ValueError("benchmark must be ambench or air_vla")
@@ -161,8 +170,10 @@ def _load_config(
         raise ValueError("seeds must not contain duplicates")
 
     profile = config["env_profile"]
-    if not isinstance(profile, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+", profile):
-        raise ValueError("env_profile must be an AM-Bench environment profile, such as FAHexa-Abs-MPC")
+    if benchmark == "ambench":
+        if profile not in _AM_BENCH_PROFILES.values():
+            raise ValueError(f"Available AM-Bench profiles: {', '.join(_AM_BENCH_PROFILES.values())}")
+        config["robot"] = next(robot for robot, name in _AM_BENCH_PROFILES.items() if name == profile)
     if type(config["perception_trace"]) is not bool:
         raise ValueError("perception_trace must be true or false")
     if type(config["disturbance"]) is not bool:
@@ -219,6 +230,8 @@ def _load_config(
         model, url = local_vlm
         vlm.update(backend="native", model=model, url=url)
         vlm.pop("api_key_env", None)
+    elif service_url := os.environ.get("HARNESS_VLM_URL"):
+        vlm["url"] = service_url
     if vlm["backend"] not in ("native", "openai"):
         raise ValueError("vlm.backend must be native or openai")
     _positive_number(vlm["timeout_s"], "vlm.timeout_s")
@@ -359,23 +372,13 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
     _write_json(request_path, request)
     command = [
         sys.executable, "-m", "ambench_harness.worker", "--request", str(request_path),
-        "--headless", "--device", config["device"],
+        "--device", config["device"],
     ]
     if config.get("benchmark") == "air_vla":
         command = airvla.worker_command(config, request_path)
     imports = [str(root / ".runtime")]
     imports.extend(str(Path(entry).resolve()) for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep) if entry)
     worker_env = {**os.environ, "PYTHONPATH": os.pathsep.join(dict.fromkeys(imports))}
-    if config.get("benchmark") == "air_vla":
-        options = config["air_vla"]
-        acados = Path(options["acados"])
-        prefix = Path(options["python"]).parent
-        current_acados = os.environ.get("ACADOS_SOURCE_DIR")
-        old_libraries = {str(Path(current_acados) / name) for name in ("lib", "build")} if current_acados else set()
-        libraries = [str(acados / "lib"), str(prefix.parent / "lib")]
-        libraries.extend(p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if p and p not in old_libraries)
-        worker_env.update(ACADOS_SOURCE_DIR=str(acados), LD_LIBRARY_PATH=os.pathsep.join(libraries),
-                          PATH=os.pathsep.join((str(prefix), os.environ.get("PATH", ""))))
     started = monotonic()
     try:
         with (episode_dir / "worker.log").open("w", encoding="utf-8") as log:
@@ -437,6 +440,8 @@ def _evaluate(args: argparse.Namespace) -> int:
         if not separator or not tool.strip() or not method.strip():
             raise ValueError("--method must be tool=backend")
         config["methods"][tool] = method
+    if not args.dry_run:
+        check_runtime()
     output_dir = args.output_dir.expanduser().resolve()
     return _run_evaluation(args, config, output_dir)
 
@@ -458,6 +463,7 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
         "config_sha256": hashlib.sha256(_json(config).encode()).hexdigest(),
         "config": config,
         "benchmark": config["benchmark"],
+        "runtime": {"python": sys.executable, **installed_versions()},
         **({"air_vla": airvla.provenance(config["air_vla"])} if is_air_vla else {"ambench": _benchmark_provenance(config)}),
         "harness_source_sha256": {
             path.relative_to(code).as_posix(): _sha256(path)
@@ -517,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
     tasks.add_argument("--tasks", nargs="+")
     tasks.add_argument("--all-tasks", action="store_true", help="schedule the complete selected benchmark")
     evaluate.add_argument("--seeds", nargs="+", type=int)
-    evaluate.add_argument("--robot", choices=("airvla", "amg"), help="AIR-VLA robot profile")
+    evaluate.add_argument("--robot", choices=("fa_hexa", "amg", "quad_panda", "airvla"), help="robot profile for the selected benchmark")
     evaluate.add_argument("--duration", type=float, help="AIR-VLA episode budget in simulation seconds")
     evaluate.add_argument("--method", action="append", help="override a tool backend, e.g. locate=grounding_dino")
     evaluate.add_argument("--local-vlm", nargs=2, metavar=("MODEL", "URL"), help=argparse.SUPPRESS)

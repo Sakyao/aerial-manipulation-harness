@@ -1,0 +1,86 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "MuJoCo USD Converter v0.5.0"
+    }
+    defaultPrim = "hexa_scorpion"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    subLayers = [
+        @./physics.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "hexa_scorpion"
+{
+    over "Geometry"
+    {
+        over "base_link"
+        {
+            over "arm_base_link"
+            {
+                over "manipulation_link1_pitch_link"
+                {
+                    over "manipulation_link2_pitch_link"
+                    {
+                        over "manipulation_link3_pitch_link"
+                        {
+                            over "manipulation_link4_roll_link"
+                            {
+                                over "ee"
+                                {
+                                    over "gripper_base_link"
+                                    {
+                                        over "manipulation_lfinger_link"
+                                        {
+                                            over "arm_lfinger_joint" (
+                                                prepend apiSchemas = ["PhysxJointAPI"]
+                                            )
+                                            {
+                                            }
+                                        }
+
+                                        over "manipulation_rfinger_link"
+                                        {
+                                            over "arm_rfinger_joint" (
+                                                prepend apiSchemas = ["PhysxJointAPI"]
+                                            )
+                                            {
+                                            }
+                                        }
+                                    }
+                                }
+
+                                over "arm_link4_roll_joint" (
+                                    prepend apiSchemas = ["PhysxJointAPI"]
+                                )
+                                {
+                                }
+                            }
+
+                            over "arm_link3_pitch_joint" (
+                                prepend apiSchemas = ["PhysxJointAPI"]
+                            )
+                            {
+                            }
+                        }
+
+                        over "arm_link2_pitch_joint" (
+                            prepend apiSchemas = ["PhysxJointAPI"]
+                        )
+                        {
+                        }
+                    }
+
+                    over "arm_link1_pitch_joint" (
+                        prepend apiSchemas = ["PhysxJointAPI"]
+                    )
+                    {
+                    }
+                }
+            }
+        }
+    }
+}
+

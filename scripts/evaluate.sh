@@ -35,7 +35,7 @@ while (($#)); do
         -h|--help)
             cat <<'USAGE'
 Usage: ./scripts/evaluate.sh [--video | --config FILE] [--gpu INDEX]
-                             [--benchmark ambench|air-vla] [--robot airvla|amg] [--duration SEC]
+                             [--benchmark ambench|air-vla] [--robot fa_hexa|amg|quad_panda] [--duration SEC]
                              [--model CHECKPOINT_NAME] [--vlm-gpu INDEX]
                              [--output-dir DIR] [--all-tasks | --tasks TASK ...]
                              [--seeds SEED ...] [--method TOOL=BACKEND] [--dry-run]
@@ -45,6 +45,8 @@ runs PressButton seed 101 and records the front and wrist cameras.
 --model starts a local Qwen checkpoint for this run, for example
 Qwen3-VL-8B-Instruct. Checkpoints are read from AMBENCH_MODELS_DIR
 (default /home/datasets/models). Without --model, use the configured VLM service.
+AM-Bench defaults to fa_hexa and AIR-VLA defaults to quad_panda.
+Both use ISAACLAB_PYTHON (Isaac Sim 6.1 / Isaac Lab 3).
 Relative paths are resolved from the harness checkout.
 USAGE
             exit 0
@@ -84,11 +86,10 @@ if [[ -n "$vlm_gpu" && ( -z "$model" || ! "$vlm_gpu" =~ ^[0-9]+$ ) ]]; then
     exit 2
 fi
 
-package_dir=$(dirname -- "$harness")
-records_dir=$(dirname -- "$package_dir")
-native=${AMBENCH_CHECKOUT:-"$package_dir/ambench-vlm"}
-isaac_env=${ISAACLAB_ENV:-"$records_dir/envs/ambench-native-5.1/IsaacLab/env_isaaclab"}
-export PYTHONPATH="$harness/src:$native/source/ambench:$native/source/ambench_learn${PYTHONPATH:+:$PYTHONPATH}"
+native="$harness/benchmarks/ambench"
+isaac_python=${ISAACLAB_PYTHON:-/home/ljf/miniconda3/envs/isaacsim/bin/python}
+acados=${ACADOS_SOURCE_DIR:-/home/ljf/wrj/acados}
+export PYTHONPATH="$harness/src:$native/source/ambench:$native/source/ambench_learn:$harness/platforms/amg${PYTHONPATH:+:$PYTHONPATH}"
 
 if [[ -z "${AMBENCH_ASSET_CACHE:-}" && -d "$HOME/ambench_assets" ]]; then
     export AMBENCH_ASSET_CACHE="$HOME/ambench_assets"
@@ -112,22 +113,20 @@ if [[ "$dry_run" == true ]]; then
         local_vlm=("--local-vlm" "$model" "http://127.0.0.1:0")
     fi
     python_bin=python3
-    if [[ -x "$isaac_env/bin/python" ]]; then
-        python_bin="$isaac_env/bin/python"
+    if [[ -x "$isaac_python" ]]; then
+        python_bin="$isaac_python"
     fi
 else
-    if [[ ! -f "$isaac_env/bin/activate" ]]; then
-        printf 'Isaac Lab environment not found at %s. Run this on the GPU server or set ISAACLAB_ENV.\n' "$isaac_env" >&2
+    if [[ ! -x "$isaac_python" ]]; then
+        printf 'Set ISAACLAB_PYTHON to the Python executable for Isaac Sim 6.1 / Isaac Lab 3.\n' >&2
         exit 1
     fi
-    if [[ ! -d "$native/source/ambench_learn" ]]; then
-        printf 'AM-Bench was not found at %s. Set AMBENCH_CHECKOUT to its checkout.\n' "$native" >&2
+    if [[ ! -f "$acados/lib/libacados.so" ]]; then
+        printf 'acados was not found at %s. Set ACADOS_SOURCE_DIR.\n' "$acados" >&2
         exit 1
     fi
-    if [[ ! -d "$native/ext/acados/lib" ]]; then
-        printf 'The AM-Bench acados libraries were not found at %s.\n' "$native/ext/acados/lib" >&2
-        exit 1
-    fi
+    python_bin="$isaac_python"
+    "$python_bin" -c 'from ambench_harness.runtime import check_runtime; check_runtime()'
     if [[ ! -c /dev/nvidiactl ]]; then
         printf 'The launcher cannot access /dev/nvidiactl. Run it in the GPU-enabled session on the server.\n' >&2
         exit 1
@@ -185,12 +184,11 @@ else
         model_gpu_uuid=$CUDA_VISIBLE_DEVICES
     fi
 
-    source "$isaac_env/bin/activate"
-    python_bin=python
     export PYTHONUNBUFFERED=1
     export OMNI_KIT_ACCEPT_EULA=Y JAX_PLATFORMS=cpu
-    export ACADOS_SOURCE_DIR="$native/ext/acados"
-    export LD_LIBRARY_PATH="$ACADOS_SOURCE_DIR/lib:$ACADOS_SOURCE_DIR/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export ACADOS_SOURCE_DIR="$acados"
+    export PATH="$(dirname -- "$python_bin"):$PATH"
+    export LD_LIBRARY_PATH="$ACADOS_SOURCE_DIR/lib:$(dirname -- "$python_bin")/../lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     if [[ -n "${AMBENCH_ASSET_CACHE:-}" && -w "$AMBENCH_ASSET_CACHE/tmp" ]]; then
         export TMPDIR="$AMBENCH_ASSET_CACHE/tmp"
     fi

@@ -1,0 +1,1 @@
+"""Autonomous exploration configurations."""

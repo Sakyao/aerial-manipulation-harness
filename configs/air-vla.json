@@ -5,7 +5,6 @@
   "seeds": [
     0
   ],
-  "env_profile": "FAHexa-Abs-MPC",
   "disturbance": false,
   "policy_hz": 10,
   "video_cameras": [
@@ -42,9 +41,9 @@
     }
   },
   "benchmark": "air_vla",
-  "worker_timeout_s": 1200,
+  "worker_timeout_s": 1800,
   "air_vla": {
-    "robot": "airvla",
+    "robot": "quad_panda",
     "duration_s": 60
   }
 }

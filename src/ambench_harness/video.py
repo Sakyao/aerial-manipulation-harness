@@ -5,6 +5,7 @@ from pathlib import Path
 
 from imageio_ffmpeg import write_frames
 import numpy as np
+from ambench.lab3_io import as_tensor
 
 
 class EpisodeVideo:
@@ -25,9 +26,9 @@ class EpisodeVideo:
         for name, camera in self.cameras.items():
             # Accessing data updates lazy sensors, including the recording-only camera.
             rgb = camera.data.output.get("rgb")
-            if rgb is None or int(camera.frame[0]) == 0:
+            if rgb is None or int(as_tensor(camera.frame)[0]) == 0:
                 continue
-            image = rgb[0, ..., :3].detach().cpu().numpy()
+            image = as_tensor(rgb)[0, ..., :3].detach().cpu().numpy()
             if image.dtype != np.uint8:
                 image = np.rint(np.clip(image, 0, 1) * 255).astype(np.uint8)
             if name not in self._writers:

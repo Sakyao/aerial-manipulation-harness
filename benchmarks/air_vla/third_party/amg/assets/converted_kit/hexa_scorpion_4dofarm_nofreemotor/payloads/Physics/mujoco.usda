@@ -1,0 +1,221 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "MuJoCo USD Converter v0.5.0"
+    }
+    defaultPrim = "hexa_scorpion"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    subLayers = [
+        @./physics.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "hexa_scorpion"
+{
+    over "Geometry"
+    {
+        over "ground" (
+            prepend apiSchemas = ["MjcCollisionAPI"]
+        )
+        {
+            uniform double[] mjc:solimp = [0.99, 0.99, 0.01, 0.5, 2]
+            uniform double[] mjc:solref = [0.001, 1]
+            float newton:contactGap = 0
+        }
+
+        over "target_marker" (
+            prepend apiSchemas = ["MjcSiteAPI"]
+        )
+        {
+        }
+
+        over "base_link"
+        {
+            over "thruster0" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "thruster1" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "thruster2" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "thruster3" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "thruster4" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "thruster5" (
+                prepend apiSchemas = ["MjcCollisionAPI"]
+            )
+            {
+                uniform double[] mjc:solref = [0.02, 1]
+                float newton:contactGap = 0
+                bool physics:collisionEnabled = 1
+            }
+
+            over "arm_base_link"
+            {
+                over "manipulation_link1_pitch_link"
+                {
+                    over "manipulation_link2_pitch_link"
+                    {
+                        over "manipulation_link3_pitch_link"
+                        {
+                            over "manipulation_link4_roll_link"
+                            {
+                                over "ee"
+                                {
+                                    over "gripper_base_link"
+                                    {
+                                        over "manipulation_lfinger_link"
+                                        {
+                                            over "arm_lfinger_joint" (
+                                                delete apiSchemas = ["PhysicsDriveAPI:linear", "PhysicsJointStateAPI:linear"]
+                                                prepend apiSchemas = ["MjcJointAPI"]
+                                            )
+                                            {
+                                                uniform double mjc:damping = 0.01
+                                            }
+                                        }
+
+                                        over "manipulation_rfinger_link"
+                                        {
+                                            over "arm_rfinger_joint" (
+                                                delete apiSchemas = ["PhysicsDriveAPI:linear", "PhysicsJointStateAPI:linear"]
+                                                prepend apiSchemas = ["MjcJointAPI"]
+                                            )
+                                            {
+                                                uniform double mjc:damping = 0.01
+                                            }
+                                        }
+                                    }
+                                }
+
+                                over "arm_link4_roll_joint" (
+                                    delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                                    prepend apiSchemas = ["MjcJointAPI"]
+                                )
+                                {
+                                    uniform double mjc:damping = 0.01
+                                }
+                            }
+
+                            over "arm_link3_pitch_joint" (
+                                delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                                prepend apiSchemas = ["MjcJointAPI"]
+                            )
+                            {
+                                uniform double mjc:damping = 0.01
+                            }
+                        }
+
+                        over "arm_link2_pitch_joint" (
+                            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                            prepend apiSchemas = ["MjcJointAPI"]
+                        )
+                        {
+                            uniform double mjc:damping = 0.01
+                        }
+                    }
+
+                    over "arm_link1_pitch_joint" (
+                        delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                        prepend apiSchemas = ["MjcJointAPI"]
+                    )
+                    {
+                    }
+                }
+            }
+        }
+    }
+
+    over "Physics"
+    {
+        def MjcActuator "manipulation_link1_pitch_motor"
+        {
+            uniform double mjc:ctrlRange:max = 1
+            uniform double mjc:ctrlRange:min = -1
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/arm_link1_pitch_joint>
+        }
+
+        def MjcActuator "manipulation_link2_pitch_motor"
+        {
+            uniform double mjc:ctrlRange:max = 1
+            uniform double mjc:ctrlRange:min = -1
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/arm_link2_pitch_joint>
+        }
+
+        def MjcActuator "manipulation_link3_pitch_motor"
+        {
+            uniform double mjc:ctrlRange:max = 1
+            uniform double mjc:ctrlRange:min = -1
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/arm_link3_pitch_joint>
+        }
+
+        def MjcActuator "manipulation_link4_roll_motor"
+        {
+            uniform double mjc:ctrlRange:max = 1
+            uniform double mjc:ctrlRange:min = -1
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/arm_link4_roll_joint>
+        }
+
+        def MjcActuator "manipulation_lfinger_motor"
+        {
+            uniform double[] mjc:biasPrm = [0, -35, -0.5, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:ctrlRange:max = 0.06
+            uniform double[] mjc:gainPrm = [35, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link/manipulation_lfinger_link/arm_lfinger_joint>
+        }
+
+        def MjcActuator "manipulation_rfinger_motor"
+        {
+            uniform double[] mjc:biasPrm = [0, -35, -0.5, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:ctrlRange:max = 0.06
+            uniform double[] mjc:gainPrm = [35, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            custom rel mjc:target
+            append rel mjc:target = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link/manipulation_rfinger_link/arm_rfinger_joint>
+        }
+    }
+}
+

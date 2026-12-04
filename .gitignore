@@ -9,3 +9,6 @@ runs/
 outputs/
 tmp/
 /external/
+/benchmarks/air_vla/amg_generated
+/benchmarks/air_vla/environments
+/benchmarks/air_vla/isaac_assets

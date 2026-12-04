@@ -61,13 +61,16 @@ def read_native_result(request, elapsed, code):
 def _run(request_path, request):
     options = request["config"]["air_vla"]
     root = Path(options["root"])
+    missing = [name for name in ("amg_generated", "environments", "isaac_assets") if not (root / name).is_dir()]
+    if missing:
+        raise FileNotFoundError(f"AIR-VLA asset directories missing under {root}: {', '.join(missing)}. "
+                                "Run scripts/link-air-vla-assets.sh with the asset checkout.")
     reldir = Path(request["output_dir"])
     for entry in (root / "scripts", root / "third_party/amg"):
         sys.path.insert(0, str(entry))
     os.environ["AIRVLA_HARNESS_REQUEST"] = str(request_path)
     os.environ.setdefault("AIRVLA_MPC_CACHE", str(Path.home() / ".cache/ambench-harness/airvla-mpc"))
     os.environ["OMNI_KIT_ACCEPT_EULA"] = "YES"
-    os.environ["ACADOS_SOURCE_DIR"] = options["acados"]
     # The launcher sets this before this Python interpreter starts.
     from run_amg import main as run_native
 

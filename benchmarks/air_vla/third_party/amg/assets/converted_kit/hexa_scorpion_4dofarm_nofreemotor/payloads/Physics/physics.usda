@@ -1,0 +1,332 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "MuJoCo USD Converter v0.5.0"
+    }
+    defaultPrim = "hexa_scorpion"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+over "hexa_scorpion"
+{
+    over "Geometry"
+    {
+        over "ground" (
+            prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            float physics:density = 1000
+        }
+
+        over "target_marker" (
+            prepend apiSchemas = ["NewtonSiteAPI"]
+        )
+        {
+        }
+
+        over "base_link" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+        )
+        {
+            uniform bool newton:jointsAddMobility = 1
+            bool newton:selfCollisionEnabled = 0
+
+            over "thruster0" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "thruster1" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "thruster2" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "thruster3" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "thruster4" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "thruster5" (
+                prepend apiSchemas = ["NewtonCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                float physics:mass = 0.0025
+            }
+
+            over "arm_base_link" (
+                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+            )
+            {
+                over "manipulation_link1_pitch_link" (
+                    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                )
+                {
+                    over "manipulation_link2_pitch_link" (
+                        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                    )
+                    {
+                        over "manipulation_link3_pitch_link" (
+                            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                        )
+                        {
+                            over "manipulation_link4_roll_link" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                over "ee" (
+                                    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                                )
+                                {
+                                    point3f physics:centerOfMass = (0, 0, 0)
+                                    float physics:mass = 0.0001
+
+                                    over "gripper_base_link" (
+                                        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                                    )
+                                    {
+                                        over "manipulation_lfinger_link" (
+                                            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                                        )
+                                        {
+                                            def PhysicsPrismaticJoint "arm_lfinger_joint" (
+                                                prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:linear", "PhysicsJointStateAPI:linear"]
+                                            )
+                                            {
+                                                float drive:linear:physics:damping = 0.5
+                                                float drive:linear:physics:stiffness = 35
+                                                float newton:damping = 0.01
+                                                uniform token physics:axis = "Y"
+                                                custom rel physics:body0
+                                                append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link>
+                                                custom rel physics:body1
+                                                append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link/manipulation_lfinger_link>
+                                                point3f physics:localPos0 = (0.08, 0, 0)
+                                                point3f physics:localPos1 = (0, 0, 0)
+                                                quatf physics:localRot0 = (0.70710677, 0.70710677, 0, 0)
+                                                quatf physics:localRot1 = (1, 0, 0, 0)
+                                                float physics:lowerLimit = 0.001
+                                                float physics:upperLimit = 0.06
+                                            }
+                                        }
+
+                                        over "manipulation_rfinger_link" (
+                                            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                                        )
+                                        {
+                                            def PhysicsPrismaticJoint "arm_rfinger_joint" (
+                                                prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:linear", "PhysicsJointStateAPI:linear"]
+                                            )
+                                            {
+                                                float drive:linear:physics:damping = 0.5
+                                                float drive:linear:physics:stiffness = 35
+                                                float newton:damping = 0.01
+                                                uniform token physics:axis = "Y"
+                                                custom rel physics:body0
+                                                append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link>
+                                                custom rel physics:body1
+                                                append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link/manipulation_rfinger_link>
+                                                point3f physics:localPos0 = (0.08, 0, 0)
+                                                point3f physics:localPos1 = (0, 0, 0)
+                                                quatf physics:localRot0 = (0.70710677, -0.70710677, 0, 0)
+                                                quatf physics:localRot1 = (1, 0, 0, 0)
+                                                float physics:lowerLimit = 0.001
+                                                float physics:upperLimit = 0.06
+                                            }
+                                        }
+
+                                        def PhysicsFixedJoint "PhysicsFixedJoint"
+                                        {
+                                            custom rel physics:body0
+                                            append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee>
+                                            custom rel physics:body1
+                                            append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/gripper_base_link>
+                                            point3f physics:localPos0 = (0, 0, 0)
+                                            point3f physics:localPos1 = (0, 0, 0)
+                                            quatf physics:localRot0 = (1, 0, 0, 0)
+                                            quatf physics:localRot1 = (1, 0, 0, 0)
+                                        }
+                                    }
+
+                                    over "ee_tool" (
+                                        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                                    )
+                                    {
+                                        point3f physics:centerOfMass = (0, 0, 0)
+                                        float physics:mass = 0.0001
+
+                                        def PhysicsFixedJoint "PhysicsFixedJoint"
+                                        {
+                                            custom rel physics:body0
+                                            append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee>
+                                            custom rel physics:body1
+                                            append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee/ee_tool>
+                                            point3f physics:localPos0 = (0.01, 0, 0)
+                                            point3f physics:localPos1 = (0, 0, 0)
+                                            quatf physics:localRot0 = (1, 0, 0, 0)
+                                            quatf physics:localRot1 = (1, 0, 0, 0)
+                                        }
+                                    }
+
+                                    def PhysicsFixedJoint "PhysicsFixedJoint"
+                                    {
+                                        custom rel physics:body0
+                                        append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link>
+                                        custom rel physics:body1
+                                        append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link/ee>
+                                        point3f physics:localPos0 = (0.01, 0, 0)
+                                        point3f physics:localPos1 = (0, 0, 0)
+                                        quatf physics:localRot0 = (1, 0, 0, 0)
+                                        quatf physics:localRot1 = (1, 0, 0, 0)
+                                    }
+                                }
+
+                                def PhysicsRevoluteJoint "arm_link4_roll_joint" (
+                                    prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                                )
+                                {
+                                    float newton:damping = 0.00017453292
+                                    uniform token physics:axis = "X"
+                                    custom rel physics:body0
+                                    append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link>
+                                    custom rel physics:body1
+                                    append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link/manipulation_link4_roll_link>
+                                    point3f physics:localPos0 = (0.071, 0, 0)
+                                    point3f physics:localPos1 = (0, 0, 0)
+                                    quatf physics:localRot0 = (0, 0, -1, 0)
+                                    quatf physics:localRot1 = (0, 0, -1, 0)
+                                    float physics:lowerLimit = -572.9578
+                                    float physics:upperLimit = 572.9578
+                                }
+                            }
+
+                            def PhysicsRevoluteJoint "arm_link3_pitch_joint" (
+                                prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                            )
+                            {
+                                float newton:damping = 0.00017453292
+                                uniform token physics:axis = "Z"
+                                custom rel physics:body0
+                                append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link>
+                                custom rel physics:body1
+                                append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link/manipulation_link3_pitch_link>
+                                point3f physics:localPos0 = (0.4475, 0, 0)
+                                point3f physics:localPos1 = (0, 0, 0)
+                                quatf physics:localRot0 = (1, 0, 0, 0)
+                                quatf physics:localRot1 = (1, 0, 0, 0)
+                                float physics:lowerLimit = -572.9578
+                                float physics:upperLimit = 572.9578
+                            }
+                        }
+
+                        def PhysicsRevoluteJoint "arm_link2_pitch_joint" (
+                            prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                        )
+                        {
+                            float newton:damping = 0.00017453292
+                            uniform token physics:axis = "Z"
+                            custom rel physics:body0
+                            append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link>
+                            custom rel physics:body1
+                            append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link/manipulation_link2_pitch_link>
+                            point3f physics:localPos0 = (-0.3795, 0, 0.059)
+                            point3f physics:localPos1 = (0, 0, 0)
+                            quatf physics:localRot0 = (0.70710677, 0.70710677, 0, 0)
+                            quatf physics:localRot1 = (1, 0, 0, 0)
+                            float physics:lowerLimit = -572.9578
+                            float physics:upperLimit = 572.9578
+                        }
+                    }
+
+                    def PhysicsRevoluteJoint "arm_link1_pitch_joint" (
+                        prepend apiSchemas = ["NewtonJointAPI", "PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+                    )
+                    {
+                        uniform token physics:axis = "Y"
+                        custom rel physics:body0
+                        append rel physics:body0 = </hexa_scorpion/Geometry/base_link/arm_base_link>
+                        custom rel physics:body1
+                        append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link/manipulation_link1_pitch_link>
+                        point3f physics:localPos0 = (0, 0, 0.06475)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+                }
+
+                def PhysicsFixedJoint "PhysicsFixedJoint"
+                {
+                    custom rel physics:body0
+                    append rel physics:body0 = </hexa_scorpion/Geometry/base_link>
+                    custom rel physics:body1
+                    append rel physics:body1 = </hexa_scorpion/Geometry/base_link/arm_base_link>
+                    point3f physics:localPos0 = (0.088, 0, 0)
+                    point3f physics:localPos1 = (0, 0, 0)
+                    quatf physics:localRot0 = (1, 0, 0, 0)
+                    quatf physics:localRot1 = (1, 0, 0, 0)
+                }
+            }
+        }
+    }
+
+    over "Physics"
+    {
+        over "PhysicsMaterial" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "NewtonMaterialAPI"]
+        )
+        {
+            float newton:contactDamping = 2000
+            float newton:contactStiffness = 1000000
+            float newton:rollingFriction = 0.0001
+            float newton:torsionalFriction = 0.005
+            float physics:dynamicFriction = 0.5
+            float physics:staticFriction = 0.5
+        }
+
+        over "PhysicsMaterial_1" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "NewtonMaterialAPI"]
+        )
+        {
+            float newton:contactDamping = 100
+            float newton:contactStiffness = 2500
+            float newton:rollingFriction = 0.0001
+            float newton:torsionalFriction = 0.005
+            float physics:dynamicFriction = 0.5
+            float physics:staticFriction = 0.5
+        }
+
+        over "PhysicsMaterial_2" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "NewtonMaterialAPI"]
+        )
+        {
+            float newton:contactDamping = 100
+            float newton:contactStiffness = 2500
+            float newton:rollingFriction = 0.1
+            float newton:torsionalFriction = 0.5
+            float physics:dynamicFriction = 1.5
+            float physics:staticFriction = 1.5
+        }
+    }
+}
+

@@ -1,0 +1,253 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "MuJoCo USD Converter v0.5.0"
+    }
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Scope "Instances"
+{
+    def Xform "drone_base" (
+        prepend references = @./geometries.usd@</Geometries/drone_base>
+    )
+    {
+        over "drone_base" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 5
+        }
+    }
+
+    def Xform "v2_prop_arm_cw" (
+        prepend references = @./geometries.usd@</Geometries/v2_prop_arm_cw>
+    )
+    {
+        over "v2_prop_arm_cw" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "v2_prop_arm_ccw" (
+        prepend references = @./geometries.usd@</Geometries/v2_prop_arm_ccw>
+    )
+    {
+        over "v2_prop_arm_ccw" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "arm_base_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/arm_base_link_geom>
+    )
+    {
+        over "arm_base_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "manipulation_link1_pitch_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/manipulation_link1_pitch_link_geom>
+    )
+    {
+        over "manipulation_link1_pitch_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "manipulation_link2_pitch_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/manipulation_link2_pitch_link_geom>
+    )
+    {
+        over "manipulation_link2_pitch_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "manipulation_link3_pitch_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/manipulation_link3_pitch_link_geom>
+    )
+    {
+        over "manipulation_link3_pitch_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+
+    def Xform "manipulation_link4_roll_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/manipulation_link4_roll_link_geom>
+    )
+    {
+        over "manipulation_link4_roll_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.01
+        }
+    }
+
+    def Xform "gripper_base_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/gripper_base_link_geom>
+    )
+    {
+        over "gripper_base_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_1>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.01
+        }
+    }
+
+    def Xform "manipulation_lfinger_link_geom" (
+        prepend references = @./geometries.usd@</Geometries/manipulation_lfinger_link_geom>
+    )
+    {
+        over "manipulation_lfinger_link_geom" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding:physics
+            prepend rel material:binding:physics = </hexa_scorpion/Physics/PhysicsMaterial_2>
+            double[] mjc:solref = [0.02, 1]
+            float newton:contactGap = 0 (
+                limits = {
+                    dictionary hard = {
+                        double minimum = 0
+                    }
+                }
+            )
+            token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            float physics:mass = 0.1
+        }
+    }
+}
+

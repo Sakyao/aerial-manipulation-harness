@@ -1,0 +1,6 @@
+[tool.isort]
+known_third_party = ["datasets"]
+# The packages live under source/, so isort cannot infer them from the repo
+# root. Declaring them keeps their imports in the trailing first-party block
+# instead of being merged in with isaaclab and the rest of the third party.
+known_first_party = ["ambench", "ambench_learn"]

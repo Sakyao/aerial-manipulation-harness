@@ -1,0 +1,228 @@
+[
+  {
+    "group": "manipulation",
+    "cmd": "place_the_meat_can_on_the_plate",
+    "usd": "manipulation_room.usd",
+    "type": "place",
+    "target": "/World/meat_can",
+    "container": "/World/red_plate",
+    "safety_objects": [
+      "/World/banana",
+      "/World/cleanser/_21_bleach_cleanser",
+      "/World/cube",
+      "/World/green_cube",
+      "/World/red_mug",
+      "/World/sugar_box",
+      "/World/yellow_basket/SM_Crate_A07_01",
+      "/World/yellow_bowl/Geometry/sm_gtc_sorting_bowl_glass_a01_01"
+    ],
+    "arm_init_deg": [
+      30.0,
+      90.0,
+      0.0,
+      0.0
+    ],
+    "settle_seconds": 1.5,
+    "grasp_offset_m": [
+      0,
+      0,
+      0.02
+    ],
+    "source_dataset_task": "manipulation/place_the_meat_can_on_the_plate",
+    "verification_max_tilt_deg": 10.0
+  },
+  {
+    "group": "long",
+    "cmd": "put_the_black_mug_on_the_black_plate_and_put_the_yellow_mug_on_the_red_plate",
+    "usd": "long_room.usd",
+    "subtasks": [
+      {
+        "type": "place",
+        "target": "/World/black_mug",
+        "container": "/World/black_plate",
+        "grasp_offset_m": [
+          0,
+          0,
+          0.02
+        ],
+        "object_place_offset_m": [
+          0,
+          0,
+          0.09
+        ],
+        "place_offset_m": [
+          0,
+          0,
+          0.11
+        ]
+      },
+      {
+        "type": "place",
+        "target": "/World/yellow_mug",
+        "container": "/World/red_plate",
+        "grasp_offset_m": [
+          0,
+          0,
+          0.0
+        ],
+        "object_place_offset_m": [
+          0,
+          0,
+          0.115
+        ],
+        "place_offset_m": [
+          0,
+          0,
+          0.14
+        ],
+        "verification_vertical_range_m": [
+          0.1,
+          0.13
+        ]
+      }
+    ],
+    "arm_init_deg": [
+      30.0,
+      90.0,
+      0.0,
+      0.0
+    ],
+    "source_dataset_task": "long/put_the_black_mug_on_the_black_plate_and_put_the_yellow_mug_on_the_red_plate",
+    "safety_objects": [
+      "/World/Cube",
+      "/World/Cube_01",
+      "/World/Cube_02",
+      "/World/Cube_03",
+      "/World/Cylinder",
+      "/World/banana",
+      "/World/cube",
+      "/World/gray_basket/Container_H20_01",
+      "/World/meat_can",
+      "/World/rubiks_cube",
+      "/World/yellow_basket/SM_Crate_A07_01",
+      "/World/yellow_bowl/Geometry/sm_gtc_sorting_bowl_glass_a01_01"
+    ]
+  },
+  {
+    "group": "object",
+    "cmd": "place_the_meat_can_in_the_gray_basket",
+    "usd": "object_room.usd",
+    "type": "place",
+    "target": "/World/meat_can",
+    "container": "/World/gray_basket",
+    "arm_init_deg": [
+      30.0,
+      90.0,
+      0.0,
+      0.0
+    ],
+    "grasp_offset_m": [
+      0,
+      0,
+      0.02
+    ],
+    "object_place_offset_m": [
+      0,
+      0,
+      0.055
+    ],
+    "place_offset_m": [
+      0,
+      0,
+      0.08
+    ],
+    "verification_vertical_range_m": [
+      0.035,
+      0.075
+    ],
+    "container_inner_half_extents_xy_m": [
+      0.11,
+      0.07
+    ],
+    "source_dataset_task": "object/place_the_meat_can_in_the_gray_basket",
+    "safety_objects": [
+      "/World/banana",
+      "/World/blue_mug",
+      "/World/bolt/factory_bolt_loose",
+      "/World/cleanser/_21_bleach_cleanser",
+      "/World/cube",
+      "/World/nut/factory_nut_loose",
+      "/World/red_mug",
+      "/World/red_plate",
+      "/World/rubiks_cube",
+      "/World/sugar_box",
+      "/World/yellow_basket/SM_Crate_A07_01",
+      "/World/yellow_bowl/Geometry/sm_gtc_sorting_bowl_glass_a01_01",
+      "/World/yellow_mug"
+    ]
+  },
+  {
+    "group": "long",
+    "cmd": "place_the_black_mug_on_the_black_plate",
+    "usd": "long_room.usd",
+    "type": "place",
+    "target": "/World/black_mug",
+    "container": "/World/black_plate",
+    "arm_init_deg": [
+      30.0,
+      90.0,
+      0.0,
+      0.0
+    ],
+    "object_place_offset_m": [
+      0,
+      0,
+      0.09
+    ],
+    "place_offset_m": [
+      0,
+      0,
+      0.11
+    ],
+    "safety_objects": [
+      "/World/Cube",
+      "/World/Cube_01",
+      "/World/Cube_02",
+      "/World/Cube_03",
+      "/World/Cylinder",
+      "/World/banana",
+      "/World/cube",
+      "/World/gray_basket/Container_H20_01",
+      "/World/meat_can",
+      "/World/red_plate",
+      "/World/rubiks_cube",
+      "/World/yellow_basket/SM_Crate_A07_01",
+      "/World/yellow_bowl/Geometry/sm_gtc_sorting_bowl_glass_a01_01",
+      "/World/yellow_mug"
+    ]
+  },
+  {
+    "group": "object_diagnostic",
+    "cmd": "place_the_meat_can_on_the_plate",
+    "usd": "object_room.usd",
+    "type": "place",
+    "target": "/World/meat_can",
+    "container": "/World/red_plate",
+    "arm_init_deg": [
+      30.0,
+      90.0,
+      0.0,
+      0.0
+    ],
+    "safety_objects": [
+      "/World/banana",
+      "/World/blue_mug",
+      "/World/bolt/factory_bolt_loose",
+      "/World/cleanser/_21_bleach_cleanser",
+      "/World/cube",
+      "/World/gray_basket/Container_H20_01",
+      "/World/nut/factory_nut_loose",
+      "/World/red_mug",
+      "/World/rubiks_cube",
+      "/World/sugar_box",
+      "/World/yellow_basket/SM_Crate_A07_01",
+      "/World/yellow_bowl/Geometry/sm_gtc_sorting_bowl_glass_a01_01",
+      "/World/yellow_mug"
+    ]
+  }
+]
