@@ -134,7 +134,7 @@ def _load_config(
     if benchmark == "air_vla":
         options = airvla.resolve_config(config.get("air_vla", {}), path.parent)
         if robot is not None:
-            options["robot"] = airvla.native_robot(robot)
+            options["robot"] = airvla.robot_profile(robot)
         if duration_s is not None:
             options["duration_s"] = duration_s
         _positive_number(options["duration_s"], "air_vla.duration_s")

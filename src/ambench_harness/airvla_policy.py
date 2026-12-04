@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from ambench_learn.policies.vlm_tools.vision import View
 
+from .airvla import robot_profile
 from .backends import register_backends
 from .perception_trace import PerceptionTrace
 from .policy import HarnessPolicy
@@ -40,8 +41,8 @@ class AirVlaPolicy:
         self.jaw = 1.0
         self.started = monotonic()
 
-        robot = self.config["air_vla"]["robot"]
-        if robot == "airvla":
+        robot = robot_profile(self.config["air_vla"]["robot"])
+        if robot == "quad_panda":
             # The Panda tool frame closes along Z. The shared gripper frame closes along Y.
             self.policy_to_native = Rotation.from_euler("x", -90., degrees=True)
             self.gripper = GripperGeometry(np.array([0.047, 0., 0.]), 0., 0.08)

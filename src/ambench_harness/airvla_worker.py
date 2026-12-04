@@ -9,6 +9,8 @@ import sys
 from time import monotonic
 import traceback
 
+from .airvla import native_robot
+
 
 def normalize_result(request, native, harness, elapsed, code):
     success = native.get("success") is True
@@ -74,7 +76,7 @@ def _run(request_path, request):
     # The launcher sets this before this Python interpreter starts.
     from run_amg import main as run_native
 
-    command = ["--robot", options["robot"], "--scene", request["scene"],
+    command = ["--robot", native_robot(options["robot"]), "--scene", request["scene"],
                "--tasks-json", options["task_file"], "--task-index", str(request["task_index"]),
                "--policy", "ambench_harness.airvla_policy:make_policy",
                "--device", request["config"]["device"], "--duration", str(options["duration_s"]),
