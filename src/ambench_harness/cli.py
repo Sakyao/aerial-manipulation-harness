@@ -318,6 +318,7 @@ def _schedule(config: dict, official: dict[str, str]) -> list[dict]:
 def _infra_error(planned: dict, error: str) -> dict:
     return {
         **{key: planned[key] for key in ("task", "env_id", "seed")},
+        **{key: planned[key] for key in ("benchmark", "seed_semantics") if key in planned},
         "status": "infra_error",
         "success": False,
         "official_subtasks": {},

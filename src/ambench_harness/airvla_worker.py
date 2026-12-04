@@ -1,6 +1,7 @@
 """Run one native AIR-VLA episode and normalize its result for the shared dashboard."""
 
 import argparse
+import faulthandler
 import json
 import os
 from pathlib import Path
@@ -66,7 +67,14 @@ def _run(request_path, request):
     if request["config"]["video_cameras"]:
         command.append("--video")
     started = monotonic()
-    code = run_native(command)
+    dump_interval = float(os.environ.get("AIRVLA_TRACE_AFTER_SECONDS", "0"))
+    if dump_interval > 0:
+        faulthandler.dump_traceback_later(dump_interval, repeat=True)
+    try:
+        code = run_native(command)
+    finally:
+        if dump_interval > 0:
+            faulthandler.cancel_dump_traceback_later()
     elapsed = monotonic() - started
     native = json.loads((reldir / "result.json").read_text())
     events = reldir / "harness_events.json"

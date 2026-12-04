@@ -6,6 +6,7 @@ import numpy as np
 
 from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
+from ambench_harness.airvla_policy import AirVlaPolicy, _rotation
 from ambench_harness.backends.grasp import Gpd
 from ambench_harness.policy import HarnessPolicy
 from ambench_harness.skills import bind_skill
@@ -88,6 +89,24 @@ class CleanPipelineTest(unittest.TestCase):
         self.assertTrue(event["withdrawal"]["goal_reached"])
         self.assertGreater(len(event["withdrawal"]["samples"]), 1)
         self.assertAlmostEqual(event["withdrawal"]["measured_path_length_m"], 0.12, places=2)
+
+    def test_panda_bridge_preserves_pose_and_converts_per_finger_width(self):
+        request = {"config": {"air_vla": {"robot": "airvla"}}, "output_dir": "/example"}
+        policy = AirVlaPolicy(request, "Pick the part")
+        sample = {"robot": {"tool_pos": [1., 2., 3.], "tool_quat_wxyz": [1., 0., 0., 0.],
+                            "gripper_finger_m": 0.03}, "cameras": {}}
+
+        class KeepPose:
+            def action(self, observation, views):
+                self.observation = observation
+                return observation.pose.copy()
+
+        backend = KeepPose()
+        policy.policy = backend
+        output = policy(sample)
+        np.testing.assert_allclose(output, [1., 2., 3., 1., 0., 0., 0., 1.], atol=1e-10)
+        np.testing.assert_allclose(_rotation(backend.observation.pose[3:7]).apply([0, 1, 0]), [0, 0, 1], atol=1e-10)
+        self.assertAlmostEqual(backend.observation.jaw_width, 0.06)
 
     def test_grasp_and_place_failure_each_stop_after_one_execution(self):
         for frozen_stage in ("grasp", "place"):
