@@ -11,6 +11,7 @@ from ambench.lab3_io import as_tensor
 
 class Lab3IOTest(unittest.TestCase):
     def test_raw_physx_inertia_keeps_values_and_shape(self):
+        wp.init()
         inertia = torch.arange(18, dtype=torch.float32).reshape(1, 2, 9)
         raw_physx = wp.from_torch(inertia)
 
