@@ -1,0 +1,62 @@
+"""Verify the evaluation policy switch and the native result contracts."""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from ambench_harness import baselines
+from ambench_harness.airvla_baseline import native_task
+
+
+class BaselineTest(unittest.TestCase):
+    def test_openpi_uses_same_ambench_environment_and_seed(self):
+        config = {"benchmark": "ambench", "device": "cuda:0", "disturbance": False,
+                  "video_cameras": ["ee_camera"]}
+        baselines.resolve(config, Path.cwd(), policy="openpi", url="ws://127.0.0.1:8000")
+        request = {"config": config, "env_id": "PressButton-Am-FAHexa-Abs-MPC-Direct-v0",
+                   "seed": 101, "prompt": "press the button", "output_dir": "/example"}
+        args = baselines.amb_eval_args(request)
+        self.assertEqual(args[args.index("--task") + 1], request["env_id"])
+        self.assertEqual(args[args.index("--seed") + 1], "101")
+        self.assertEqual(args[args.index("--port") + 1], "8000")
+
+    def test_airvla_requires_panda_for_the_native_action_contract(self):
+        config = {"benchmark": "air_vla", "air_vla": {"robot": "amg"}}
+        with self.assertRaisesRegex(ValueError, "quad_panda"):
+            baselines.resolve(config, Path.cwd(), policy="airvla_vla")
+
+    def test_native_airvla_uses_the_same_task_index_with_non_generated_scene(self):
+        with TemporaryDirectory() as tmp:
+            task_file = Path(tmp) / "tasks.json"
+            task_file.write_text(json.dumps([{"usd": "object_room.usd", "cmd": "other"},
+                                             {"usd": "long_room_local.usd", "cmd": "target"}]))
+            task = native_task({
+                "config": {"air_vla": {"task_file": str(task_file)}}, "task_index": 0, "scene": "long_room",
+            })
+        self.assertEqual(task, {"usd": "long_room.usd", "cmd": "target"})
+
+    def test_native_ambench_result_records_requested_policy(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "eval_summary.json").write_text(json.dumps({
+                "status": "completed", "rollouts": [{
+                    "success": True, "termination_reason": "success", "executed_steps": 90,
+                    "criteria": {"held": True},
+                }],
+            }))
+            (root / "baseline_runtime.json").write_text(json.dumps({"sim_step_s": 0.01}))
+            result = baselines.read_result({
+                "task": "LemonHarvesting", "env_id": "demo", "seed": 1,
+                "output_dir": tmp, "config": {"policy": "act"},
+            }, 2.)
+        self.assertEqual(result["policy"], "act")
+        self.assertEqual(result["official_subtasks"], {"held": True})
+        self.assertAlmostEqual(result["sim_seconds"], .9)
+
+    def test_dry_run_policy_config_can_show_unavailable_model(self):
+        config = {"benchmark": "ambench"}
+        baselines.resolve(config, Path.cwd(), policy="act")
+        self.assertEqual(config["policy"], "act")
+        with self.assertRaisesRegex(ValueError, "--checkpoint"):
+            baselines.require_policy_source(config)

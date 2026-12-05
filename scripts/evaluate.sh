@@ -8,6 +8,7 @@ config=
 output=
 gpu=
 model=
+policy=
 vlm_gpu=
 video=false
 benchmark=
@@ -15,7 +16,7 @@ dry_run=false
 options=()
 while (($#)); do
     case "$1" in
-        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark)
+        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark|--policy)
             if (($# < 2)) || [[ "$2" == --* ]]; then
                 printf '%s requires a value\n' "$1" >&2
                 exit 2
@@ -25,6 +26,7 @@ while (($#)); do
                 --output-dir) output=$2 ;;
                 --gpu) gpu=$2 ;;
                 --model) model=$2 ;;
+                --policy) policy=$2; options+=("$1" "$2") ;;
                 --vlm-gpu) vlm_gpu=$2 ;;
                 --benchmark) benchmark=$2 ;;
             esac
@@ -36,6 +38,9 @@ while (($#)); do
             cat <<'USAGE'
 Usage: ./scripts/evaluate.sh [--video | --config FILE] [--gpu INDEX]
                              [--benchmark ambench|air-vla] [--robot fa_hexa|amg|quad_panda] [--duration SEC]
+                             [--policy harness|act|diffusion_policy|openpi|airvla_vla]
+                             [--checkpoint PATH | --policy-url WS_URL] [--policy-id ID]
+                             [--env-profile NAME]
                              [--model CHECKPOINT_NAME] [--vlm-gpu INDEX]
                              [--output-dir DIR] [--all-tasks | --tasks TASK ...]
                              [--seeds SEED ...] [--method TOOL=BACKEND] [--dry-run]
@@ -77,6 +82,10 @@ if [[ ! -f "$config" ]]; then
     exit 2
 fi
 
+if [[ -n "$model" && -n "$policy" && "$policy" != harness ]]; then
+    printf '%s\n' '--model is only used for the Harness policy.' >&2
+    exit 2
+fi
 if [[ -n "$model" && ! "$model" =~ ^Qwen(2[.]5|3)-VL-[0-9]+B-Instruct$ ]]; then
     printf 'Use a local Qwen checkpoint name, such as Qwen3-VL-8B-Instruct.\n' >&2
     exit 2
@@ -90,6 +99,9 @@ native="$harness/benchmarks/ambench"
 isaac_python=${ISAACLAB_PYTHON:-/home/ljf/miniconda3/envs/isaacsim/bin/python}
 acados=${ACADOS_SOURCE_DIR:-/home/ljf/wrj/acados}
 export PYTHONPATH="$harness/src:$native/source/ambench:$native/source/ambench_learn:$harness/platforms/amg${PYTHONPATH:+:$PYTHONPATH}"
+if [[ -d "$harness/external/native-policy-deps" ]]; then
+    export PYTHONPATH="$PYTHONPATH:$harness/external/native-policy-deps"
+fi
 
 if [[ -z "${AMBENCH_ASSET_CACHE:-}" && -d "$HOME/ambench_assets" ]]; then
     export AMBENCH_ASSET_CACHE="$HOME/ambench_assets"
@@ -233,7 +245,7 @@ else
         local_vlm=("--local-vlm" "$model" "http://127.0.0.1:$model_port")
     fi
 
-    "$python_bin" - "$config" "${local_vlm[@]}" <<'PY'
+    "$python_bin" - "$config" "$policy" "${local_vlm[@]}" <<'PY'
 import os
 from pathlib import Path
 import sys
@@ -244,7 +256,7 @@ from ambench_harness.cli import _load_config
 from ambench_harness.vlm import VlmClient
 
 try:
-    model_override = tuple(sys.argv[3:]) or None  # --local-vlm MODEL URL
+    model_override = tuple(sys.argv[4:]) or None  # --local-vlm MODEL URL
     config = _load_config(Path(sys.argv[1]), None, None, local_vlm=model_override)
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable in this process. Check its NVIDIA device access.")
@@ -256,14 +268,15 @@ try:
         from imageio_ffmpeg import get_ffmpeg_exe
 
         get_ffmpeg_exe()
-    model = config["vlm"]
-    key_name = model.get("api_key_env")
-    vlm = VlmClient(
-        model["url"], backend=model["backend"], model=model.get("model"),
-        timeout_s=min(model["timeout_s"], 5), api_key=os.getenv(key_name) if key_name else None,
-    )
-    if not vlm.health()["ready"]:
-        raise RuntimeError("The configured VLM service is not ready.")
+    if (sys.argv[2] or config.get("policy", "harness")) == "harness":
+        model = config["vlm"]
+        key_name = model.get("api_key_env")
+        vlm = VlmClient(
+            model["url"], backend=model["backend"], model=model.get("model"),
+            timeout_s=min(model["timeout_s"], 5), api_key=os.getenv(key_name) if key_name else None,
+        )
+        if not vlm.health()["ready"]:
+            raise RuntimeError("The configured VLM service is not ready.")
 except (ImportError, OSError, ValueError, RuntimeError) as error:
     raise SystemExit(f"Evaluation preflight failed: {error}") from None
 PY

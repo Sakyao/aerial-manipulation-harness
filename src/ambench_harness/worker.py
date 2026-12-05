@@ -52,18 +52,12 @@ def main():
         app.close()
 
 
-def _single_env_path(path):
-    return path.replace("/World/envs/env_.*/", "/World/envs/env_0/")
-
-
 def evaluate(request, args, app, client, started):
     import gymnasium as gym
     import numpy as np
     import torch
     import ambench.tasks  # noqa: F401
     import isaaclab_tasks  # noqa: F401
-    from isaaclab.assets import AssetBaseCfg
-    from isaaclab.sensors import SensorBaseCfg
     from isaaclab_tasks.utils import parse_env_cfg
 
     from ambench.evaluation import SuccessCriteriaTracker
@@ -77,7 +71,7 @@ def evaluate(request, args, app, client, started):
     from ambench_learn.policies.vlm_tools.skills import GripperGeometry
     from .lab3_observation import read_robot, read_views
 
-    from .assets import use_cached_assets
+    from .ambench_runtime import parse_task_config, prepare_scene_config
     from .policy import HarnessPolicy
     from .tools import make_builtin_registry
 
@@ -85,21 +79,13 @@ def evaluate(request, args, app, client, started):
     config = request["config"]
     cameras = config.get("video_cameras", [])
     output = Path(request["output_dir"])
-    if config["robot"] == "amg":
-        from amg.benchmark.ambench_adapter import environment_config, register_suite
+    def parse_profile(task, *, device, num_envs):
+        return parse_task_config(parse_env_cfg, request, task, device=device, num_envs=num_envs)
 
-        register_suite()
-
-        def parse_profile(_env_id, *, device, num_envs):
-            cfg = environment_config(request["task"], device=device)
-            cfg.scene.num_envs = num_envs
-            return cfg
-    else:
-        parse_profile = parse_env_cfg
     cfg = configure_env_cfg(
         parse_env_cfg=parse_profile,
         task=env_id, device=args.device, num_envs=1, seed=request["seed"],
-        episode_length_s=None, disturbance=config.get("disturbance", False),
+        episode_length_s=config.get("episode_length_s"), disturbance=config.get("disturbance", False),
         scene_camera_cfg=make_scene_camera_cfg() if "scene_camera" in cameras else None,
     )
     semantics = resolve_eval_action_semantics(cfg)
@@ -113,20 +99,8 @@ def evaluate(request, args, app, client, started):
     }
     if not sensors:
         raise ValueError("The environment must provide a registered robot camera")
-    # In Lab 3 the env regex can also match descendants of a spawned USD.
-    # Each worker owns exactly one environment.
-    asset = profile.robot.asset
-    robot = profile.robot.replace(asset=asset.replace(prim_path=_single_env_path(asset.prim_path)))
-    cfg.robot_profile = profile.replace(robot=robot, **sensors)
-    for value in vars(cfg).values():
-        entries = value if isinstance(value, (list, tuple)) else (value,)
-        for entry in entries:
-            if isinstance(entry, (AssetBaseCfg, SensorBaseCfg)):
-                entry.prim_path = _single_env_path(entry.prim_path)
-    remaps = []
-    if config.get("asset_cache"):
-        remaps = use_cached_assets(cfg, Path(config["asset_cache"]), output / "asset_wrappers")
-        print(f"Cached asset paths resolved: {len(remaps)}", flush=True)
+    cfg.robot_profile = profile.replace(**sensors)
+    remaps = prepare_scene_config(cfg, request)
 
     from .backends import register_backends
 

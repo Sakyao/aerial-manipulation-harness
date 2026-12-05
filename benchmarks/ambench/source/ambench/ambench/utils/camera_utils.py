@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 import torch
 
+from ambench.lab3_io import as_tensor
+
 
 def get_camera_rgb(
     env: Any,
@@ -27,7 +29,9 @@ def get_camera_rgb(
     rgb = sensor.data.output.get("rgb")
     if rgb is None:
         raise KeyError(f"Camera '{camera_name}' has no RGB output.")
-    if not torch.is_tensor(rgb):
+    if hasattr(rgb, "torch"):
+        rgb = as_tensor(rgb)
+    elif not torch.is_tensor(rgb):
         rgb = torch.as_tensor(rgb)
     if env_indices is not None:
         rgb = rgb[env_indices]

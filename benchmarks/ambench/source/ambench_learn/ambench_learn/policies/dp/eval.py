@@ -18,6 +18,7 @@ from ambench_learn.eval.common import (
     add_common_eval_args,
     build_common_eval_metadata,
     configure_env_cfg,
+    launch_eval_app,
     make_scene_camera_cfg,
     resolve_eval_output_dir,
     run_evaluation_batches,
@@ -54,8 +55,7 @@ if not args_cli.checkpoint.is_file():
     parser.error(f"Checkpoint file not found: {args_cli.checkpoint}")
 
 # Launch simulator.
-args_cli.enable_cameras = True
-app_launcher = AppLauncher(args_cli)
+app_launcher = launch_eval_app(args_cli)
 simulation_app = app_launcher.app
 
 """Rest everything follows."""

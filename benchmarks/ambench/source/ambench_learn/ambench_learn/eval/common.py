@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
+import os
 import re
 import time
 from collections.abc import Callable, Sequence
@@ -164,7 +166,14 @@ def configure_env_cfg(
 ) -> Any:
     """Build an eval environment config with common runtime overrides."""
 
-    env_cfg = parse_env_cfg(task, device=device, num_envs=num_envs)
+    request_path = os.environ.get("AERIAL_HARNESS_AMBENCH_BASELINE_REQUEST")
+    if request_path:
+        from ambench_harness.ambench_runtime import parse_task_config, prepare_scene_config
+
+        request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+        env_cfg = parse_task_config(parse_env_cfg, request, task, device=device, num_envs=num_envs)
+    else:
+        env_cfg = parse_env_cfg(task, device=device, num_envs=num_envs)
     if seed is not None:
         env_cfg.seed = seed
     if episode_length_s is not None:
@@ -177,7 +186,27 @@ def configure_env_cfg(
         env_cfg.enable_wind_effect = True
     if scene_camera_cfg is not None:
         env_cfg.scene_camera_cfg = scene_camera_cfg
+    if request_path:
+        remaps = prepare_scene_config(env_cfg, request)
+        path = Path(request["output_dir"]) / "baseline_runtime.json"
+        path.write_text(json.dumps({
+            "sim_step_s": env_cfg.sim.dt * env_cfg.decimation,
+            "asset_cache_remaps": remaps,
+        }) + "\n", encoding="utf-8")
     return env_cfg
+
+
+def launch_eval_app(args):
+    """Start the supported launcher with the Harness process's headless settings."""
+    from isaaclab.app import AppLauncher
+
+    args.enable_cameras = True
+    if os.environ.get("AERIAL_HARNESS_AMBENCH_BASELINE_REQUEST"):
+        return AppLauncher(
+            args, headless=True, physics="physx", visualizer=["none"],
+            visualizer_explicit=True, multi_gpu=False,
+        )
+    return AppLauncher(args)
 
 
 def make_scene_camera_cfg(

@@ -14,7 +14,7 @@ from pathlib import Path
 _STATUSES = ("success", "timeout", "policy_failed", "infra_error")
 _TIMING_FIELDS = ("startup_seconds", "sim_seconds", "wall_seconds")
 _CSV_FIELDS = (
-    "benchmark", "task", "env_id", "seed", "seed_semantics", "success_protocol", "status", "success", "official_subtasks",
+    "benchmark", "policy", "task", "env_id", "seed", "seed_semantics", "success_protocol", "status", "success", "official_subtasks",
     *_TIMING_FIELDS, "vlm_calls", "tool_calls", "vlm_input_tokens",
     "vlm_output_tokens", "vlm_calls_missing_tokens", "blocked_union_seconds",
     "last_reported_stage", "reason", "error",
@@ -91,6 +91,7 @@ def _episode_row(episode: dict) -> dict:
     outputs = [_measurement(call.get("output_tokens")) for call in calls]
     return {
         "benchmark": episode.get("benchmark", "ambench"),
+        "policy": episode.get("policy", "harness"),
         "task": episode["task"],
         "env_id": episode.get("env_id"),
         "seed": episode.get("seed"),

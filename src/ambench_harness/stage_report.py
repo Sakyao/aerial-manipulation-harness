@@ -195,7 +195,9 @@ def _per_episode(run_dir, episode, events, methods):
     args = (plan or {}).get("args", {})
     skill = (plan or {}).get("skill") or episode.get("skill")
     tools = {(e.get("tool"), e.get("args", {}).get("name")): e for e in events if e.get("kind") == "tool"}
-    stages = [planning]
+    policy = episode.get("policy", "harness")
+    stages = [planning] if policy == "harness" else [
+        row("planning", "not_applicable", evidence=f"{policy} 直接生成动作")]
     if skill:
         stages.extend(_visual_rows(run_dir, native, tools.get(("locate", "object")), methods.get("segment")))
     if skill == "acquire_and_place":
@@ -220,7 +222,7 @@ def _per_episode(run_dir, episode, events, methods):
     official_state = "unknown" if episode["status"] == "infra_error" else "ok" if episode["success"] else "failed"
     stages.append(row("official", official_state, outcome=episode.get("reason"),
                       subtasks=episode.get("official_subtasks", {})))
-    return {"task": episode["task"], "seed": episode["seed"], "skill": skill,
+    return {"task": episode["task"], "seed": episode["seed"], "skill": skill, "policy": policy,
             "benchmark": episode.get("benchmark", "ambench"), "seed_semantics": episode.get("seed_semantics"),
             "status": episode["status"], "stages": stages}
 

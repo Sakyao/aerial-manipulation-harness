@@ -1,0 +1,125 @@
+"""Route native policy evaluators through the shared episode scheduler."""
+
+import json
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+
+AM_BENCH_MODULES = {
+    "act": "ambench_learn.policies.act.eval",
+    "diffusion_policy": "ambench_learn.policies.dp.eval",
+    "openpi": "ambench_learn.policies.pi.eval",
+}
+POLICIES = {
+    "ambench": ("harness", *AM_BENCH_MODULES),
+    "air_vla": ("harness", "airvla_vla"),
+}
+POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name in values))
+
+
+def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None, policy_id=None):
+    selected = policy or config.get("policy", "harness")
+    allowed = POLICIES[config["benchmark"]]
+    if selected not in allowed:
+        raise ValueError(f"Available policies for {config['benchmark']}: {', '.join(allowed)}")
+    options = config.get("policy_options", {})
+    if not isinstance(options, dict):
+        raise ValueError("policy_options must be a JSON object")
+    options = dict(options)
+    for key, value in (("checkpoint", checkpoint), ("url", url), ("id", policy_id)):
+        if value is not None:
+            options[key] = value
+    for key in ("checkpoint", "url", "id"):
+        if key in options and (not isinstance(options[key], str) or not options[key].strip()):
+            raise ValueError(f"policy_options.{key} must be a non-empty string")
+    if "checkpoint" in options:
+        options["checkpoint"] = str((config_directory / Path(options["checkpoint"]).expanduser()).resolve())
+    if "url" in options:
+        endpoint = urlsplit(options["url"])
+        if (endpoint.scheme not in ("ws", "wss") or not endpoint.hostname or endpoint.port is None
+                or endpoint.username is not None or endpoint.query or endpoint.fragment):
+            raise ValueError("Policy URL must be a credential-free ws://host:port endpoint")
+        if selected == "openpi" and (endpoint.scheme != "ws" or endpoint.path not in ("", "/")):
+            raise ValueError("AM-Bench OpenPI expects ws://host:port")
+    if "target_hz" in options and (type(options["target_hz"]) is not int or options["target_hz"] < 1):
+        raise ValueError("policy_options.target_hz must be a positive integer")
+    if "checkpoint" in options and selected not in ("act", "diffusion_policy"):
+        raise ValueError("--checkpoint is for act and diffusion_policy")
+    if "url" in options and selected not in ("openpi", "airvla_vla"):
+        raise ValueError("--policy-url is for openpi and airvla_vla")
+    if selected == "airvla_vla" and config["air_vla"]["robot"] != "quad_panda":
+        raise ValueError("The AIR-VLA 12-value VLA runner requires --robot quad_panda")
+    config["policy"] = selected
+    config["policy_options"] = options
+
+
+def require_policy_source(config):
+    policy = config["policy"]
+    options = config["policy_options"]
+    if policy in ("act", "diffusion_policy"):
+        checkpoint = options.get("checkpoint")
+        if checkpoint is None or not Path(checkpoint).exists():
+            raise ValueError(f"{policy} requires an existing policy checkpoint via --checkpoint")
+    if policy in ("openpi", "airvla_vla") and not options.get("url"):
+        raise ValueError(f"{policy} requires a running inference server via --policy-url")
+
+
+def worker_command(config, request):
+    worker = "airvla_baseline" if config["policy"] == "airvla_vla" else "ambench_baseline"
+    return [sys.executable, "-m", f"ambench_harness.{worker}", "--request", str(request)]
+
+
+def amb_eval_args(request):
+    config = request["config"]
+    options = config["policy_options"]
+    policy = config["policy"]
+    args = ["--task", request["env_id"], "--num-rollouts", "1", "--num-envs", "1",
+            "--seed", str(request["seed"]), "--device", config["device"],
+            "--output-dir", request["output_dir"]]
+    if config["disturbance"]:
+        args.append("--disturbance")
+    if config.get("episode_length_s") is not None:
+        args.extend(["--episode-length-s", str(config["episode_length_s"])])
+    if config["video_cameras"]:
+        args.extend(["--save-video", "--video-camera-names", *config["video_cameras"]])
+    if policy == "openpi":
+        endpoint = urlsplit(options["url"])
+        args.extend(["--host", endpoint.hostname, "--port", str(endpoint.port), "--prompt", request["prompt"]])
+        if options.get("id"):
+            args.extend(["--policy-id", options["id"]])
+        if options.get("target_hz"):
+            args.extend(["--policy-target-hz", str(options["target_hz"])])
+    else:
+        args.extend(["--checkpoint", options["checkpoint"]])
+    return args
+
+
+def read_result(request, wall_seconds):
+    native = Path(request["output_dir"])
+    policy = request["config"]["policy"]
+    files = sorted(path for path in native.rglob("*.mp4") if path.stat().st_size)
+    videos = {path.relative_to(native).as_posix(): str(path) for path in files}
+    result = {
+        **{key: request[key] for key in ("task", "env_id", "seed", "benchmark", "seed_semantics") if key in request},
+        "policy": policy, "wall_seconds": wall_seconds, "startup_seconds": None, "events": [],
+        "videos": videos, "native_dir": str(native),
+    }
+    if policy == "airvla_vla":
+        report = json.loads((native / "baseline_result.json").read_text(encoding="utf-8"))
+        result.update(success=report["success"], official_subtasks=report["subtasks"],
+                      sim_seconds=report["sim_seconds"], reason=report["reason"],
+                      success_protocol="airvla_original", legacy_scores=report["scores"])
+    else:
+        report = json.loads((native / "eval_summary.json").read_text(encoding="utf-8"))
+        if report["status"] != "completed" or len(report["rollouts"]) != 1:
+            raise ValueError(report.get("error") or "Native AM-Bench evaluation did not finish one rollout")
+        rollout = report["rollouts"][0]
+        runtime = json.loads((native / "baseline_runtime.json").read_text(encoding="utf-8"))
+        result.update(success=rollout["success"], official_subtasks=rollout.get("criteria", {}),
+                      sim_seconds=rollout["executed_steps"] * runtime["sim_step_s"],
+                      reason=rollout["termination_reason"], success_protocol="ambench_native")
+    result["status"] = "success" if result["success"] else "timeout" if result["reason"] in (
+        "time_limit", "timeout", "max_timesteps", "truncated"
+    ) else "policy_failed"
+    return result

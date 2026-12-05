@@ -18,7 +18,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from . import airvla, airvla_worker
+from . import airvla, airvla_worker, baselines
 from .backends import MODULES
 from .report import write_report
 from .runtime import check_runtime, installed_versions
@@ -43,6 +43,19 @@ TASK_PROMPTS = {
 _AM_BENCH_PROFILES = {
     "fa_hexa": "FAHexa-Abs-MPC",
     "amg": "AMGHexa-Abs-MPC",
+}
+_AM_BENCH_ENV_ROBOTS = {
+    "FAHexa-Abs-MPC": "fa_hexa",
+    "AMGHexa-Abs-MPC": "amg",
+    "FAHexa-Abs-PID": "fa_hexa",
+    "FAHexa-Abs-L1": "fa_hexa",
+    "FAHexa-BaseJoint-Abs-PID": "fa_hexa",
+    "FAHexa-BaseJoint-Abs-L1": "fa_hexa",
+    "UAHexa-Abs-PID": "ua_hexa",
+    "UAQuad-Abs-PID": "ua_quad",
+    "OmniHexa-Abs-PID": "omni_hexa",
+    "EE-Abs-PID": "ee",
+    "EE-Abs-L1": "ee",
 }
 _VIDEO_CAMERAS = {"base_camera", "ee_camera", "scene_camera"}
 _STATUSES = {"success", "timeout", "policy_failed", "infra_error"}
@@ -112,6 +125,7 @@ def _positive_number(value: object, field: str) -> None:
 def _load_config(
     path: Path, tasks: list[str] | None, seeds: list[int] | None, *, local_vlm: tuple[str, str] | None = None,
     robot: str | None = None, duration_s: float | None = None, all_tasks: bool = False,
+    env_profile: str | None = None,
 ) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -132,6 +146,8 @@ def _load_config(
 
     benchmark = config["benchmark"]
     if benchmark == "air_vla":
+        if env_profile is not None:
+            raise ValueError("--env-profile selects an AM-Bench environment")
         options = airvla.resolve_config(config.get("air_vla", {}), path.parent)
         if robot is not None:
             options["robot"] = airvla.robot_profile(robot)
@@ -151,11 +167,15 @@ def _load_config(
     elif benchmark == "ambench":
         if duration_s is not None:
             raise ValueError("--duration is an AIR-VLA option")
-        if robot is not None:
+        if env_profile is not None:
+            config["env_profile"] = env_profile
+        elif robot is not None:
             if robot not in _AM_BENCH_PROFILES:
-                raise ValueError("AM-Bench robots are fa_hexa and amg")
+                raise ValueError("AM-Bench --robot choices are fa_hexa and amg. Use --env-profile for other profiles.")
             config["env_profile"] = _AM_BENCH_PROFILES[robot]
         choices = set(TASK_PROMPTS)
+        if config.get("episode_length_s") is not None:
+            _positive_number(config["episode_length_s"], "episode_length_s")
     else:
         raise ValueError("benchmark must be ambench or air_vla")
     if all_tasks:
@@ -171,9 +191,11 @@ def _load_config(
 
     profile = config["env_profile"]
     if benchmark == "ambench":
-        if profile not in _AM_BENCH_PROFILES.values():
-            raise ValueError(f"Available AM-Bench profiles: {', '.join(_AM_BENCH_PROFILES.values())}")
-        config["robot"] = next(robot for robot, name in _AM_BENCH_PROFILES.items() if name == profile)
+        if not isinstance(profile, str) or profile not in _AM_BENCH_ENV_ROBOTS:
+            raise ValueError(f"Available AM-Bench profiles: {', '.join(_AM_BENCH_ENV_ROBOTS)}")
+        config["robot"] = _AM_BENCH_ENV_ROBOTS[profile]
+        if robot is not None and robot != config["robot"]:
+            raise ValueError("--robot and --env-profile select different AM-Bench embodiments")
     if type(config["perception_trace"]) is not bool:
         raise ValueError("perception_trace must be true or false")
     if type(config["disturbance"]) is not bool:
@@ -374,7 +396,10 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
         sys.executable, "-m", "ambench_harness.worker", "--request", str(request_path),
         "--device", config["device"],
     ]
-    if config.get("benchmark") == "air_vla":
+    native_baseline = config.get("policy", "harness") != "harness"
+    if native_baseline:
+        command = baselines.worker_command(config, request_path)
+    elif config.get("benchmark") == "air_vla":
         command = airvla.worker_command(config, request_path)
     imports = [str(root / ".runtime")]
     imports.extend(str(Path(entry).resolve()) for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep) if entry)
@@ -392,18 +417,23 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
         result = _infra_error(planned, f"Worker launch failed ({type(error).__name__}): {command[0]}")
     else:
         try:
-            if config.get("benchmark") == "air_vla" and not result_path.is_file():
+            if native_baseline:
+                recovered = baselines.read_result(request, monotonic() - started)
+                _validate_result(recovered, planned)
+                _write_json(result_path, recovered)
+            elif config.get("benchmark") == "air_vla" and not result_path.is_file():
                 # Kit may terminate its process after the native result and video are saved.
                 recovered = airvla_worker.read_native_result(request, monotonic() - started, process.returncode)
                 _validate_result(recovered, planned)
                 _write_json(result_path, recovered)
             result = json.loads(result_path.read_text(encoding="utf-8"))
             _validate_result(result, planned)
-        except (OSError, ValueError, UnicodeError) as error:
-            result = _infra_error(planned, f"Worker did not produce a valid result (exit {process.returncode}, {type(error).__name__})")
+        except (OSError, ValueError, KeyError, UnicodeError) as error:
+            result = _infra_error(planned, f"Worker did not produce a valid result (exit {process.returncode}): {error}")
         if process.returncode and result["status"] != "infra_error":
             result = _infra_error(planned, f"Worker exited with code {process.returncode} after writing a result")
 
+    result.setdefault("policy", config.get("policy", "harness"))
     result["worker_wall_seconds"] = monotonic() - started
     return result
 
@@ -434,13 +464,22 @@ def _fingerprint_artifacts(output_dir: Path) -> None:
 
 def _evaluate(args: argparse.Namespace) -> int:
     config = _load_config(args.config, args.tasks, args.seeds, local_vlm=args.local_vlm,
-                          robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks)
+                          robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks,
+                          env_profile=args.env_profile)
+    baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=str(args.checkpoint) if args.checkpoint is not None else None,
+                      url=args.policy_url, policy_id=args.policy_id)
+    if config["policy"] == "harness" and config["benchmark"] == "ambench":
+        if config["env_profile"] not in _AM_BENCH_PROFILES.values():
+            raise ValueError("The Harness uses the fa_hexa or amg absolute end-effector MPC profile")
+    if config["policy"] != "harness" and (args.method or args.local_vlm):
+        raise ValueError("--method and --model are Harness policy options")
     for override in args.method or ():
         tool, separator, method = override.partition("=")
         if not separator or not tool.strip() or not method.strip():
             raise ValueError("--method must be tool=backend")
         config["methods"][tool] = method
     if not args.dry_run:
+        baselines.require_policy_source(config)
         check_runtime()
     output_dir = args.output_dir.expanduser().resolve()
     return _run_evaluation(args, config, output_dir)
@@ -455,6 +494,9 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
     if not args.dry_run:
         code = Path(shutil.copytree(code, output_dir / ".runtime" / code.name,
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc")))
+    benchmark_data = airvla.provenance(config["air_vla"]) if is_air_vla else _benchmark_provenance(config)
+    if config.get("policy") == "airvla_vla":
+        benchmark_data["success_protocol"] = "airvla_original"
     manifest = {
         "schema_version": 1,
         "state": "dry_run" if args.dry_run else "running",
@@ -463,8 +505,9 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
         "config_sha256": hashlib.sha256(_json(config).encode()).hexdigest(),
         "config": config,
         "benchmark": config["benchmark"],
+        "policy": config.get("policy", "harness"),
         "runtime": {"python": sys.executable, **installed_versions()},
-        **({"air_vla": airvla.provenance(config["air_vla"])} if is_air_vla else {"ambench": _benchmark_provenance(config)}),
+        ("air_vla" if is_air_vla else "ambench"): benchmark_data,
         "harness_source_sha256": {
             path.relative_to(code).as_posix(): _sha256(path)
             for path in sorted(code.rglob("*"))
@@ -524,7 +567,12 @@ def main(argv: list[str] | None = None) -> int:
     tasks.add_argument("--all-tasks", action="store_true", help="schedule the complete selected benchmark")
     evaluate.add_argument("--seeds", nargs="+", type=int)
     evaluate.add_argument("--robot", choices=("fa_hexa", "amg", "quad_panda", "airvla"), help="robot profile for the selected benchmark")
+    evaluate.add_argument("--env-profile", choices=tuple(_AM_BENCH_ENV_ROBOTS), help="exact AM-Bench robot/action/controller profile")
     evaluate.add_argument("--duration", type=float, help="AIR-VLA episode budget in simulation seconds")
+    evaluate.add_argument("--policy", choices=baselines.POLICY_NAMES, help="select a Harness or upstream policy evaluator")
+    evaluate.add_argument("--checkpoint", type=Path, help="ACT or Diffusion Policy checkpoint on this host")
+    evaluate.add_argument("--policy-url", help="OpenPI or AIR-VLA WebSocket policy service")
+    evaluate.add_argument("--policy-id", help="name of the served policy for evaluation metadata")
     evaluate.add_argument("--method", action="append", help="override a tool backend, e.g. locate=grounding_dino")
     evaluate.add_argument("--local-vlm", nargs=2, metavar=("MODEL", "URL"), help=argparse.SUPPRESS)
     evaluate.add_argument("--dry-run", action="store_true", help="write the planned matrix without starting workers")

@@ -6,18 +6,28 @@ import time
 import shutil
 import json
 import math
+from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
+import isaacsim
 from isaacsim import SimulationApp
 
 # =================================================================================
 # 1. Simulation Application Setup
 # =================================================================================
 CONFIG = {
-    "headless": False,       
+    "headless": os.environ.get("AERIAL_HARNESS_AIRVLA_BASELINE") == "1",
     "enable_cameras": True,  
 }
+if os.environ.get("AERIAL_HARNESS_AIRVLA_BASELINE"):
+    deprecated = Path(isaacsim.__file__).resolve().parent / "extsDeprecated"
+    CONFIG["extra_args"] = [
+        "--ext-folder", str(deprecated),
+        "--enable", "isaacsim.core.api",
+        "--enable", "isaacsim.core.prims",
+        "--enable", "isaacsim.robot.manipulators.examples",
+    ]
 simulation_app = SimulationApp(CONFIG)
 
 # ------------------- Core Imports (Must follow SimulationApp) -------------------
@@ -34,13 +44,13 @@ import msgpack_numpy
 msgpack_numpy.patch() 
 
 # Isaac Sim Core Modules
-from omni.isaac.core.utils.stage import open_stage
+from isaacsim.core.utils.stage import open_stage
 from isaacsim.core.api import World
 from isaacsim.core.prims import XFormPrim, SingleRigidPrim
-from omni.isaac.core.materials import PhysicsMaterial
-from omni.isaac.core.prims import GeometryPrim
+from isaacsim.core.api.materials import PhysicsMaterial
+from isaacsim.core.prims import GeometryPrim
 from isaacsim.robot.manipulators.examples.franka import Franka
-from omni.isaac.core.utils.types import ArticulationAction 
+from isaacsim.core.utils.types import ArticulationAction
 import omni.replicator.core as rep
 
 # =================================================================================
@@ -141,9 +151,11 @@ class ServerInterface:
             unpacked_data = msgpack.unpackb(result, raw=False)
             
             if isinstance(unpacked_data, dict):
-                actions_dict = unpacked_data.get('actions') or unpacked_data.get(b'actions')
+                actions_dict = unpacked_data.get('actions')
+                if actions_dict is None:
+                    actions_dict = unpacked_data.get(b'actions')
                 
-                if actions_dict:
+                if actions_dict is not None:
                     if isinstance(actions_dict, np.ndarray):
                         action_arr = actions_dict
                     elif isinstance(actions_dict, dict):
@@ -163,13 +175,20 @@ class ServerInterface:
                             if action_arr.size % ACTION_DIM == 0:
                                 action_arr = action_arr.reshape(-1, ACTION_DIM)
                         
+                        if (action_arr.ndim != 2 or action_arr.shape[1] != 12
+                                or not action_arr.shape[0] or not np.isfinite(action_arr).all()):
+                            raise ValueError("AIR-VLA policy must return finite 12-value actions")
                         chunk_len = min(5, action_arr.shape[0])
                         return action_arr[:chunk_len].tolist()
 
+            if os.environ.get("AERIAL_HARNESS_AIRVLA_BASELINE"):
+                raise RuntimeError("AIR-VLA inference service returned no actions")
             # Default fallback action chunk
             return [[0.0]*11 + [0.0]] * 5 
             
         except Exception as e:
+            if os.environ.get("AERIAL_HARNESS_AIRVLA_BASELINE"):
+                raise
             print(f"[ERROR] Inference issue: {e}")
             return None
 
@@ -599,8 +618,11 @@ def run_simulation(args):
         init_arm_joints = np.array([0.0, -np.pi/4, 0.0, -3*np.pi/4, 0.0, np.pi/2, np.pi/4, 0.04, 0.04])
         franka.set_joint_positions(init_arm_joints, joint_indices=ARM_INDICES_ARR)
         
-        time_limit = 80.0 if task['group'] == 'long' else 50.0
-        max_inference_steps = int(time_limit / CHUNK_DURATION)
+        time_limit = getattr(args, 'duration_s', None)
+        if time_limit is None:
+            time_limit = 80.0 if task['group'] == 'long' else 50.0
+        max_action_steps = max(1, round(time_limit / PHYSICS_DT))
+        max_inference_steps = math.ceil(max_action_steps / CHUNK_SIZE)
 
         for episode in range(1, 2): 
             print(f"  [Sim] Running Episode {episode}/1 (Limit: {time_limit}s)...")
@@ -621,11 +643,12 @@ def run_simulation(args):
             
             gripper_was_closed = False
             task_completed = False
+            action_steps = 0
             
             for inf_step in range(max_inference_steps):
                 images = sensors.capture()
                 
-                if VIDEO_SOURCE_CAM in images:
+                if getattr(args, 'record_video', True) and VIDEO_SOURCE_CAM in images:
                     episode_frames.append(images[VIDEO_SOURCE_CAM].copy())
 
                 raw_joints = franka.get_joint_positions(joint_indices=ARM_INDICES_ARR)
@@ -641,9 +664,11 @@ def run_simulation(args):
                 actions_chunk = server.get_action(task['cmd'], images, robot_state=robot_state_vec)
                 
                 if actions_chunk is None or len(actions_chunk) == 0:
+                     if getattr(args, 'baseline_result', None):
+                         raise RuntimeError("AIR-VLA inference service did not supply a 12-value action chunk")
                      actions_chunk = [[0.0]*11 + [current_gripper_state]] * CHUNK_SIZE
                 
-                for action_data in actions_chunk:
+                for action_data in actions_chunk[:max_action_steps - action_steps]:
                     step_base_pos, step_base_quat = franka_parent.get_world_poses()
                     step_base_pos = step_base_pos[0]
                     step_r = R.from_quat([step_base_quat[0][1], step_base_quat[0][2], step_base_quat[0][3], step_base_quat[0][0]])
@@ -693,6 +718,7 @@ def run_simulation(args):
                     
                     gripper_was_closed = is_close
                     evaluator.update(task, gripper_was_closed)
+                    action_steps += 1
                 
                 if all(evaluator.subtasks_done):
                     task_completed = True
@@ -703,6 +729,16 @@ def run_simulation(args):
             
             final_img = episode_frames[-1] if episode_frames else np.zeros((480, 640, 3), dtype=np.uint8)
             logger.log_episode(task, episode, metrics, final_img, episode_frames)
+            baseline_result = getattr(args, 'baseline_result', None)
+            if baseline_result is not None:
+                result = {
+                    "success": task_completed,
+                    "reason": "success" if task_completed else "time_limit",
+                    "sim_seconds": action_steps * PHYSICS_DT,
+                    "subtasks": {f"subtask_{i}": bool(done) for i, done in enumerate(evaluator.subtasks_done, 1)},
+                    "scores": metrics,
+                }
+                baseline_result.write_text(json.dumps(result, allow_nan=False) + "\n", encoding="utf-8")
             
             print(f"    [Result] Total: {metrics['total_score']:.2f} (UAV: {metrics['uav_score']:.1f}, Arm: {metrics['arm_score']:.1f}, Safety: {metrics['safety_score']:.1f}, Completion: {metrics['completion_score']:.1f})")
 
