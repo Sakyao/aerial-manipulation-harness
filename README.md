@@ -1,5 +1,7 @@
 # Aerial Manipulation Harness
 
+[中文仓库结构、执行流程和评测输出说明](docs/REPOSITORY_STRUCTURE.md)
+
 One evaluation repository for AM-Bench and AIR-VLA. Both use Isaac Sim 6.1
 and Isaac Lab 3.0, the same VLM planner, Markdown Skills, pluggable Tools,
 and reporting. Each benchmark retains its own environment and success judge.
