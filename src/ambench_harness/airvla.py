@@ -59,6 +59,16 @@ def catalogue(path):
     return entries
 
 
+def unavailable_original_judge_tasks(path):
+    """The released judge checks drawer displacement only and cannot judge closing."""
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [
+        task_id for task_id, task in zip(catalogue(path), rows, strict=True)
+        if any(sub.get("type") == "drawer" and sub.get("operation") == "close"
+               for sub in task.get("subtasks", [task]))
+    ]
+
+
 def schedule(config):
     options = config["air_vla"]
     entries = catalogue(options["task_file"])

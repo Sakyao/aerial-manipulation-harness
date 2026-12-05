@@ -467,7 +467,7 @@ def _evaluate(args: argparse.Namespace) -> int:
                           robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks,
                           env_profile=args.env_profile)
     baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=str(args.checkpoint) if args.checkpoint is not None else None,
-                      url=args.policy_url, policy_id=args.policy_id)
+                      url=args.policy_url, policy_id=args.policy_id, all_tasks=args.all_tasks)
     if (config["policy"] == "harness" and config["benchmark"] == "ambench"
             and "-BaseJoint-" in config["env_profile"]):
         raise ValueError("The Harness requires an absolute end-effector profile")

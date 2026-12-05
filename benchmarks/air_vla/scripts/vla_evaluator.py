@@ -316,7 +316,7 @@ class Evaluator:
         if check_obj_path not in self.saver.initial_states: return False
         _, curr_quat = XFormPrim(check_obj_path).get_world_poses()
         init_quat = self.saver.initial_states[check_obj_path]["quat"]
-        r_curr = R.from_quat([curr_quat[1], curr_quat[2], curr_quat[3], curr_quat[0]])
+        r_curr = R.from_quat(curr_quat[0][[1, 2, 3, 0]])
         r_init = R.from_quat([init_quat[1], init_quat[2], init_quat[3], init_quat[0]])
         diff = (r_curr * r_init.inv()).as_euler('xyz', degrees=True)
         return np.max(np.abs(diff)) > angle

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ambench_harness import baselines
+from ambench_harness import airvla, baselines
 from ambench_harness.airvla_baseline import native_task
 
 
@@ -41,6 +41,20 @@ class BaselineTest(unittest.TestCase):
                 "config": {"air_vla": {"task_file": str(task_file)}}, "task_index": 0, "scene": "long_room",
             })
         self.assertEqual(task, {"usd": "long_room.usd", "cmd": "target"})
+
+    def test_original_judge_does_not_score_drawer_closure(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task_file = root / "tasks.json"
+            task_file.write_text(json.dumps([
+                {"usd": "object_room.usd", "cmd": "open drawer", "type": "drawer", "operation": "open"},
+                {"usd": "object_room.usd", "cmd": "close drawer", "type": "drawer", "operation": "close"},
+            ]))
+            config = {"benchmark": "air_vla", "air_vla": {"robot": "quad_panda", "task_file": str(task_file)},
+                      "tasks": list(airvla.catalogue(task_file))}
+            baselines.resolve(config, root, policy="airvla_vla", all_tasks=True)
+        self.assertEqual(config["tasks"], ["object_room__open_drawer"])
+        self.assertIn("object_room__close_drawer", config["unscored_tasks"])
 
     def test_native_ambench_result_records_requested_policy(self):
         with TemporaryDirectory() as tmp:

@@ -19,7 +19,7 @@ POLICIES = {
 POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name in values))
 
 
-def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None, policy_id=None):
+def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None, policy_id=None, all_tasks=False):
     selected = policy or config.get("policy", "harness")
     allowed = POLICIES[config["benchmark"]]
     if selected not in allowed:
@@ -49,8 +49,19 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
         raise ValueError("--checkpoint is for act and diffusion_policy")
     if "url" in options and selected not in ("openpi", "airvla_vla"):
         raise ValueError("--policy-url is for openpi and airvla_vla")
-    if selected == "airvla_vla" and config["air_vla"]["robot"] != "quad_panda":
-        raise ValueError("The AIR-VLA 12-value VLA runner requires --robot quad_panda")
+    if selected == "airvla_vla":
+        from .airvla import unavailable_original_judge_tasks
+
+        air = config["air_vla"]
+        if air["robot"] != "quad_panda":
+            raise ValueError("The AIR-VLA 12-value VLA runner requires --robot quad_panda")
+        unavailable = set(unavailable_original_judge_tasks(air["task_file"])).intersection(config["tasks"])
+        if unavailable:
+            if not all_tasks:
+                raise ValueError("The AIR-VLA original judge cannot score drawer closure. "
+                                 f"Use the physical-judge policy for {', '.join(sorted(unavailable))}.")
+            config["tasks"] = [task for task in config["tasks"] if task not in unavailable]
+            config["unscored_tasks"] = dict.fromkeys(sorted(unavailable), "native_judge_cannot_score_drawer_closure")
     config["policy"] = selected
     config["policy_options"] = options
 
