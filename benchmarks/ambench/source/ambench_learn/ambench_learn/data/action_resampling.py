@@ -4,10 +4,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
-from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 from ambench.recording.paths import load_env_cfg
 from ambench_learn.data.action_semantics import (
@@ -22,6 +21,10 @@ from ambench_learn.utils.rotation_math import (
     normalize_quat,
     slerp_quat,
 )
+
+
+if TYPE_CHECKING:
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 
 def resolve_dataset_action_semantics(raw_dataset: LeRobotDataset) -> str:
