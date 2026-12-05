@@ -1,6 +1,6 @@
 # Aerial Manipulation Harness
 
-[中文仓库结构、执行流程和评测输出说明](docs/REPOSITORY_STRUCTURE.md)
+[中文仓库结构、执行流程和评测输出说明](docs/REPOSITORY_STRUCTURE.md) · [原版策略与 Harness 对照评测](docs/POLICY_EVALUATION.md)
 
 One evaluation repository for AM-Bench and AIR-VLA. Both use Isaac Sim 6.1
 and Isaac Lab 3.0, the same VLM planner, Markdown Skills, pluggable Tools,
@@ -91,8 +91,8 @@ workflow declares tool order. The configured backend can be fixed for an
 experiment. The environment supplies the official result: AM-Bench reports
 task criteria and AIR-VLA reports its native physical verification. The
 local AIR-VLA backend uses xyz, WXYZ tool orientation and a gripper scalar
-through MPC. The original 12-value AIR-VLA action interface is a separate
-runtime under the AIR-VLA source tree.
+through MPC. The original 12-value AIR-VLA action interface is available through `--policy airvla_vla` with the compatibility
+runner described above.
 
 ## Build GPD
 

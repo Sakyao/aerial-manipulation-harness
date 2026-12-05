@@ -95,6 +95,7 @@ if [[ -n "$vlm_gpu" && ( -z "$model" || ! "$vlm_gpu" =~ ^[0-9]+$ ) ]]; then
     exit 2
 fi
 
+export AERIAL_HARNESS_ROOT="$harness"
 native="$harness/benchmarks/ambench"
 isaac_python=${ISAACLAB_PYTHON:-/home/ljf/miniconda3/envs/isaacsim/bin/python}
 acados=${ACADOS_SOURCE_DIR:-/home/ljf/wrj/acados}

@@ -17,6 +17,10 @@ def run(request_path):
     request = json.loads(request_path.read_text(encoding="utf-8"))
     policy = request["config"]["policy"]
     module = AM_BENCH_MODULES[policy]
+    root = Path(os.environ.get("AERIAL_HARNESS_ROOT", Path(__file__).resolve().parents[2]))
+    deps = root / "external" / "native-policy-deps" / policy
+    if deps.is_dir():
+        sys.path.insert(0, str(deps))
     os.environ[REQUEST_ENV] = str(request_path)
     sys.argv[:] = [module, *amb_eval_args(request)]
     runpy.run_module(module, run_name="__main__")

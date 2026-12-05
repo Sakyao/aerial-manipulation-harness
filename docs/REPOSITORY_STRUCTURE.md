@@ -55,6 +55,8 @@ cd /home/sjs/records/pkg/aerial-manipulation-harness
 
 `--dry-run` 生成任务计划，不启动仿真。AM-Bench 的 `--seeds` 用于任务随机化。AIR-VLA 当前原生场景布局固定，`--seeds` 记录重复运行的编号。模型权重、GPD 运行依赖和 AIR-VLA 的外部场景资产见 [README](../README.md#runtime-and-assets)。
 
+`--policy` 可在作者的评测路线与 Harness 之间切换。模型依赖、两种动作协议和对照命令见 [策略对照评测](POLICY_EVALUATION.md)。
+
 ## 到哪里看结果
 
 每次运行会创建一个 `runs/` 子目录，也可以用 `--output-dir` 指定路径。

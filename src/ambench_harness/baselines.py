@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import socket
 import sys
 from urllib.parse import urlsplit
 
@@ -68,8 +69,15 @@ def require_policy_source(config):
                 raise ValueError(f"ACT checkpoint has no pretrained_model directory at {pretrained}")
         elif not path.is_file():
             raise ValueError(f"Diffusion Policy requires a checkpoint file at {path}")
-    if policy in ("openpi", "airvla_vla") and not options.get("url"):
-        raise ValueError(f"{policy} requires a running inference server via --policy-url")
+    if policy in ("openpi", "airvla_vla"):
+        if not options.get("url"):
+            raise ValueError(f"{policy} requires a running inference server via --policy-url")
+        endpoint = urlsplit(options["url"])
+        try:
+            with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5):
+                pass
+        except OSError as error:
+            raise ValueError(f"{policy} inference server is unreachable at {options['url']}: {error}") from error
 
 
 def uses_native_baseline(config):
