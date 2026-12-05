@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 import torch
 
+from ambench.lab3_io import as_tensor
+
 
 @dataclass
 class PIDJointGains:
@@ -290,7 +292,7 @@ class PIDJointController:
             # where M is mass matrix, G is gravity vector
 
             # Get gravity vector from Isaac Lab
-            gravity_torques_all = self.root_physx_view.get_gravity_compensation_forces()
+            gravity_torques_all = as_tensor(self.root_physx_view.get_gravity_compensation_forces())
             # If mobile base exists, first 6 DOFs are base (x, y, z, roll, pitch, yaw), so offset joint_ids by 6
             if self.has_mobile_base:
                 gravity_joint_ids = self.joint_ids + 6
@@ -300,7 +302,7 @@ class PIDJointController:
 
             # Get mass matrix from Isaac Lab
             # Use get_generalized_mass_matrices() for full articulation mass matrix
-            mass_matrices_all = self.root_physx_view.get_generalized_mass_matrices().to(self.device)
+            mass_matrices_all = as_tensor(self.root_physx_view.get_generalized_mass_matrices()).to(self.device)
 
             # Extract arm joint mass matrix
             if self.has_mobile_base:

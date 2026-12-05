@@ -4,6 +4,7 @@
 """Isaac Lab 3.0 I/O for AM-Bench's WXYZ observations and task logic."""
 
 import torch
+import warp as wp
 
 
 _QUATERNION_FIELDS = {"body_quat_w", "root_quat_w", "root_link_quat_w"}
@@ -25,8 +26,12 @@ def xyzw_rotation(rotation: tuple[float, float, float, float]) -> tuple[float, f
 
 
 def as_tensor(data) -> torch.Tensor:
-    """Get the Torch view of an Isaac Lab ProxyArray or accept a Torch tensor."""
-    return data if isinstance(data, torch.Tensor) else data.torch
+    """Read Torch, Isaac Lab ProxyArray, and raw PhysX Warp array values."""
+    if isinstance(data, torch.Tensor):
+        return data
+    if isinstance(data, wp.array):
+        return wp.to_torch(data)
+    return data.torch
 
 
 def asset_data(asset, field: str) -> torch.Tensor:

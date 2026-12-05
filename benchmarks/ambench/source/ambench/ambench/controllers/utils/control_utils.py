@@ -12,7 +12,7 @@ including physical-parameter computation and motor-frame transforms.
 import torch
 from isaaclab.assets import Articulation
 
-from ambench.lab3_io import asset_data
+from ambench.lab3_io import as_tensor, asset_data
 
 
 def get_aggregate_physical_parameters(robot: Articulation, scene):
@@ -42,7 +42,7 @@ def get_aggregate_physical_parameters(robot: Articulation, scene):
     total_mass = torch.sum(body_masses, dim=1)  # [num_envs]
 
     # 2. Get inertia tensors for all links and convert to principal moments format
-    body_inertias_raw = robot.root_physx_view.get_inertias().to(device)
+    body_inertias_raw = as_tensor(robot.root_physx_view.get_inertias()).to(device)
 
     # Convert to [num_envs, num_bodies, 3] format (principal moments)
     body_inertias_3x3 = body_inertias_raw.view(num_envs, num_bodies, 3, 3)
