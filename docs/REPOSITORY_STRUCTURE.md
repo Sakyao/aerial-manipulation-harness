@@ -69,6 +69,8 @@ cd /home/sjs/records/pkg/aerial-manipulation-harness
 
 ## 当前兼容状态
 
-四种组合都通过了任务计划预检。合并时的真实仿真中，AM-Bench 的 AMG 进入了动作执行，AIR-VLA 的 Panda 完成了检测、分割和 GPD 候选生成。
+四种组合都通过了任务计划预检。AM-Bench 的 12 项任务在两种本体上共 24 个配置均通过加载与绝对末端动作接口检查。
 
-AM-Bench 的原版 FAHexa 在控制器初始化时读取机体惯量。Isaac Sim 6.1 的 PhysX 接口返回 Warp 数组，原代码用 Torch 的 `.view(...)` 处理它，初始化提前结束。这个回合尚未开始目标检测，也没有产生感知阶段结果。
+FAHexa 的 6.1 迁移使用统一的输入转换处理惯量、质量矩阵和重力补偿力。Isaac Lab 的代理张量和 PhysX 的 Warp 数组转换为 Torch 张量后，再用于原有控制计算。按按钮、框架装配和取柠檬三个场景均完成了复位和 120 步物理冒烟测试。柠檬场景复测使用服务器的本地 USD 资产缓存。
+
+FAHexa 用 Qwen3-VL-8B-Instruct 完成了 PressButton 的完整回合（种子 101，官方通过，仿真用时 4.98 秒），同时保存前视和腕视录像。14 项回归测试通过。任务完成率以各基准的完整回合判分为准。
