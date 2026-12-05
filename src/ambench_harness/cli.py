@@ -396,7 +396,7 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
         sys.executable, "-m", "ambench_harness.worker", "--request", str(request_path),
         "--device", config["device"],
     ]
-    native_baseline = config.get("policy", "harness") != "harness"
+    native_baseline = baselines.uses_native_baseline(config)
     if native_baseline:
         command = baselines.worker_command(config, request_path)
     elif config.get("benchmark") == "air_vla":

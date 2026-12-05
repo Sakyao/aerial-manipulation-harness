@@ -48,7 +48,7 @@ from isaacsim.core.utils.stage import open_stage
 from isaacsim.core.api import World
 from isaacsim.core.prims import XFormPrim, SingleRigidPrim
 from isaacsim.core.api.materials import PhysicsMaterial
-from isaacsim.core.prims import GeometryPrim
+from isaacsim.core.prims import SingleGeometryPrim
 from isaacsim.robot.manipulators.examples.franka import Franka
 from isaacsim.core.utils.types import ArticulationAction
 import omni.replicator.core as rep
@@ -568,7 +568,7 @@ def run_simulation(args):
         mtl = PhysicsMaterial(prim_path="/World/Physics_Materials/HighFriction", static_friction=2.0, dynamic_friction=1.5, restitution=0.0)
         for path in INTERACTABLE_OBJECTS:
             if stage.GetPrimAtPath(path).IsValid():
-                GeometryPrim(prim_path=path).apply_physics_material(mtl)
+                SingleGeometryPrim(prim_path=path).apply_physics_material(mtl)
 
     for task_idx, task in enumerate(TASK_LIST):
         print(f"\n=== [{task['group']}] Execution [{task_idx+1}/{len(TASK_LIST)}]: {task['cmd']} ===")

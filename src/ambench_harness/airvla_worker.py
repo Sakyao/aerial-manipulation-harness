@@ -76,9 +76,11 @@ def _run(request_path, request):
     # The launcher sets this before this Python interpreter starts.
     from run_amg import main as run_native
 
+    factory = ("ambench_harness.airvla_ee_policy:make_policy" if request["config"].get("policy") == "openpi"
+               else "ambench_harness.airvla_policy:make_policy")
     command = ["--robot", native_robot(options["robot"]), "--scene", request["scene"],
                "--tasks-json", options["task_file"], "--task-index", str(request["task_index"]),
-               "--policy", "ambench_harness.airvla_policy:make_policy",
+               "--policy", factory,
                "--device", request["config"]["device"], "--duration", str(options["duration_s"]),
                "--output", str(reldir)]
     if request["config"]["video_cameras"]:

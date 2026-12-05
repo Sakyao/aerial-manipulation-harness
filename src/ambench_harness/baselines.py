@@ -13,7 +13,7 @@ AM_BENCH_MODULES = {
 }
 POLICIES = {
     "ambench": ("harness", *AM_BENCH_MODULES),
-    "air_vla": ("harness", "airvla_vla"),
+    "air_vla": ("harness", "openpi", "airvla_vla"),
 }
 POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name in values))
 
@@ -70,6 +70,11 @@ def require_policy_source(config):
             raise ValueError(f"Diffusion Policy requires a checkpoint file at {path}")
     if policy in ("openpi", "airvla_vla") and not options.get("url"):
         raise ValueError(f"{policy} requires a running inference server via --policy-url")
+
+
+def uses_native_baseline(config):
+    policy = config.get("policy", "harness")
+    return policy == "airvla_vla" or (config.get("benchmark") == "ambench" and policy in AM_BENCH_MODULES)
 
 
 def worker_command(config, request):

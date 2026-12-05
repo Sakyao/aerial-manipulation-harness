@@ -21,6 +21,12 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(args[args.index("--seed") + 1], "101")
         self.assertEqual(args[args.index("--port") + 1], "8000")
 
+    def test_airvla_openpi_keeps_the_existing_ee8_worker(self):
+        config = {"benchmark": "air_vla", "air_vla": {"robot": "amg"}}
+        baselines.resolve(config, Path.cwd(), policy="openpi", url="ws://127.0.0.1:8000")
+        self.assertFalse(baselines.uses_native_baseline(config))
+        self.assertTrue(baselines.uses_native_baseline({"benchmark": "ambench", "policy": "openpi"}))
+
     def test_airvla_requires_panda_for_the_native_action_contract(self):
         config = {"benchmark": "air_vla", "air_vla": {"robot": "amg"}}
         with self.assertRaisesRegex(ValueError, "quad_panda"):
