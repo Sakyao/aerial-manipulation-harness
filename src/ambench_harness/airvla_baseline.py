@@ -34,6 +34,8 @@ def run(request_path):
     output = Path(request["output_dir"])
     os.environ["AERIAL_HARNESS_AIRVLA_BASELINE"] = "1"
     entry = root / "scripts" / "vla_evaluator.py"
+    if not entry.is_file():
+        raise FileNotFoundError(f"AIR-VLA 12-value evaluator is missing at {entry}")
     spec = spec_from_file_location("airvla_native_evaluator", entry)
     evaluator = module_from_spec(spec)
     spec.loader.exec_module(evaluator)

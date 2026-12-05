@@ -61,6 +61,8 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
                 raise ValueError("The AIR-VLA original judge cannot score drawer closure. "
                                  f"Use the physical-judge policy for {', '.join(sorted(unavailable))}.")
             config["tasks"] = [task for task in config["tasks"] if task not in unavailable]
+            if not config["tasks"]:
+                raise ValueError("The selected task catalogue has no tasks scored by the original judge")
             config["unscored_tasks"] = dict.fromkeys(sorted(unavailable), "native_judge_cannot_score_drawer_closure")
     config["policy"] = selected
     config["policy_options"] = options

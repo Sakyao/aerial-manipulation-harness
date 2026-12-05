@@ -466,7 +466,8 @@ def _evaluate(args: argparse.Namespace) -> int:
     config = _load_config(args.config, args.tasks, args.seeds, local_vlm=args.local_vlm,
                           robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks,
                           env_profile=args.env_profile)
-    baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=str(args.checkpoint) if args.checkpoint is not None else None,
+    checkpoint = str(args.checkpoint.expanduser().resolve()) if args.checkpoint is not None else None
+    baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=checkpoint,
                       url=args.policy_url, policy_id=args.policy_id, all_tasks=args.all_tasks)
     if (config["policy"] == "harness" and config["benchmark"] == "ambench"
             and "-BaseJoint-" in config["env_profile"]):
