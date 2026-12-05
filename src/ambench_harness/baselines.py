@@ -128,20 +128,20 @@ def amb_eval_args(request):
     return args
 
 
-def read_result(request, wall_seconds):
+def read_result(request):
     native = Path(request["output_dir"])
     policy = request["config"]["policy"]
     files = sorted(path for path in native.rglob("*.mp4") if path.stat().st_size)
     videos = {path.relative_to(native).as_posix(): str(path) for path in files}
     result = {
         **{key: request[key] for key in ("task", "env_id", "seed", "benchmark", "seed_semantics") if key in request},
-        "policy": policy, "wall_seconds": wall_seconds, "startup_seconds": None, "events": [],
+        "policy": policy, "startup_seconds": None, "events": [],
         "videos": videos, "native_dir": str(native),
     }
     if policy == "airvla_vla":
         report = json.loads((native / "baseline_result.json").read_text(encoding="utf-8"))
         result.update(success=report["success"], official_subtasks=report["subtasks"],
-                      sim_seconds=report["sim_seconds"], reason=report["reason"],
+                      sim_seconds=report["sim_seconds"], wall_seconds=report.get("wall_seconds"), reason=report["reason"],
                       success_protocol="airvla_original", legacy_scores=report["scores"])
     else:
         report = json.loads((native / "eval_summary.json").read_text(encoding="utf-8"))
@@ -151,7 +151,7 @@ def read_result(request, wall_seconds):
         runtime = json.loads((native / "baseline_runtime.json").read_text(encoding="utf-8"))
         result.update(success=rollout["success"], official_subtasks=rollout.get("criteria", {}),
                       sim_seconds=rollout["executed_steps"] * runtime["sim_step_s"],
-                      reason=rollout["termination_reason"], success_protocol="ambench_native")
+                      wall_seconds=report.get("summary", {}).get("eval_wall_time_s"), reason=rollout["termination_reason"], success_protocol="ambench_native")
     result["status"] = "success" if result["success"] else "timeout" if result["reason"] in (
         "time_limit", "timeout", "max_timesteps", "truncated"
     ) else "policy_failed"

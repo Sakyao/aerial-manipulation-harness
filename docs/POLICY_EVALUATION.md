@@ -82,7 +82,9 @@ OpenPI 发送 RGB，Harness 的几何工具还可以读取深度。
 - ACT 和 Diffusion Policy 使用 [AM-Bench 原版依赖说明](https://ambench.github.io/docs/evaluation/)。
   可把 ACT 和 Diffusion Policy 的额外依赖分别安装到
   `external/native-policy-deps/act/` 和
-  `external/native-policy-deps/diffusion_policy/`。训练权重由使用者提供。
+  `external/native-policy-deps/diffusion_policy/`。LeRobot 0.4.4 使用独立的
+  Transformers 4.57 系列依赖。训练权重由使用者提供。
 - `manifest.json` 和 `episodes.csv` 记录策略名。逐回合的 `native/`
   保存作者评测器输出，统一报表记录成功判定、耗时和录像。原版策略的
   阶段表使用其原生判据，Harness 专用工具阶段会显示为不适用。
+  `worker_wall_seconds` 包含仿真进程启动时间，和评测器记录的回合耗时分别保存。

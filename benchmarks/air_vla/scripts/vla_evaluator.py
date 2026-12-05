@@ -644,6 +644,7 @@ def run_simulation(args):
             gripper_was_closed = False
             task_completed = False
             action_steps = 0
+            task_started_at = time.perf_counter()
             
             for inf_step in range(max_inference_steps):
                 images = sensors.capture()
@@ -735,6 +736,7 @@ def run_simulation(args):
                     "success": task_completed,
                     "reason": "success" if task_completed else "time_limit",
                     "sim_seconds": action_steps * PHYSICS_DT,
+                    "wall_seconds": time.perf_counter() - task_started_at,
                     "subtasks": {f"subtask_{i}": bool(done) for i, done in enumerate(evaluator.subtasks_done, 1)},
                     "scores": metrics,
                 }

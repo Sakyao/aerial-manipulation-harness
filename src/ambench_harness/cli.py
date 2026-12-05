@@ -418,7 +418,7 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
     else:
         try:
             if native_baseline:
-                recovered = baselines.read_result(request, monotonic() - started)
+                recovered = baselines.read_result(request)
                 _validate_result(recovered, planned)
                 _write_json(result_path, recovered)
             elif config.get("benchmark") == "air_vla" and not result_path.is_file():

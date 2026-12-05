@@ -60,7 +60,7 @@ class BaselineTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "eval_summary.json").write_text(json.dumps({
-                "status": "completed", "rollouts": [{
+                "status": "completed", "summary": {"eval_wall_time_s": 1.4}, "rollouts": [{
                     "success": True, "termination_reason": "success", "executed_steps": 90,
                     "criteria": {"held": True},
                 }],
@@ -69,10 +69,11 @@ class BaselineTest(unittest.TestCase):
             result = baselines.read_result({
                 "task": "LemonHarvesting", "env_id": "demo", "seed": 1,
                 "output_dir": tmp, "config": {"policy": "act"},
-            }, 2.)
+            })
         self.assertEqual(result["policy"], "act")
         self.assertEqual(result["official_subtasks"], {"held": True})
         self.assertAlmostEqual(result["sim_seconds"], .9)
+        self.assertAlmostEqual(result["wall_seconds"], 1.4)
 
     def test_dry_run_policy_config_can_show_unavailable_model(self):
         config = {"benchmark": "ambench"}
