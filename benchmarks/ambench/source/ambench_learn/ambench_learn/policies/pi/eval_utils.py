@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from ambench.lab3_io import asset_data
 from ambench.utils.camera_utils import get_camera_rgb
 from ambench.utils.image_processing import prepare_rgb_image
 from ambench_learn.data.action_resampling import (
@@ -159,7 +160,7 @@ def build_openpi_example(
     if "gripper_width" in obs_i:
         gripper_width = _tensor_to_numpy(obs_i["gripper_width"], shape=(1,))
     elif hasattr(env.unwrapped, "gripper_joint_ids"):
-        joint_pos = env.unwrapped.robot.data.joint_pos[env_index, env.unwrapped.gripper_joint_ids]
+        joint_pos = asset_data(env.unwrapped.robot, "joint_pos")[env_index, env.unwrapped.gripper_joint_ids]
         joint_pos = joint_pos.detach().to(torch.float32)
         gripper_width = joint_pos.mean().reshape(1).cpu().numpy().astype(np.float32, copy=False)
     else:

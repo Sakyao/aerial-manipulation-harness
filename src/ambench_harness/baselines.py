@@ -59,8 +59,15 @@ def require_policy_source(config):
     options = config["policy_options"]
     if policy in ("act", "diffusion_policy"):
         checkpoint = options.get("checkpoint")
-        if checkpoint is None or not Path(checkpoint).exists():
+        if not checkpoint:
             raise ValueError(f"{policy} requires an existing policy checkpoint via --checkpoint")
+        path = Path(checkpoint)
+        if policy == "act":
+            pretrained = path if path.name == "pretrained_model" else path / "pretrained_model"
+            if not pretrained.is_dir():
+                raise ValueError(f"ACT checkpoint has no pretrained_model directory at {pretrained}")
+        elif not path.is_file():
+            raise ValueError(f"Diffusion Policy requires a checkpoint file at {path}")
     if policy in ("openpi", "airvla_vla") and not options.get("url"):
         raise ValueError(f"{policy} requires a running inference server via --policy-url")
 

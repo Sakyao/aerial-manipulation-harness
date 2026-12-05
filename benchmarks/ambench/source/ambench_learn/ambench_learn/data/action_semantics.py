@@ -132,7 +132,9 @@ def resolve_current_base_joint_action(env: Any, env_index: int = 0) -> torch.Ten
         current_action[BASE_JOINT_QUAT_SLICE] = normalize_quat(current_action[BASE_JOINT_QUAT_SLICE])
         return current_action
 
-    base_state = env_unwrapped.robot.data.body_link_state_w[env_index, env_unwrapped.base_link_idx, :]
+    from ambench.lab3_io import asset_data
+
+    base_state = asset_data(env_unwrapped.robot, "body_link_state_w")[env_index, env_unwrapped.base_link_idx, :]
     current_base_pos = base_state[0:3].to(dtype=torch.float32) - env_origin
     current_base_quat = normalize_quat(base_state[3:7].to(dtype=torch.float32))
 

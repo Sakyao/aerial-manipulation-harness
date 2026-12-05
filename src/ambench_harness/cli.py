@@ -468,9 +468,9 @@ def _evaluate(args: argparse.Namespace) -> int:
                           env_profile=args.env_profile)
     baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=str(args.checkpoint) if args.checkpoint is not None else None,
                       url=args.policy_url, policy_id=args.policy_id)
-    if config["policy"] == "harness" and config["benchmark"] == "ambench":
-        if config["env_profile"] not in _AM_BENCH_PROFILES.values():
-            raise ValueError("The Harness uses the fa_hexa or amg absolute end-effector MPC profile")
+    if (config["policy"] == "harness" and config["benchmark"] == "ambench"
+            and "-BaseJoint-" in config["env_profile"]):
+        raise ValueError("The Harness requires an absolute end-effector profile")
     if config["policy"] != "harness" and (args.method or args.local_vlm):
         raise ValueError("--method and --model are Harness policy options")
     for override in args.method or ():
