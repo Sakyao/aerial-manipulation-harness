@@ -1,10 +1,4 @@
 {
-  "tasks": [
-    "manipulation_room__place_the_green_cube_in_the_bowl"
-  ],
-  "seeds": [
-    0
-  ],
   "disturbance": false,
   "policy_hz": 10,
   "video_cameras": [

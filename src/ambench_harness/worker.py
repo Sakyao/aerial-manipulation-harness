@@ -1,10 +1,10 @@
 """Run one complete rollout in a registered AM-Bench environment."""
 
 import argparse
-import importlib
 import json
 import os
 import traceback
+from collections import deque
 from pathlib import Path
 from time import monotonic
 
@@ -62,8 +62,10 @@ def evaluate(request, args, app, client, started):
 
     from ambench.evaluation import SuccessCriteriaTracker
     from ambench_learn.data.action_semantics import (
-        EE_ABSOLUTE, resolve_current_absolute_action, resolve_eval_action_semantics,
+        EE_ABSOLUTE, canonicalize_absolute_action_quaternion_sign,
+        resolve_current_absolute_action, resolve_eval_action_semantics,
     )
+    from ambench_learn.data.action_resampling import interpolate_absolute_action_for_execution
     from ambench_learn.eval.common import (
         configure_env_cfg, make_scene_camera_cfg, validate_video_camera_names,
     )
@@ -71,9 +73,9 @@ def evaluate(request, args, app, client, started):
     from ambench_learn.policies.vlm_tools.skills import GripperGeometry
     from .lab3_observation import read_robot, read_views
 
-    from .ambench_runtime import parse_task_config, prepare_scene_config
+    from .ambench_runtime import environment_record, parse_task_config, prepare_scene_config
     from .policy import HarnessPolicy
-    from .tools import make_builtin_registry
+    from .tools import make_episode_registry
 
     env_id = request["env_id"]
     config = request["config"]
@@ -91,34 +93,16 @@ def evaluate(request, args, app, client, started):
     semantics = resolve_eval_action_semantics(cfg)
     if semantics != EE_ABSOLUTE:
         raise ValueError("The worker requires an AM-Bench absolute EE action profile")
-    profile = cfg.robot_profile
-    sensors = {
-        key: sensor.replace(data_types=["rgb", "distance_to_image_plane"], update_latest_camera_pose=True)
-        for key, sensor in (("base_camera", profile.base_camera), ("ee_camera", profile.ee_camera))
-        if sensor is not None
-    }
-    if not sensors:
-        raise ValueError("The environment must provide a registered robot camera")
-    cfg.robot_profile = profile.replace(**sensors)
+    metric_depth = None
+    observations = config["observations"]
+    if observations["depth_source"] == "estimated":
+        from .backends.metric_depth import MetricDepth
+
+        metric_depth = MetricDepth(config["depth_model"], config["device"])
     remaps = prepare_scene_config(cfg, request)
+    profile = cfg.robot_profile
 
-    from .backends import register_backends
-
-    registry = make_builtin_registry()
-    backends = {name: dict(options) for name, options in config.get("backends", {}).items()}
-    if backends.get("gpd", {}).get("trace"):
-        backends["gpd"]["_trace_dir"] = str(output / "grasp_trace")
-    register_backends(registry, backends, config["methods"], config["device"], request["seed"])
-    for plugin in config.get("plugins", []):
-        module, function = plugin.split(":", 1)
-        getattr(importlib.import_module(module), function)(registry)
-
-    backends = registry.backends()
-    for tool, backend in config.get("methods", {}).items():
-        if tool == "segment" and backend == "none":
-            continue
-        if tool not in backends or backend not in backends[tool]:
-            raise ValueError(f"Unknown tool implementation {tool}={backend}; registered backends: {backends}")
+    registry = make_episode_registry(config, output, request["seed"])
 
     base = gym.make(env_id, cfg=cfg).unwrapped
     env = base
@@ -129,20 +113,8 @@ def evaluate(request, args, app, client, started):
         stride, remainder = divmod(hz, config.get("policy_hz", 20))
         if remainder or not stride:
             raise ValueError(f"The policy rate must divide the simulation step rate ({hz} Hz)")
-        actual = {
-            "robot": profile.robot.robot_id,
-            "controller": profile.control.controller.class_type.__name__,
-            "physics_step_s": sim_dt,
-            "episode_steps": int(base.max_episode_length),
-            "policy_stride": stride,
-            "asset_cache_remaps": remaps,
-            "sensors": {key: list(cfg_temp.data_types) for key, cfg_temp in sensors.items()},
-            "enable_saturation": bool(cfg.enable_saturation),
-            "enable_aerodynamic_effects": bool(cfg.enable_aerodynamic_effects),
-            "enable_wind_effect": bool(cfg.enable_wind_effect),
-        }
-        aerodynamics = getattr(profile.robot.multirotor, "aerodynamics", None)
-        actual["wind_force_w"] = list(aerodynamics.wind_force_w) if aerodynamics else None
+        actual = environment_record(cfg)
+        actual.update(policy_stride=stride, episode_steps=int(base.max_episode_length), asset_cache_remaps=remaps)
         run = EvalRun(
             output_dir=output, policy="VLM-Harness", task=env_id,
             policy_source=config["vlm"].get("model") or config["vlm"]["backend"],
@@ -181,6 +153,9 @@ def evaluate(request, args, app, client, started):
         criterion = SuccessCriteriaTracker(env_index=0)
         run.start_rollout(rollout_idx=0, batch_env_index=0)
         action = torch.as_tensor(initial, dtype=torch.float32, device=base.device).reshape(1, 8)
+        action_queue = deque()
+        previous_target = action[0]
+        interpolate = config.get("observation_profile") == "wrist_rgb" and stride > 1
         jaw = float(initial[-1])
         status, reason, steps = "timeout", "time_limit", 0
         for tick in range(int(base.max_episode_length)):
@@ -188,12 +163,27 @@ def evaluate(request, args, app, client, started):
                 status, reason = "infra_error", "app_stopped"
                 break
             if tick % stride == 0 and not (policy.failure or policy.finished):
-                target = policy.action(read_robot(base, raw, jaw), read_views(base))
+                target = policy.action(
+                    read_robot(base, raw, jaw),
+                    lambda: read_views(base, cameras=observations["cameras"], metric_depth=metric_depth),
+                )
                 if target.shape != (8,) or not np.isfinite(target).all():
                     policy.failure = "invalid_action"
                 else:
-                    action = torch.as_tensor(target, dtype=torch.float32, device=base.device).reshape(1, 8)
+                    next_action = torch.as_tensor(target, dtype=torch.float32, device=base.device)
+                    if interpolate:
+                        next_action = canonicalize_absolute_action_quaternion_sign(
+                            next_action, base, env_index=0, reference_action=previous_target,
+                        )
+                        action_queue.extend(interpolate_absolute_action_for_execution(
+                            previous_target, next_action, stride,
+                        ))
+                        previous_target = next_action
+                    else:
+                        action = next_action.reshape(1, 8)
                     jaw = float(target[-1])
+            if action_queue:
+                action = action_queue.popleft().reshape(1, 8)
 
             raw, reward, terminated, truncated, info = env.step(action)
             steps = tick + 1
@@ -233,6 +223,8 @@ def evaluate(request, args, app, client, started):
             "status": status, "success": status == "success", "reason": reason,
             "official_subtasks": native_progress["criteria"],
             "official_progress": native_progress,
+            "subtask_completion": criterion.completion_fraction,
+            "success_protocol": "ambench_native",
             "sim_seconds": steps * sim_dt, "wall_seconds": wall_seconds,
             "startup_seconds": episode_start - started,
             "events": policy.events, "skill": policy.skill, "environment": actual,

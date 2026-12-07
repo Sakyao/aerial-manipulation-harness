@@ -16,7 +16,7 @@ dry_run=false
 options=()
 while (($#)); do
     case "$1" in
-        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark|--policy)
+        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark|--policy|--high-level)
             if (($# < 2)) || [[ "$2" == --* ]]; then
                 printf '%s requires a value\n' "$1" >&2
                 exit 2
@@ -26,7 +26,7 @@ while (($#)); do
                 --output-dir) output=$2 ;;
                 --gpu) gpu=$2 ;;
                 --model) model=$2 ;;
-                --policy) policy=$2; options+=("$1" "$2") ;;
+                --policy|--high-level) policy=$2; options+=("$1" "$2") ;;
                 --vlm-gpu) vlm_gpu=$2 ;;
                 --benchmark) benchmark=$2 ;;
             esac
@@ -36,21 +36,25 @@ while (($#)); do
         --dry-run) dry_run=true; options+=("$1"); shift ;;
         -h|--help)
             cat <<'USAGE'
-Usage: ./scripts/evaluate.sh [--video | --config FILE] [--gpu INDEX]
-                             [--benchmark ambench|air-vla] [--robot fa_hexa|amg|quad_panda] [--duration SEC]
-                             [--policy harness|act|diffusion_policy|openpi|airvla_vla]
+Usage: ./scripts/evaluate.sh [--config FILE | [--benchmark ambench|air-vla] [--video]] [--gpu INDEX]
+                             [--platform NAME] [--controller NAME] [--duration SEC]
+                             [--high-level harness|act|diffusion_policy|openpi|airvla_vla]
                              [--checkpoint PATH | --policy-url WS_URL] [--policy-id ID]
                              [--env-profile NAME]
+                             [--cameras CAMERA ...] [--depth-source none|sensor|estimated]
+                             [--depth-model DIR]
                              [--model CHECKPOINT_NAME] [--vlm-gpu INDEX]
                              [--output-dir DIR] [--all-tasks | --tasks TASK ...]
-                             [--seeds SEED ...] [--method TOOL=BACKEND] [--dry-run]
+                             [--repeats N | --seeds SEED ...] [--method TOOL=BACKEND] [--dry-run]
 
-The default config runs LemonHarvesting with seeds 101–105. --video
+The default runs all tasks in the selected benchmark. --video for AM-Bench
 runs PressButton seed 101 and records the front and wrist cameras.
 --model starts a local Qwen checkpoint for this run, for example
 Qwen3-VL-8B-Instruct. Checkpoints are read from AMBENCH_MODELS_DIR
 (default /home/datasets/models). Without --model, use the configured VLM service.
-AM-Bench defaults to fa_hexa and AIR-VLA defaults to quad_panda.
+AM-Bench defaults to fa_hexa + mpc; AIR-VLA defaults to quad_panda + mpc.
+--robot aliases --platform; --policy aliases --high-level.
+See docs/REPOSITORY_STRUCTURE.md for all supported combinations and method names.
 Both use ISAACLAB_PYTHON (Isaac Sim 6.1 / Isaac Lab 3).
 Relative paths are resolved from the harness checkout.
 USAGE
@@ -67,7 +71,7 @@ fi
 if [[ -z "$config" ]]; then
     case "$benchmark" in
         ""|ambench) config=configs/default.json ;;
-        air-vla) config=configs/air-vla.json ;;
+        air-vla|air_vla) config=configs/air-vla.json; benchmark=air-vla ;;
         *) printf 'Unknown benchmark: %s\n' "$benchmark" >&2; exit 2 ;;
     esac
     if [[ "$video" == true && "$benchmark" != air-vla ]]; then
@@ -269,7 +273,7 @@ try:
         from imageio_ffmpeg import get_ffmpeg_exe
 
         get_ffmpeg_exe()
-    if (sys.argv[2] or config.get("policy", "harness")) == "harness":
+    if (sys.argv[2] or config.get("high_level", config.get("policy", "harness"))) == "harness":
         model = config["vlm"]
         key_name = model.get("api_key_env")
         vlm = VlmClient(

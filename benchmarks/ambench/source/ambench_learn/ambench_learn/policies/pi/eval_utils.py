@@ -152,6 +152,7 @@ def build_openpi_example(
     env_index: int,
     action_semantics: str,
     prompt: str,
+    include_front: bool = True,
 ) -> dict:
     """Build an EE or BaseJoint OpenPI example from measured observations."""
     obs_i = raw_obs["policy"][env_index]
@@ -183,7 +184,8 @@ def build_openpi_example(
             "am_bench/ee_quat": _tensor_to_numpy(obs_i["ee_quat"], shape=(4,)),
         })
 
-    with contextlib.suppress(AttributeError, KeyError):
-        example["am_bench/base_image"] = prepare_rgb_image(get_camera_rgb(env.unwrapped, "base_camera", env_index))
+    if include_front:
+        with contextlib.suppress(AttributeError, KeyError):
+            example["am_bench/base_image"] = prepare_rgb_image(get_camera_rgb(env.unwrapped, "base_camera", env_index))
 
     return example

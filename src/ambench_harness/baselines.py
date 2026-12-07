@@ -20,7 +20,9 @@ POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name
 
 
 def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None, policy_id=None, all_tasks=False):
-    selected = policy or config.get("policy", "harness")
+    if "high_level" in config and "policy" in config and config["high_level"] != config["policy"]:
+        raise ValueError("high_level and policy select different strategies")
+    selected = policy or config.get("high_level", config.get("policy", "harness"))
     allowed = POLICIES[config["benchmark"]]
     if selected not in allowed:
         raise ValueError(f"Available policies for {config['benchmark']}: {', '.join(allowed)}")
@@ -49,6 +51,10 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
         raise ValueError("--checkpoint is for act and diffusion_policy")
     if "url" in options and selected not in ("openpi", "airvla_vla"):
         raise ValueError("--policy-url is for openpi and airvla_vla")
+    if config["benchmark"] == "air_vla":
+        if selected == "airvla_vla" and config.get("controller") is not None:
+            raise ValueError("The AIR-VLA native 12-value route supplies its original controller")
+        config["controller"] = "native_12d" if selected == "airvla_vla" else "mpc"
     if selected == "airvla_vla":
         from .airvla import unavailable_original_judge_tasks
 
@@ -117,6 +123,8 @@ def amb_eval_args(request):
     if config["video_cameras"]:
         args.extend(["--save-video", "--video-camera-names", *config["video_cameras"]])
     if policy == "openpi":
+        if "front" not in config.get("observations", {}).get("cameras", ("wrist", "front")):
+            args.append("--wrist-only")
         endpoint = urlsplit(options["url"])
         args.extend(["--host", endpoint.hostname, "--port", str(endpoint.port), "--prompt", request["prompt"]])
         if options.get("id"):
@@ -150,6 +158,9 @@ def read_result(request):
         rollout = report["rollouts"][0]
         runtime = json.loads((native / "baseline_runtime.json").read_text(encoding="utf-8"))
         result.update(success=rollout["success"], official_subtasks=rollout.get("criteria", {}),
+                      subtask_completion=rollout.get("subtask_completion"), environment=runtime.get("environment", {}),
+                      native_policy_metadata=report.get("metadata", {}).get("Server metadata"),
+                      policy_camera_inputs=report.get("metadata", {}).get("Policy cameras"),
                       sim_seconds=rollout["executed_steps"] * runtime["sim_step_s"],
                       wall_seconds=report.get("summary", {}).get("eval_wall_time_s"), reason=rollout["termination_reason"], success_protocol="ambench_native")
     result["status"] = "success" if result["success"] else "timeout" if result["reason"] in (

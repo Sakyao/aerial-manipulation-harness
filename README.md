@@ -6,12 +6,10 @@ One evaluation repository for AM-Bench and AIR-VLA. Both use Isaac Sim 6.1
 and Isaac Lab 3.0, the same VLM planner, Markdown Skills, pluggable Tools,
 and reporting. Each benchmark retains its own environment and success judge.
 
-| Benchmark | `--robot` | Control and judgment |
-| --- | --- | --- |
-| AM-Bench | `fa_hexa` (default) | AM-Bench absolute end-effector whole-body MPC and task criteria |
-| AM-Bench | `amg` | AMG whole-body MPC via the AM-Bench adapter, with the same AM-Bench task criteria |
-| AIR-VLA | `quad_panda` (default) | Local AIR-VLA absolute end-effector MPC adaptation and physical verification |
-| AIR-VLA | `amg` | Local AIR-VLA AMG MPC/control profile and physical verification |
+Choose the benchmark, platform, controller, and high-level policy independently.
+The ordinary defaults are FA-Hexa + MPC for AM-Bench and quad–Panda + MPC for AIR-VLA.
+The Table II preset selects FA-Hexa + IK–PID. See the
+[complete options and compatibility matrix](docs/REPOSITORY_STRUCTURE.md#评测参数与可选组合).
 
 ```text
 benchmarks/ambench/    AM-Bench Lab 3 environment, robot profiles, metrics, and assets
@@ -27,30 +25,61 @@ scripts/evaluate.sh  Common launcher
 From the checkout, preview the task list before launching a GPU job.
 
 ```bash
-./scripts/evaluate.sh --benchmark ambench --robot fa_hexa --all-tasks --seeds 101 --dry-run
-./scripts/evaluate.sh --benchmark ambench --robot amg --all-tasks --seeds 101 --dry-run
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda --all-tasks --dry-run
-./scripts/evaluate.sh --benchmark air-vla --robot amg --all-tasks --dry-run
+./scripts/evaluate.sh --benchmark ambench --platform fa_hexa --controller ik_pid --repeats 1 --dry-run
+./scripts/evaluate.sh --benchmark ambench --platform amg --all-tasks --seeds 101 --dry-run
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --all-tasks --dry-run
+./scripts/evaluate.sh --benchmark air-vla --platform amg --all-tasks --dry-run
 ```
 
-Run a single-task video or compare box-only perception with SAM2 while
-keeping GPD fixed. Each run gets its own output directory.
+Run a single-task video with the local Qwen checkpoint.
 
 ```bash
-./scripts/evaluate.sh --benchmark ambench --robot fa_hexa --video \
+./scripts/evaluate.sh --benchmark ambench --platform fa_hexa --video \
   --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda \
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
   --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --tasks LemonHarvesting --seeds 101 102 103 104 105 \
-  --method grasp=gpd --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --tasks LemonHarvesting --seeds 101 102 103 104 105 \
-  --method segment=none --method grasp=gpd --model Qwen3-VL-8B-Instruct
 ```
 
-The AM-Bench default schedules LemonHarvesting seeds 101–105 with all three
-cameras and perception traces. `--video` selects the AM-Bench PressButton
-video preset. AIR-VLA records its native overview camera. Its `--seeds` are
-repeat identifiers for a fixed scene. `--duration` is the AIR-VLA simulation
+### LemonHarvesting with and without SAM2
+
+Both groups use AM-Bench, FA-Hexa, IK–PID, Harness, Grounding DINO and GPD.
+Each plans one LemonHarvesting rollout with seed 0. Only the segmentation
+method changes.
+
+**Box and depth**
+
+```bash
+./scripts/evaluate.sh --benchmark ambench \
+  --platform fa_hexa --controller ik_pid --high-level harness \
+  --tasks LemonHarvesting --repeats 1 \
+  --method detection=grounding_dino \
+  --method segmentation=none \
+  --method grasp_pose=gpd \
+  --dry-run
+```
+
+**SAM2 mask and depth**
+
+```bash
+./scripts/evaluate.sh --benchmark ambench \
+  --platform fa_hexa --controller ik_pid --high-level harness \
+  --tasks LemonHarvesting --repeats 1 \
+  --method detection=grounding_dino \
+  --method segmentation=sam2 \
+  --method grasp_pose=gpd \
+  --dry-run
+```
+
+The commands print each plan's output directory. Remove `--dry-run` to launch
+the simulation with the configured VLM, or add the same `--model` to both
+commands to start a local Qwen checkpoint. After a run, compare
+`stage_dashboard.md` for detection, segmentation, localization and grasping,
+and `eval_summary.json` for the final task result.
+
+The default schedules the selected benchmark's full task catalogue. Use
+`--tasks` for a subset and `--repeats` or `--seeds` for rollout counts.
+`--video` selects the AM-Bench PressButton video preset. AIR-VLA records
+its native overview camera and uses repeat identifiers for a fixed scene. `--duration` is the AIR-VLA simulation
 budget. The full lists contain 12 AM-Bench and 30 AIR-VLA tasks. Scheduling
 a task does not establish that the current Skill catalogue can perform it.
 
@@ -60,6 +89,12 @@ The evaluator writes `manifest.json`, `eval_summary.json`, `episodes.csv`,
 versions, benchmark profile, task instructions, configuration, and source
 hashes. The stage report traces detection, masks, 3D localization, pose
 generation and selection, and execution using the available tool events.
+
+## Paired AM-Bench Table II evaluation
+
+Run `./scripts/compare-table2.sh --dry-run` to inspect the two 360-rollout
+plans. See [the comparison setup](docs/POLICY_EVALUATION.md#am-bench-table-ii-paired-evaluation)
+for the checkpoint, observation contract, and launch command.
 
 ## Runtime and assets
 

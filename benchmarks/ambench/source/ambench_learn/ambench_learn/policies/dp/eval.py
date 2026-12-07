@@ -409,6 +409,7 @@ def main():
         action_representation=cfg.task.pose_repr.action_pose_repr,
         metadata={
             **build_common_eval_metadata(args_cli, output_dir=eval_save_dir),
+            "Policy cameras": camera_names,
             "DP action mode": action_mode,
             "Hydra workspace": cfg._target_,
         },

@@ -1,0 +1,43 @@
+{
+  "disturbance": false,
+  "policy_hz": 20,
+  "video_cameras": [],
+  "perception_trace": false,
+  "vlm": {
+    "backend": "native",
+    "url": "http://127.0.0.1:8033",
+    "model": "Qwen3-VL-8B-Instruct",
+    "timeout_s": 45
+  },
+  "methods": {
+    "locate": "grounding_dino",
+    "segment": "sam2",
+    "grasp": "gpd",
+    "extract": "native",
+    "place": "native"
+  },
+  "backends": {
+    "grounding_dino": {
+      "model": "IDEA-Research/grounding-dino-tiny",
+      "local_model": "../../../models/ambench/grounding-dino-tiny"
+    },
+    "sam2": {
+      "model": "facebook/sam2.1-hiera-tiny",
+      "local_model": "../../../models/ambench/sam2.1-hiera-tiny"
+    },
+    "gpd": {
+      "executable": "../external/gpd-build/ambench-gpd",
+      "config": "../external/gpd/cfg/eigen_params.cfg",
+      "cwd": "../external/gpd/cfg",
+      "trace": false
+    }
+  },
+  "benchmark": "ambench",
+  "platform": "fa_hexa",
+  "controller": "ik_pid",
+  "observation_profile": "wrist_rgb",
+  "policy_options": {
+    "target_hz": 20
+  },
+  "instruction_file": "../benchmarks/ambench/scripts/data/am_bench_language_instructions.json"
+}

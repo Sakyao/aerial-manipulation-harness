@@ -513,6 +513,7 @@ def main() -> None:
         action_representation=resolved_policy_action_representation,
         metadata={
             **build_common_eval_metadata(args_cli, output_dir=eval_save_dir),
+            "Policy cameras": sorted(policy_feature_to_camera_name(key) for key in policy_cfg.image_features),
             "Eval overrides": eval_overrides or None,
         },
     )

@@ -13,10 +13,11 @@ import numpy as np
 class AirVlaEndEffectorPolicy:
     """Send measured robot state and onboard images to an EE8 policy service."""
 
-    def __init__(self, client, prompt, output):
+    def __init__(self, client, prompt, output, *, cameras=("wrist", "front")):
         self.client = client
         self.prompt = prompt
         self.output = output
+        self.cameras = cameras
         self.actions = deque()
         self.events = []
         self.started = monotonic()
@@ -25,14 +26,17 @@ class AirVlaEndEffectorPolicy:
         if not self.actions:
             robot = observation["robot"]
             cameras = observation["cameras"]
+            missing = set(self.cameras) - cameras.keys()
+            if missing:
+                raise ValueError(f"Missing requested AIR-VLA cameras: {sorted(missing)}")
             payload = {
                 "prompt": self.prompt,
                 "state": np.asarray(
                     np.r_[robot["tool_pos"], robot["tool_quat_wxyz"], robot["gripper_finger_m"] * 2],
                     dtype=np.float32,
                 ),
-                "images": {name: np.moveaxis(np.asarray(camera["rgb"]), -1, 0)
-                           for name, camera in cameras.items()},
+                "images": {name: np.moveaxis(np.asarray(cameras[name]["rgb"]), -1, 0)
+                           for name in self.cameras},
             }
             start = monotonic()
             reply = self.client.infer(payload)
@@ -65,4 +69,5 @@ def make_policy(scene, instruction):
     declared = client.get_server_metadata().get("action_semantics")
     if declared is not None and declared != "airvla_ee_absolute":
         raise ValueError(f"OpenPI server declares incompatible action semantics {declared!r}")
-    return AirVlaEndEffectorPolicy(client, request["prompt"], Path(request["output_dir"]))
+    return AirVlaEndEffectorPolicy(client, request["prompt"], Path(request["output_dir"]),
+                                  cameras=request["config"]["observations"]["cameras"])

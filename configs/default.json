@@ -1,15 +1,4 @@
 {
-  "tasks": [
-    "LemonHarvesting"
-  ],
-  "seeds": [
-    101,
-    102,
-    103,
-    104,
-    105
-  ],
-  "env_profile": "FAHexa-Abs-MPC",
   "disturbance": false,
   "policy_hz": 20,
   "video_cameras": [

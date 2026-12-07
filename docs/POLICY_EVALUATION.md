@@ -14,6 +14,72 @@
 | AIR-VLA | `openpi` | `--policy-url` 指向 8 维 AIR-VLA 末端策略服务 | 与上一行共用本体、MPC、场景和物理判分 |
 | AIR-VLA | `airvla_vla` | `--policy-url` 指向原版 12 维动作服务 | 原版动作执行方式和评分器，通过 6.1 兼容层运行 |
 
+## AM-Bench Table II paired evaluation
+
+一键启动同一套 AM-Bench 任务设置下的 Harness 与 OpenPI VLA。每组默认
+12 项任务，每项 30 轮。基准本体采用原版 FA-Hexa，控制链是 IK–PID，
+策略动作频率 20 Hz，两组接收 384×384 腕部 RGB 和末端／夹爪状态。
+保留任务自带的随机化、时限和原版判据，采用默认关闭的外加扰动设置。
+[论文第 4.1 节及附录 B.2](https://arxiv.org/html/2609.00641v1#S4.SS1)
+
+```bash
+./scripts/compare-table2.sh --dry-run
+./scripts/compare-table2.sh --vla-url ws://127.0.0.1:8000 \
+  --vla-id pi05-my-checkpoint \
+  --depth-model /home/datasets/models/Depth-Anything-V2-Metric-Indoor-Small-hf
+```
+
+OpenPI 服务加载与 AM-Bench 末端动作及状态字段兼容的 π₀ 或 π₀.₅ 检查点。
+`--vla-id` 记录服务实际使用的检查点身份。Harness 默认通过现有启动器加载
+Qwen3-VL-8B-Instruct，也可用 `--use-vlm-service` 配合已运行的 VLM 服务。
+腕视 Harness 从 RGB 估计米制深度，使用本地的
+[Depth Anything V2 室内米制模型](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)。
+两组都屏蔽前视和 Isaac 深度。Harness 使用腕部标定及相机安装位姿进行反投影。
+预设关闭录像和抓姿导出，普通评测入口仍可使用前视和仿真深度。
+
+两组固定同一组种子、任务、指令和环境，使用同一套末端目标插值方法。
+OpenPI 保留原版评估器默认每次执行 8 个动作再推理，依赖服务按兼容的
+末端动作协议导出。当前仓库发布的原版语言指令表缺 NDT，因此两组共用
+Harness 里的 NDT 指令，并在 `comparison.json` 标明来源。种子序列
+是本地配对选择，论文未公开逐回合种子。运行基于仓库已移植到
+Isaac Sim 6.1 / Isaac Lab 3.0 的基准。上述设置用于同协议对照，
+使用自有检查点时，成绩应以本次实际运行结果为准。
+
+`--tasks PressButton --repeats 1` 可先做冒烟。输出根目录下，
+`harness/` 和 `vla/` 各自保留原始结果、阶段报告和运行配置。
+`comparison.json` 记录约定和经过核对的结果，整任务成功率按任务宏平均，
+子任务完成率仅对提供中间判据的任务宏平均。回合缺失、基础设施失败或
+运行时环境不一致时，命令以失败退出。
+
+## 选择相机与深度来源
+
+普通评测可用 `--cameras wrist`、`--cameras wrist front`，或者 Harness 的
+`--cameras front`。Harness 可用 `--depth-source sensor` 读取仿真深度，
+也可用 `--depth-source estimated --depth-model DIR` 从选定的 RGB 图估深度。
+当前几何 Harness 依赖米制深度。学习策略的现有 RGB 接口使用 `none`，
+OpenPI 可以选择腕视或腕视加前视，模型服务需与所选输入兼容。
+ACT 和 Diffusion Policy 由检查点声明所需相机，实际列表记录在逐回合结果中。AIR-VLA 原版 12D 保留四路输入。
+录像相机单独配置，录像画面仅在同时选作策略输入时才进入策略。
+
+```bash
+./scripts/evaluate.sh --benchmark ambench --tasks PressButton --repeats 1 \
+  --high-level harness --cameras wrist front --depth-source sensor --dry-run
+
+./scripts/compare-table2.sh --harness-cameras wrist front --harness-depth-source sensor \
+  --tasks PressButton --repeats 1 --dry-run
+```
+
+对照入口的 `--cameras` 同时设置两组，`--harness-cameras` 和 `--vla-cameras`
+可以分别覆盖。上例只给 Harness 增加前视与传感器深度，报告会将它标为
+观测配置不同的对照。保留两组默认腕视时，报告仍标出 Harness 额外使用的
+米制深度模型。
+
+每组的 `manifest.json` 中，`resources` 列出策略相机、深度来源、权重、
+工具输入和外部程序。工具列表描述本轮配置可用的方法，实际调用见
+`tool_events.jsonl`。插件方法可在 JSON 配置的 `method_resources` 下声明
+所需输入与依赖，例如地图、轨迹规划服务或检查点。该字段用于记录来源，
+方法实现负责连接并检查资源。
+
 ## AM-Bench 同环境对比
 
 两组选择同一个环境配置、任务和种子。以下命令使用 FAHexa 和全身 MPC。

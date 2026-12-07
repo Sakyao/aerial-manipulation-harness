@@ -20,6 +20,9 @@ LABELS = {
     "grasp_execution": "抓取执行与夹持",
     "extract": "摘取与持物撤离",
     "destination": "目的地定位",
+    "destination_detection": "目的地检测",
+    "destination_segmentation": "目的地分割",
+    "destination_localization_3d": "目的地三维定位",
     "place": "搬运与释放",
     "post_release_retreat": "释放后撤离",
     "guide": "导轨定位",
@@ -75,7 +78,8 @@ def _visual_rows(run_dir, native, event, segmenter):
     if event is None:
         return [row(stage, "not_reached") for stage in ("detection", "segmentation", "localization_3d")]
     attempts = []
-    for camera, source in event.get("proposals", {}).items():
+    proposals = event.get("proposals", {})
+    for camera, source in proposals.items():
         frame, overlay = _annotation(run_dir, native, source.get("visualization"))
         attempts.append({"camera": camera, "boxes": len(source.get("boxes", [])), "frame": frame,
                          "overlay": overlay, "wall_s": source.get("detection_seconds"),
@@ -87,7 +91,16 @@ def _visual_rows(run_dir, native, event, segmenter):
                    cameras=[a["camera"] for a in attempts], backend=event.get("backend"),
                    artifacts=[a["overlay"] for a in attempts if a["overlay"]])
     measured_masks = [len(a["frame"].get("masks", {})) for a in attempts if a["frame"] is not None]
-    selected_mask = any(a["frame"].get("selected_mask") for a in attempts if a["frame"] is not None)
+    mask_counts = [source["mask_count"] for source in proposals.values() if "mask_count" in source]
+    if mask_counts:
+        measured_masks = mask_counts
+    selected_mask = any(source.get("selected_mask") for source in proposals.values()) or any(
+        a["frame"].get("selected_mask") for a in attempts if a["frame"] is not None
+    )
+    segmentation_times = [source["segmentation_seconds"] for source in proposals.values()
+                          if source.get("segmentation_seconds") is not None]
+    projection_times = [source["projection_seconds"] for source in proposals.values()
+                        if source.get("projection_seconds") is not None]
     if segmenter == "none":
         mask_state = "not_applicable"
     elif count == 0:
@@ -99,10 +112,11 @@ def _visual_rows(run_dir, native, event, segmenter):
     else:
         mask_state = "unknown"
     segmented = row("segmentation", mask_state, masks=sum(measured_masks) if measured_masks else None,
-                    selected_mask=selected_mask, backend=segmenter)
+                    selected_mask=selected_mask, backend=segmenter,
+                    wall_s=sum(segmentation_times) if segmentation_times else None)
     geometry = _event_row("localization_3d", event) if count else row("localization_3d", "not_reached")
     geometry.update(point_m=event.get("point_m"), selected_box=event.get("box"), camera=event.get("camera"),
-                    locate_wall_s=event.get("duration_s"), wall_s=None)
+                    locate_wall_s=event.get("duration_s"), wall_s=sum(projection_times) if projection_times else None)
     return [detected, segmented, geometry]
 
 
@@ -205,7 +219,10 @@ def _per_episode(run_dir, episode, events, methods):
         stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp") == "gpd"))
         stages.extend(_grasp_rows(run_dir, native, grasp))
         stages.append(_retreat_row(tools.get(("extract", None)), args.get("detach") is True))
-        stages.extend((_event_row("destination", tools.get(("locate", "destination"))),
+        destination = tools.get(("locate", "destination"))
+        stages.extend({**stage, "stage": f"destination_{stage['stage']}"}
+                      for stage in _visual_rows(run_dir, native, destination, methods.get("segment")))
+        stages.extend((_event_row("destination", destination),
                        _event_row("place", tools.get(("place", None)))))
         if episode.get("benchmark") == "air_vla":
             stages.append(_retreat_row(tools.get(("retreat", None)), True, stage="post_release_retreat"))
@@ -275,6 +292,11 @@ def write_stage_report(run_dir):
              "目标身份、分割质量和抓姿质量需参照标注或执行结果。", "",
              "| 阶段 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
              "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    resources = config.get("resources")
+    if resources:
+        cameras = "、".join(resources["rgb_cameras"]) if resources["rgb_cameras"] else "由检查点决定"
+        source = {"sensor": "仿真传感器", "estimated": "RGB 估计", "none": "无"}[resources["depth_source"]]
+        lines[2:2] = [f"策略相机 **{cameras}**，深度来源 **{source}**。权重和工具资源见 `manifest.json`。", ""]
     summaries = []
     for stage, label in LABELS.items():
         records = [r for episode in results for r in episode["stages"] if r["stage"] == stage]

@@ -10,10 +10,9 @@ from scipy.spatial.transform import Rotation
 from ambench_learn.policies.vlm_tools.vision import View
 
 from .airvla import robot_profile
-from .backends import register_backends
 from .perception_trace import PerceptionTrace
 from .policy import HarnessPolicy
-from .tools import make_builtin_registry
+from .tools import make_episode_registry
 from .tools.contracts import GripperGeometry, Observation
 from .vlm import VlmClient
 
@@ -26,8 +25,8 @@ def _quat(rotation):
     return np.roll(rotation.as_quat(), 1)
 
 
-def _view(frame):
-    return View(np.asarray(frame["rgb"]), np.asarray(frame["depth_m"]), np.asarray(frame["intrinsics"]),
+def _view(frame, *, depth):
+    return View(np.asarray(frame["rgb"]), depth, np.asarray(frame["intrinsics"]),
                 np.asarray(frame["position_m"]), _rotation(frame["optical_quat_wxyz"]).as_matrix())
 
 
@@ -38,6 +37,7 @@ class AirVlaPolicy:
         self.config = request["config"]
         self.output = Path(request["output_dir"])
         self.policy = None
+        self.metric_depth = None
         self.jaw = 1.0
         self.started = monotonic()
 
@@ -54,15 +54,15 @@ class AirVlaPolicy:
 
     def _initialize(self, pose):
         config = self.config
+        if config["observations"]["depth_source"] == "estimated":
+            from .backends.metric_depth import MetricDepth
+
+            self.metric_depth = MetricDepth(config["depth_model"], config["device"])
         model = config["vlm"]
         key_env = model.get("api_key_env")
         client = VlmClient(model["url"], backend=model["backend"], model=model.get("model"),
                            timeout_s=model["timeout_s"], api_key=os.getenv(key_env) if key_env else None)
-        registry = make_builtin_registry()
-        backends = {name: dict(options) for name, options in config["backends"].items()}
-        if backends.get("gpd", {}).get("trace"):
-            backends["gpd"]["_trace_dir"] = str(self.output / "grasp_trace")
-        register_backends(registry, backends, config["methods"], config["device"], self.request["seed"])
+        registry = make_episode_registry(config, self.output, self.request["seed"])
         trace = PerceptionTrace(self.output / "perception") if config["perception_trace"] else None
         self.policy = HarnessPolicy(client, registry, config["methods"], self.instruction, self.gripper,
                                     pose, 0.1, self.started, perception_trace=trace, retreat_after_release=True)
@@ -77,11 +77,21 @@ class AirVlaPolicy:
         pose = np.r_[robot["tool_pos"], _quat(orientation), self.jaw]
         if self.policy is None:
             self._initialize(pose)
-        views = {camera: _view(frame) for camera, frame in observation["cameras"].items()}
-        action = self.policy.action(Observation(pose, width), views).copy()
+        action = self.policy.action(Observation(pose, width), lambda: self._views(observation)).copy()
         self.jaw = float(action[-1])
         action[3:7] = _quat(_rotation(action[3:7]) * self.policy_to_native)
         return action
+
+    def _views(self, observation):
+        views = {}
+        for camera in self.config["observations"]["cameras"]:
+            frame = observation["cameras"].get(camera)
+            if frame is None:
+                continue
+            depth = (self.metric_depth(np.asarray(frame["rgb"]), (camera, self.policy.tick))
+                     if self.metric_depth is not None else np.asarray(frame["depth_m"]))
+            views[camera] = _view(frame, depth=depth)
+        return views
 
     def close(self):
         policy = self.policy

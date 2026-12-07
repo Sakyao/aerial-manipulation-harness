@@ -1,4 +1,7 @@
 """Register the native motion tools needed by the skills."""
+from importlib import import_module
+
+from ..backends import register_backends
 from . import contact, extract, place, push_along, retreat
 from .contracts import Step, ToolContext, ToolUnavailable
 from .registry import ToolRegistry
@@ -8,4 +11,23 @@ def make_builtin_registry():
     registry = ToolRegistry()
     for module in (contact, extract, place, push_along, retreat):
         module.register(registry)
+    return registry
+
+
+def make_episode_registry(config, output, seed):
+    """Load only selected backends and validate them for either benchmark."""
+    registry = make_builtin_registry()
+    options = {name: dict(values) for name, values in config.get("backends", {}).items()}
+    if options.get("gpd", {}).get("trace"):
+        options["gpd"]["_trace_dir"] = str(output / "grasp_trace")
+    register_backends(registry, options, config["methods"], config["device"], seed)
+    for plugin in config.get("plugins", []):
+        module, function = plugin.split(":", 1)
+        getattr(import_module(module), function)(registry)
+    backends = registry.backends()
+    for tool, backend in config["methods"].items():
+        if tool == "segment" and backend == "none":
+            continue
+        if backend not in backends.get(tool, ()):
+            raise ValueError(f"Unknown tool implementation {tool}={backend}; registered backends: {backends}")
     return registry

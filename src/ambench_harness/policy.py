@@ -72,6 +72,8 @@ class HarnessPolicy:
             return self.command
         stage = self.stages[self.index]
         started = monotonic()
+        if callable(views):
+            views = views()
         if stage.tool == "locate":
             if views or self.tick >= 20:
                 self._locate(stage, views, started)

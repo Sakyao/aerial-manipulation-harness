@@ -48,6 +48,7 @@ parser.add_argument(
     default=None,
     help="Policy action rate. If set below env rate, each low-rate action is expanded to env-rate actions.",
 )
+parser.add_argument("--wrist-only", action="store_true", help="Omit front RGB from the policy request.")
 parser.add_argument(
     "--policy-id",
     type=str,
@@ -175,6 +176,7 @@ def _run_rollout_batch(
                         env_index=env_index,
                         action_semantics=action_semantics,
                         prompt=args.prompt,
+                        include_front=not args.wrist_only,
                     )
                     output = client.infer(example)
                     actions = np.asarray(output["actions"], dtype=np.float32).copy()

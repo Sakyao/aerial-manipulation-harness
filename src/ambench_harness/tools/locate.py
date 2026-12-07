@@ -38,21 +38,32 @@ def locate(registry, args, views, detector, segmenter, trace=None):
         detections = [item if isinstance(item, Detection) else Detection(item) for item in raw]
         proposal.update(boxes=[item.box for item in detections], scores=[item.score for item in detections])
         selected = None
+        segmentation_times, projection_times = [], []
         for index, item in enumerate(detections):
-            try:
-                mask = registry.segment(segmenter, view, item.box) if segmenter != "none" else item.mask
-            except ToolUnavailable as error:
-                proposal["segmentation_error"] = str(error)
-                continue
+            mask = item.mask
+            if segmenter != "none":
+                started = monotonic()
+                try:
+                    mask = registry.segment(segmenter, view, item.box)
+                except ToolUnavailable as error:
+                    proposal["segmentation_error"] = str(error)
+                    continue
+                finally:
+                    segmentation_times.append(monotonic() - started)
             if mask is not None and mask.shape != view.depth.shape:
                 continue
             if mask is not None:
                 masks.append((index, mask))
             masked = replace(view, depth=np.where(mask, view.depth, 0)) if mask is not None else view
+            started = monotonic()
             landmark = measure(masked, item.box, camera)
+            projection_times.append(monotonic() - started)
             if landmark is not None:
                 selected = Located(landmark, TargetObservation(view, mask, target))
                 break
+        proposal.update(mask_count=len(masks), selected_mask=selected is not None and selected.mask is not None,
+                        segmentation_seconds=sum(segmentation_times) if segmentation_times else None,
+                        projection_seconds=sum(projection_times) if projection_times else None)
         if trace is not None:
             proposal["visualization"] = trace(view, camera, target, proposal, masks, selected).as_posix()
         proposals[camera] = proposal

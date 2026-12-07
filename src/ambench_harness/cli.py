@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
 from .backends import MODULES
+from .experiment import CONTROLLERS, METHOD_KEYS, PLATFORMS, PROFILE_CHOICES, ambench_profile
+from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
 from .report import write_report
 from .runtime import check_runtime, installed_versions
 from .stage_report import write_stage_report
@@ -40,30 +42,12 @@ TASK_PROMPTS = {
     "CabinetPickPlace": "open the cabinet sliding door, pick up the red can, and place it on top of the cabinet",
 }
 
-_AM_BENCH_PROFILES = {
-    "fa_hexa": "FAHexa-Abs-MPC",
-    "amg": "AMGHexa-Abs-MPC",
-}
-_AM_BENCH_ENV_ROBOTS = {
-    "FAHexa-Abs-MPC": "fa_hexa",
-    "AMGHexa-Abs-MPC": "amg",
-    "FAHexa-Abs-PID": "fa_hexa",
-    "FAHexa-Abs-L1": "fa_hexa",
-    "FAHexa-BaseJoint-Abs-PID": "fa_hexa",
-    "FAHexa-BaseJoint-Abs-L1": "fa_hexa",
-    "UAHexa-Abs-PID": "ua_hexa",
-    "UAQuad-Abs-PID": "ua_quad",
-    "OmniHexa-Abs-PID": "omni_hexa",
-    "EE-Abs-PID": "ee",
-    "EE-Abs-L1": "ee",
-}
 _VIDEO_CAMERAS = {"base_camera", "ee_camera", "scene_camera"}
 _STATUSES = {"success", "timeout", "policy_failed", "infra_error"}
 _DEFAULT_CONFIG = {
     "benchmark": "ambench",
     "tasks": list(TASK_PROMPTS),
     "seeds": [0, 1, 2],
-    "env_profile": "FAHexa-Abs-MPC",
     "disturbance": False,
     "device": "cuda:0",
     "policy_hz": 20,
@@ -125,7 +109,7 @@ def _positive_number(value: object, field: str) -> None:
 def _load_config(
     path: Path, tasks: list[str] | None, seeds: list[int] | None, *, local_vlm: tuple[str, str] | None = None,
     robot: str | None = None, duration_s: float | None = None, all_tasks: bool = False,
-    env_profile: str | None = None,
+    env_profile: str | None = None, controller: str | None = None, repeats: int | None = None,
 ) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -139,6 +123,18 @@ def _load_config(
         "methods": {**_DEFAULT_CONFIG["methods"], **data.get("methods", {})},
         "vlm": {**_DEFAULT_CONFIG["vlm"], **data.get("vlm", {})},
     }
+    methods = config["methods"]
+    for public, internal in METHOD_KEYS.items():
+        if public in methods:
+            if internal in data.get("methods", {}):
+                raise ValueError(f"Specify either methods.{public} or methods.{internal}")
+            methods[internal] = methods.pop(public)
+    if repeats is not None:
+        if seeds is not None or type(repeats) is not int or not 1 <= repeats < 2**32:
+            raise ValueError("--repeats must be positive and cannot be combined with --seeds")
+        seeds = list(range(repeats))
+    controller = controller or config.get("controller")
+    robot = robot or config.get("platform")
     if tasks is not None:
         config["tasks"] = tasks
     if seeds is not None:
@@ -146,7 +142,7 @@ def _load_config(
 
     benchmark = config["benchmark"]
     if benchmark == "air_vla":
-        if env_profile is not None:
+        if env_profile is not None or "env_profile" in data:
             raise ValueError("--env-profile selects an AM-Bench environment")
         options = airvla.resolve_config(config.get("air_vla", {}), path.parent)
         if robot is not None:
@@ -154,6 +150,10 @@ def _load_config(
         if duration_s is not None:
             options["duration_s"] = duration_s
         _positive_number(options["duration_s"], "air_vla.duration_s")
+        if controller not in (None, "mpc"):
+            raise ValueError("AIR-VLA's EE route currently supports controller=mpc")
+        config["platform"] = options["robot"]
+        config["controller"] = controller
         config["air_vla"] = options
         choices = set(airvla.catalogue(options["task_file"]))
         if "tasks" not in data and tasks is None:
@@ -167,18 +167,20 @@ def _load_config(
     elif benchmark == "ambench":
         if duration_s is not None:
             raise ValueError("--duration is an AIR-VLA option")
-        if env_profile is not None:
-            config["env_profile"] = env_profile
-        elif robot is not None:
-            if robot not in _AM_BENCH_PROFILES:
-                raise ValueError("AM-Bench --robot choices are fa_hexa and amg. Use --env-profile for other profiles.")
-            config["env_profile"] = _AM_BENCH_PROFILES[robot]
+        profile = env_profile
+        if profile is None and robot is None and controller is None:
+            profile = config.get("env_profile")
+        elif profile is None and any(key in data for key in ("platform", "controller")):
+            profile = config.get("env_profile")
+        platform, selected_controller, profile = ambench_profile(robot, controller, profile)
+        config.update(platform=platform, robot=platform, controller=selected_controller, env_profile=profile)
         choices = set(TASK_PROMPTS)
         if config.get("episode_length_s") is not None:
             _positive_number(config["episode_length_s"], "episode_length_s")
     else:
         raise ValueError("benchmark must be ambench or air_vla")
-    if all_tasks:
+    config["complete_task_selection"] = all_tasks or (tasks is None and "tasks" not in data)
+    if config["complete_task_selection"]:
         config["tasks"] = sorted(choices)
     _string_list(config["tasks"], "tasks", choices)
     if not config["tasks"]:
@@ -189,13 +191,25 @@ def _load_config(
     if len(set(seeds)) != len(seeds):
         raise ValueError("seeds must not contain duplicates")
 
-    profile = config["env_profile"]
-    if benchmark == "ambench":
-        if not isinstance(profile, str) or profile not in _AM_BENCH_ENV_ROBOTS:
-            raise ValueError(f"Available AM-Bench profiles: {', '.join(_AM_BENCH_ENV_ROBOTS)}")
-        config["robot"] = _AM_BENCH_ENV_ROBOTS[profile]
-        if robot is not None and robot != config["robot"]:
-            raise ValueError("--robot and --env-profile select different AM-Bench embodiments")
+    observation = config.get("observation_profile", "native")
+    if observation not in ("native", "wrist_rgb"):
+        raise ValueError("observation_profile must be native or wrist_rgb")
+    environment = config.get("environment", {})
+    if not isinstance(environment, dict) or set(environment) - {
+        "wind_force_world_n", "aerodynamic_effects", "actuator_saturation"
+    }:
+        raise ValueError("Invalid environment options")
+    if environment and (benchmark != "ambench" or config["platform"] == "ee_only" or config["disturbance"]):
+        raise ValueError("Explicit environment options require a flying AM-Bench platform and disturbance=false")
+    for key in ("aerodynamic_effects", "actuator_saturation"):
+        if key in environment and type(environment[key]) is not bool:
+            raise ValueError(f"environment.{key} must be boolean")
+    if "wind_force_world_n" in environment:
+        wind = environment["wind_force_world_n"]
+        if not isinstance(wind, list) or len(wind) != 3 or not all(
+            type(value) in (int, float) and math.isfinite(value) for value in wind
+        ):
+            raise ValueError("environment.wind_force_world_n requires three finite numbers in newtons")
     if type(config["perception_trace"]) is not bool:
         raise ValueError("perception_trace must be true or false")
     if type(config["disturbance"]) is not bool:
@@ -233,6 +247,17 @@ def _load_config(
         for key in ("max_move_m", "voxel_m", "clearance_m", "max_depth_m", "workspace_radius_m", "target_distance_m"):
             if key in options:
                 _positive_number(options[key], f"backends.{name}.{key}")
+
+    declarations = config.get("method_resources", {})
+    if not isinstance(declarations, dict):
+        raise ValueError("method_resources must be a JSON object keyed by backend")
+    for name, entry in declarations.items():
+        if not isinstance(entry, dict) or set(entry) - {"inputs", "artifacts"}:
+            raise ValueError(f"method_resources.{name} accepts inputs and artifacts")
+        _string_list(entry.get("inputs", []), f"method_resources.{name}.inputs")
+        artifacts = entry.get("artifacts", {})
+        if not isinstance(artifacts, dict) or not all(isinstance(value, str) for value in artifacts.values()):
+            raise ValueError(f"method_resources.{name}.artifacts must map labels to strings")
 
     prompts = config.get("prompts", {})
     if any(task not in TASK_PROMPTS or not isinstance(prompt, str) or not prompt.strip() for task, prompt in prompts.items()):
@@ -465,10 +490,10 @@ def _fingerprint_artifacts(output_dir: Path) -> None:
 def _evaluate(args: argparse.Namespace) -> int:
     config = _load_config(args.config, args.tasks, args.seeds, local_vlm=args.local_vlm,
                           robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks,
-                          env_profile=args.env_profile)
+                          env_profile=args.env_profile, controller=args.controller, repeats=args.repeats)
     checkpoint = str(args.checkpoint.expanduser().resolve()) if args.checkpoint is not None else None
     baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=checkpoint,
-                      url=args.policy_url, policy_id=args.policy_id, all_tasks=args.all_tasks)
+                      url=args.policy_url, policy_id=args.policy_id, all_tasks=config["complete_task_selection"])
     if (config["policy"] == "harness" and config["benchmark"] == "ambench"
             and "-BaseJoint-" in config["env_profile"]):
         raise ValueError("The Harness requires an absolute end-effector profile")
@@ -478,8 +503,14 @@ def _evaluate(args: argparse.Namespace) -> int:
         tool, separator, method = override.partition("=")
         if not separator or not tool.strip() or not method.strip():
             raise ValueError("--method must be tool=backend")
-        config["methods"][tool] = method
+        config["methods"][METHOD_KEYS.get(tool, tool)] = method
+    resolve_observations(config, args.config.parent, cameras=args.cameras,
+                         depth_source=args.depth_source, depth_model=args.depth_model)
     if not args.dry_run:
+        if config["observations"]["depth_source"] == "estimated":
+            model = config.get("depth_model")
+            if not model or not (Path(model) / "config.json").is_file():
+                raise ValueError("Estimated depth requires a local metric checkpoint via --depth-model")
         baselines.require_policy_source(config)
         check_runtime()
     output_dir = args.output_dir.expanduser().resolve()
@@ -494,7 +525,7 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
     code = code_source or Path(__file__).resolve().parent
     if not args.dry_run:
         code = Path(shutil.copytree(code, output_dir / ".runtime" / code.name,
-                                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc")))
+                                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "._*")))
     benchmark_data = airvla.provenance(config["air_vla"]) if is_air_vla else _benchmark_provenance(config)
     if config.get("policy") == "airvla_vla":
         benchmark_data["success_protocol"] = "airvla_original"
@@ -507,12 +538,14 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
         "config": config,
         "benchmark": config["benchmark"],
         "policy": config.get("policy", "harness"),
+        "resources": observation_resources(config),
         "runtime": {"python": sys.executable, **installed_versions()},
         ("air_vla" if is_air_vla else "ambench"): benchmark_data,
         "harness_source_sha256": {
             path.relative_to(code).as_posix(): _sha256(path)
             for path in sorted(code.rglob("*"))
-            if path.is_file() and (path.suffix == ".py" or path.name in {"SKILL.md", "workflow.yaml"})
+            if path.is_file() and not path.name.startswith("._")
+            and (path.suffix == ".py" or path.name in {"SKILL.md", "workflow.yaml"})
         },
         "official_instruction_file": str(instruction_file) if instruction_file is not None else None,
         "official_instruction_sha256": _sha256(instruction_file) if instruction_file is not None else None,
@@ -566,14 +599,20 @@ def main(argv: list[str] | None = None) -> int:
     tasks = evaluate.add_mutually_exclusive_group()
     tasks.add_argument("--tasks", nargs="+")
     tasks.add_argument("--all-tasks", action="store_true", help="schedule the complete selected benchmark")
-    evaluate.add_argument("--seeds", nargs="+", type=int)
-    evaluate.add_argument("--robot", choices=("fa_hexa", "amg", "quad_panda", "airvla"), help="robot profile for the selected benchmark")
-    evaluate.add_argument("--env-profile", choices=tuple(_AM_BENCH_ENV_ROBOTS), help="exact AM-Bench robot/action/controller profile")
+    repetitions = evaluate.add_mutually_exclusive_group()
+    repetitions.add_argument("--seeds", nargs="+", type=int)
+    repetitions.add_argument("--repeats", type=int, help="repetitions per task, numbered from zero")
+    evaluate.add_argument("--platform", "--robot", dest="robot", choices=(*PLATFORMS, "airvla", "ee"))
+    evaluate.add_argument("--controller", choices=CONTROLLERS)
+    evaluate.add_argument("--env-profile", choices=tuple(PROFILE_CHOICES), help="exact AM-Bench robot/action/controller profile")
     evaluate.add_argument("--duration", type=float, help="AIR-VLA episode budget in simulation seconds")
-    evaluate.add_argument("--policy", choices=baselines.POLICY_NAMES, help="select a Harness or upstream policy evaluator")
+    evaluate.add_argument("--high-level", "--policy", dest="policy", choices=baselines.POLICY_NAMES, help="select a Harness or upstream policy evaluator")
     evaluate.add_argument("--checkpoint", type=Path, help="ACT or Diffusion Policy checkpoint on this host")
     evaluate.add_argument("--policy-url", help="OpenPI or AIR-VLA WebSocket policy service")
     evaluate.add_argument("--policy-id", help="name of the served policy for evaluation metadata")
+    evaluate.add_argument("--cameras", nargs="+", choices=CAMERAS, help="policy RGB cameras")
+    evaluate.add_argument("--depth-source", choices=DEPTH_SOURCES, help="how the policy obtains depth")
+    evaluate.add_argument("--depth-model", type=Path, help="local metric monocular depth checkpoint")
     evaluate.add_argument("--method", action="append", help="override a tool backend, e.g. locate=grounding_dino")
     evaluate.add_argument("--local-vlm", nargs=2, metavar=("MODEL", "URL"), help=argparse.SUPPRESS)
     evaluate.add_argument("--dry-run", action="store_true", help="write the planned matrix without starting workers")

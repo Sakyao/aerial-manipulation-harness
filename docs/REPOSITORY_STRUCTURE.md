@@ -6,12 +6,11 @@
 
 ```text
 scripts/evaluate.sh
-  → 选择 benchmark、本体、任务、种子、VLM 和方法
-  → 为每个回合启动对应的仿真进程
-  → 语言指令 → VLM 选 Skill
-  → Skill 按工作流调用 Tools，读取相机和机器人观测
-  → 执行工具生成的末端目标 → 对应本体的 MPC
-  → 基准判分 → 汇总成功率、阶段日志、耗时和视频
+  → 选择基准、任务、轮次、本体、控制器、上层策略、观测
+  → 为每个回合启动对应的 Python 运行器
+  → Harness 路线调用 VLM、Skill 和 Tools；学习策略路线读取策略动作
+  → 运行器把动作交给所选控制链执行，读取基准判分
+  → 汇总成功率、阶段日志、耗时和视频
 ```
 
 定位工具读取图像，当前配置用 Grounding DINO 生成检测框、用 SAM2 获得目标掩码，再结合深度计算三维位置。抓取工具可以按配置调用 GPD 生成抓姿。抓取、按压、放置等操作更新末端目标。VLM 选择 Skill 并给出目标物、目的地等语言参数。工作流规定工具调用顺序，实验配置选定工具后端。
@@ -35,27 +34,137 @@ scripts/evaluate.sh
 | [src/ambench_harness/stage_report.py](../src/ambench_harness/stage_report.py) | 按工具事件生成阶段报表。 |
 | [integrations/gpd/](../integrations/gpd/) 与 [tests/](../tests/) | GPD 导出器构建代码，以及 Harness 的回归测试。 |
 
-## 基准和本体怎么选
+## 共享框架里的入口和依赖
 
-| `--benchmark` | `--robot` | 当前用途 |
+| 目录或模块 | 职责 |
+| --- | --- |
+| `scripts/evaluate.sh`、`scripts/compare-table2.sh` | 单组评测和双组对照 |
+| `cli.py`、`experiment.py` | 实验选项、可用组合和调度 |
+| `observations.py` | 解析策略相机、深度来源，生成依赖清单 |
+| `worker.py`、`airvla_worker.py`、`*_baseline.py` | 每回合启动仿真、调用指定策略、执行动作并返回判分 |
+| `skills/`、`tools/`、`backends/` | 描述任务流程、装配可调用工具及算法后端 |
+| `report.py`、`stage_report.py`、`table2.py` | 单组与双组评分、阶段和资源记录 |
+
+AM-Bench 与 AIR-VLA 共用工具注册。基准内的原版 AIR-VLA 评测器
+`vla_evaluator.py` 和本地物理评分用的 `vla_evaluator_final.py` 都有运行入口。
+`runs/` 是生成产物，`external/` 包含实际运行依赖，应按实验清单分别检查。
+
+## 实验选择与执行位置
+
+- `--benchmark` 选任务目录、场景和判分。默认选择该目录全部任务，
+  `--tasks` 可缩小范围，`--repeats` 或 `--seeds` 指定回合。
+- `--platform`、`--controller`、`--high-level` 分别选择本体、控制和策略。
+  `src/ambench_harness/experiment.py` 将选项解析到 AM-Bench 已注册的环境，
+  AIR-VLA 保持 8 维 MPC 和原版 12 维两条入口。
+- Harness 的 `--method detection=...`、`segmentation=...`、
+  `grasp_pose=...` 选择现有后端。技能流程和工具注册仍由
+  `skills/` 和 `tools/` 管理。短程 Skill 从当前视图做局部定位，
+  全局地图留作探索和导航可按需消费的信息。
+- AM-Bench 配置的 `environment` 可设置 `wind_force_world_n`、
+  `aerodynamic_effects`、`actuator_saturation`。普通原版实验可继续使用
+  默认值或旧的 `disturbance` 开关。
+- `scripts/compare-table2.sh` 和 `configs/ambench-table2.json` 定义
+  Harness 对 OpenPI VLA 的双组实验，详见 [策略评测](POLICY_EVALUATION.md)。
+
+## 评测参数与可选组合
+
+### 本体和控制器
+
+`--platform` 选本体，`--controller` 选实际控制链。`--robot` 是
+`--platform` 的旧别名。表中的第一项是未传 `--controller` 时的默认值。
+
+| `--benchmark` | `--platform` | `--controller` |
 | --- | --- | --- |
-| `ambench` | `fa_hexa` | 用 AM-Bench 原版全驱动六旋翼和全身 MPC。 |
-| `ambench` | `amg` | 用 AMG 六旋翼和 AMG MPC，使用 AM-Bench 任务判分。 |
-| `air-vla` | `quad_panda` | 用 AIR-VLA 四旋翼与 Panda 机械臂，使用本地全身 MPC 适配和物理判分。 |
-| `air-vla` | `amg` | 用 AMG 本体跑 AIR-VLA 的场景、指令和物理判分。 |
+| `ambench` | `fa_hexa` | `mpc`、`ik_pid`、`ik_l1`、`base_joint_pid`、`base_joint_l1` |
+| `ambench` | `ua_hexa`、`ua_quad`、`omni_hexa` | `ik_pid` |
+| `ambench` | `ee_only`（别名 `ee`） | `pose_pid`、`pose_l1` |
+| `ambench` | `amg` | `mpc` |
+| `air-vla`（别名 `air_vla`） | `quad_panda`（别名 `airvla`）、`amg` | 8 维末端路线用 `mpc` |
+| `air-vla` | `quad_panda` | 选 `--high-level airvla_vla`，使用原版 12 维执行链，省略 `--controller` |
 
-在服务器上先生成任务计划，再按需要启动录像和评测。
+普通启动默认是 AM-Bench 的 `fa_hexa + mpc`，或 AIR-VLA 的
+`quad_panda + mpc`。论文表 II 对照脚本则固定 `fa_hexa + ik_pid`。
+AM-Bench 的 `base_joint_pid` 和 `base_joint_l1` 当前只注册了
+`PressButton`、`PushSlider` 和 `RotateValve`，用于兼容对应动作的学习策略。
+Harness 使用绝对末端动作。
 
-```bash
-cd /home/sjs/records/pkg/aerial-manipulation-harness
-./scripts/evaluate.sh --benchmark ambench --robot amg --all-tasks --seeds 101 --dry-run
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda --all-tasks --dry-run
-./scripts/evaluate.sh --benchmark ambench --robot amg --video --model Qwen3-VL-8B-Instruct
-```
+AM-Bench 的 `--env-profile` 保留精确的环境 ID 入口，可用值为
+`FAHexa-Abs-MPC`、`FAHexa-Abs-PID`、`FAHexa-Abs-L1`、
+`FAHexa-BaseJoint-Abs-PID`、`FAHexa-BaseJoint-Abs-L1`、
+`UAHexa-Abs-PID`、`UAQuad-Abs-PID`、`OmniHexa-Abs-PID`、
+`EE-Abs-PID`、`EE-Abs-L1`、`AMGHexa-Abs-MPC`。
 
-`--dry-run` 生成任务计划，不启动仿真。AM-Bench 的 `--seeds` 用于任务随机化。AIR-VLA 当前原生场景布局固定，`--seeds` 记录重复运行的编号。模型权重、GPD 运行依赖和 AIR-VLA 的外部场景资产见 [README](../README.md#runtime-and-assets)。
+### 上层策略和工具方法
 
-`--policy` 可在作者的评测路线与 Harness 之间切换。模型依赖、两种动作协议和对照命令见 [策略对照评测](POLICY_EVALUATION.md)。
+| `--high-level` | 可用基准 | 输入与运行方式 |
+| --- | --- | --- |
+| `harness` | 两套基准 | 使用 VLM、Skill 和 Tools。用 `--model` 启动本地 Qwen，也可使用配置里的服务。 |
+| `act`、`diffusion_policy` | AM-Bench | 运行 AM-Bench 自带评测器，使用 `--checkpoint`。 |
+| `openpi` | 两套基准 | 使用 `--policy-url` 连接兼容的 π₀ 或 π₀.₅ 等服务。两套基准的动作协议分别适配。 |
+| `airvla_vla` | AIR-VLA | 使用 `--policy-url` 接原版 12 维策略及评分路线。 |
+
+Harness 内置方法如下。`--method` 可以重复传入，每次设置一个工具。
+
+| 阶段 | 支持的设置 |
+| --- | --- |
+| 检测 | `--method detection=grounding_dino`（旧键 `locate`） |
+| 分割 | `--method segmentation=sam2` 或 `segmentation=none`（旧键 `segment`） |
+| 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |
+| 抓姿 | `--method grasp_pose=gpd`（旧键 `grasp`） |
+| 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
+
+`segmentation=none` 是检测框加深度的消融。AnyGrasp、主动搜索、建图和导航
+目前未注册为此入口的内置可选方法。存在于 AMG 源码的模块和接入评测入口的
+工具是两个层次。
+
+### `scripts/evaluate.sh` 的公开参数
+
+| 参数 | 含义 |
+| --- | --- |
+| `--benchmark ambench\|air-vla` | 选择基准。省略时默认 AM-Bench。 |
+| `--config FILE` | 读取 JSON 预设，由文件指定基准，可再传适用的 CLI 覆盖项。 |
+| `--platform NAME` / `--robot NAME`、`--controller NAME`、`--env-profile NAME` | 选本体和控制器，或直接指定 AM-Bench 已注册的组合。 |
+| `--high-level NAME` / `--policy NAME` | 上层策略，默认 `harness`。 |
+| `--tasks TASK ...` / `--all-tasks` | 选任务，或使用基准完整任务目录。AM-Bench 有 12 项，AIR-VLA 有 30 条；AIR-VLA 原版评分会单列缺少判据的关抽屉任务。 |
+| `--repeats N` / `--seeds SEED ...` | 每项 N 轮（编号从 0 起），或明确给定种子。默认 AM-Bench 3 轮，AIR-VLA 1 轮。当前 AIR-VLA 的种子字段用作固定场景的重跑编号。 |
+| `--duration SEC` | AIR-VLA 的仿真时限，默认 60 秒。AM-Bench 沿用任务时限，可用 JSON 的 `episode_length_s` 覆盖。 |
+| `--cameras CAMERA ...` | 选择 `wrist` 和／或 `front`。OpenPI 需要腕视，可加前视；ACT/DP 相机由检查点决定，原版 AIR-VLA 12D 保留原来的四路。 |
+| `--depth-source none\|sensor\|estimated`、`--depth-model DIR` | 选择深度来源或米制深度模型。当前 Harness 需要 `sensor` 或 `estimated`；现有学习策略接口使用 RGB 和状态。 |
+| `--method TOOL=BACKEND` | 设置 Harness 工具的方法，可重复传。 |
+| `--model CHECKPOINT_NAME`、`--vlm-gpu INDEX` | 给 Harness 启动本地 Qwen，可给模型指定独立 GPU。 |
+| `--checkpoint PATH`、`--policy-url WS_URL`、`--policy-id ID` | 指定学习策略的权重或服务，`policy-id` 用来记录服务身份。 |
+| `--gpu INDEX` | 仿真使用的物理 GPU 编号。 |
+| `--video` | AM-Bench 一键录像预设，默认 PressButton、seed 101、前视和腕视。AIR-VLA 默认预设使用总览录像。指定各录像相机时用 JSON 的 `video_cameras`。 |
+| `--output-dir DIR` | 指定新输出目录。 |
+| `--dry-run`、`-h` / `--help` | 生成计划，或显示帮助。 |
+
+`--config` 和 `--benchmark`／`--video` 分别用于选择预设，不能同时传。
+环境扰动、录像相机、VLM 服务、模型路径和插件等细节可写入 JSON。
+AM-Bench 的 `environment` 支持 `wind_force_world_n`、
+`aerodynamic_effects` 与 `actuator_saturation`。
+
+### `scripts/compare-table2.sh` 的公开参数
+
+- `--tasks`、`--repeats`、`--gpu`、`--output-dir`、`--dry-run`、`-h`／`--help`。
+- `--vla-url`、`--vla-id` 配置 VLA；`--model` 或 `--use-vlm-service` 选 Harness 的 Qwen。
+- `--cameras` 为两组选相机；`--harness-cameras`、`--vla-cameras` 可分别覆盖。
+- `--harness-depth-source estimated|sensor` 选择 Harness 深度；`--depth-model` 指定估深度权重目录。
+
+该入口固定 AM-Bench、`fa_hexa`、`ik_pid`，默认全 12 项、每项 30 轮。
+正式运行依赖兼容模型服务。详见 [策略对照评测](POLICY_EVALUATION.md)。
+
+## “运行入口”在评测里的作用
+
+`cli.py` 把每个「任务 × 种子」写入一个 `request.json`，再启动表中的
+对应程序。每个程序负责让这一回合实际运行并输出结果，统一调度器负责
+把回合结果、判分、日志和录像汇总。
+
+| 选择 | 每回合启动的代码 | 负责什么 |
+| --- | --- | --- |
+| AM-Bench + Harness | `worker.py` | 创建 AM-Bench 环境，调用我们的 VLM、Skill 和 Tools，把末端目标交给所选控制器，读取 AM-Bench 判分。 |
+| AM-Bench + ACT、Diffusion Policy 或 OpenPI | `ambench_baseline.py` | 把同一份任务、种子、环境和模型设置传给 AM-Bench 自带的 Python 评测器，并收回原生结果。 |
+| AIR-VLA + Harness 或 OpenPI EE8 | `airvla_worker.py` | 启动 AIR-VLA 场景，接 Harness 或 8 维 OpenPI 策略，用对应本体的 MPC 和物理判分。 |
+| AIR-VLA + 原版 12 维 VLA | `airvla_baseline.py` | 调 AIR-VLA 的原版动作链和评分器，再把结果接回统一看板。 |
 
 ## 到哪里看结果
 
@@ -71,8 +180,8 @@ cd /home/sjs/records/pkg/aerial-manipulation-harness
 
 ## 当前兼容状态
 
-四种组合都通过了任务计划预检。AM-Bench 的 12 项任务在两种本体上共 24 个配置均通过加载与绝对末端动作接口检查。
+早期迁移验证覆盖了 FA-Hexa 和 AMG 的 24 个 AM-Bench MPC 配置加载及绝对末端动作接口。上面的控制器表列的是可调度组合，各组合的仿真成绩仍以实际回合为准。
 
 FAHexa 的 6.1 迁移使用统一的输入转换处理惯量、质量矩阵和重力补偿力。Isaac Lab 的代理张量和 PhysX 的 Warp 数组转换为 Torch 张量后，再用于原有控制计算。按按钮、框架装配和取柠檬三个场景均完成了复位和 120 步物理冒烟测试。柠檬场景复测使用服务器的本地 USD 资产缓存。
 
-FAHexa 用 Qwen3-VL-8B-Instruct 完成了 PressButton 的完整回合（种子 101，官方通过，仿真用时 4.98 秒），同时保存前视和腕视录像。14 项回归测试通过。任务完成率以各基准的完整回合判分为准。
+FAHexa 用 Qwen3-VL-8B-Instruct 完成了 PressButton 的完整回合（种子 101，官方通过，仿真用时 4.98 秒），同时保存前视和腕视录像。任务完成率以各基准的完整回合判分为准。

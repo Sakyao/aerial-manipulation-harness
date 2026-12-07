@@ -168,7 +168,7 @@ def configure_env_cfg(
 
     request_path = os.environ.get("AERIAL_HARNESS_AMBENCH_BASELINE_REQUEST")
     if request_path:
-        from ambench_harness.ambench_runtime import parse_task_config, prepare_scene_config
+        from ambench_harness.ambench_runtime import environment_record, parse_task_config, prepare_scene_config
 
         request = json.loads(Path(request_path).read_text(encoding="utf-8"))
         env_cfg = parse_task_config(parse_env_cfg, request, task, device=device, num_envs=num_envs)
@@ -192,6 +192,7 @@ def configure_env_cfg(
         path.write_text(json.dumps({
             "sim_step_s": env_cfg.sim.dt * env_cfg.decimation,
             "asset_cache_remaps": remaps,
+            "environment": environment_record(env_cfg),
         }) + "\n", encoding="utf-8")
     return env_cfg
 
