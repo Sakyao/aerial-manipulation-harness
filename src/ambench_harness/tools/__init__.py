@@ -26,7 +26,7 @@ def make_episode_registry(config, output, seed):
         getattr(import_module(module), function)(registry)
     backends = registry.backends()
     for tool, backend in config["methods"].items():
-        if tool == "segment" and backend == "none":
+        if tool == "segmentation" and backend == "none":
             continue
         if backend not in backends.get(tool, ()):
             raise ValueError(f"Unknown tool implementation {tool}={backend}; registered backends: {backends}")

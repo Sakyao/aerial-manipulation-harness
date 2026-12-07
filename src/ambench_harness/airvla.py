@@ -11,6 +11,8 @@ import sys
 def resolve_config(options, config_dir):
     if not isinstance(options, dict):
         raise ValueError("air_vla must be a JSON object")
+    if "robot" in options:
+        raise ValueError("Set the AIR-VLA platform in the top-level platform field")
     options = dict(options)
     root = os.environ.get("AIRVLA_ROOT", options.get("root"))
     if root is None:
@@ -23,21 +25,14 @@ def resolve_config(options, config_dir):
     if not isinstance(task_file, str) or not task_file.strip():
         raise ValueError("air_vla.task_file must be a path")
     options["task_file"] = str((Path(options["root"]) / task_file).resolve())
-    options["robot"] = robot_profile(options.get("robot", "quad_panda"))
     options.setdefault("duration_s", 60)
     return options
 
 
-def robot_profile(robot):
-    if robot in ("quad_panda", "airvla"):
-        return "quad_panda"
-    if robot == "amg":
-        return robot
-    raise ValueError("AIR-VLA robots are quad_panda and amg")
-
-
-def native_robot(robot):
-    return "airvla" if robot_profile(robot) == "quad_panda" else "amg"
+def platform_profile(platform):
+    if platform not in ("quad_panda", "amg"):
+        raise ValueError("AIR-VLA platforms are quad_panda and amg")
+    return platform
 
 
 def catalogue(path):
@@ -78,7 +73,7 @@ def schedule(config):
         for replicate in config["seeds"]:
             result.append({
                 "task": task, "seed": replicate, "seed_semantics": "replicate_id_fixed_scene",
-                "env_id": f"AIR-VLA/{options['robot']}/{scene}", "benchmark": "air_vla",
+                "env_id": f"AIR-VLA/{config['platform']}/{scene}", "benchmark": "air-vla",
                 "scene": scene, "task_index": index, "prompt": instruction,
                 "prompt_source": "air_vla_task_file",
             })
@@ -89,7 +84,7 @@ def provenance(options):
     path = Path(options["task_file"])
     return {
         "task_file": str(path), "task_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "robot": options["robot"], "root": options["root"], "success_protocol": "airvla_amg_physical_v1",
+        "root": options["root"], "success_protocol": "airvla_amg_physical_v1",
         "seed_semantics": "replicate_id_fixed_scene",
     }
 

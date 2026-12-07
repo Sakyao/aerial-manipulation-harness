@@ -16,7 +16,7 @@ dry_run=false
 options=()
 while (($#)); do
     case "$1" in
-        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark|--policy|--high-level)
+        --config|--output-dir|--gpu|--model|--vlm-gpu|--benchmark|--high-level)
             if (($# < 2)) || [[ "$2" == --* ]]; then
                 printf '%s requires a value\n' "$1" >&2
                 exit 2
@@ -53,7 +53,6 @@ runs PressButton seed 101 and records the front and wrist cameras.
 Qwen3-VL-8B-Instruct. Checkpoints are read from AMBENCH_MODELS_DIR
 (default /home/datasets/models). Without --model, use the configured VLM service.
 AM-Bench defaults to fa_hexa + mpc; AIR-VLA defaults to quad_panda + mpc.
---robot aliases --platform; --policy aliases --high-level.
 See docs/REPOSITORY_STRUCTURE.md for all supported combinations and method names.
 Both use ISAACLAB_PYTHON (Isaac Sim 6.1 / Isaac Lab 3).
 Relative paths are resolved from the harness checkout.
@@ -71,7 +70,7 @@ fi
 if [[ -z "$config" ]]; then
     case "$benchmark" in
         ""|ambench) config=configs/default.json ;;
-        air-vla|air_vla) config=configs/air-vla.json; benchmark=air-vla ;;
+        air-vla) config=configs/air-vla.json; benchmark=air-vla ;;
         *) printf 'Unknown benchmark: %s\n' "$benchmark" >&2; exit 2 ;;
     esac
     if [[ "$video" == true && "$benchmark" != air-vla ]]; then

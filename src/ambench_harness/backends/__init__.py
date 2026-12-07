@@ -4,7 +4,7 @@ from importlib import import_module
 
 
 MODULES = {"grounding_dino": "perception", "sam2": "perception", "gpd": "grasp"}
-TOOLS = {"grounding_dino": "locate", "sam2": "segment", "gpd": "grasp"}
+TOOLS = {"grounding_dino": "detection", "sam2": "segmentation", "gpd": "grasp_pose"}
 
 
 def register_backends(registry, configured, methods, device, seed):

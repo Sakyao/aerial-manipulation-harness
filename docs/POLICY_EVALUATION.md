@@ -1,6 +1,6 @@
 # 在统一入口切换上层策略
 
-两套基准都通过 `scripts/evaluate.sh --policy ...` 选择策略。`harness`
+两套基准都通过 `scripts/evaluate.sh --high-level ...` 选择策略。`harness`
 是默认策略，使用 VLM、Skills、Tools 和现有 MPC。加入的策略入口均使用
 当前仓库的 Isaac Sim 6.1 / Isaac Lab 3 运行环境。
 
@@ -88,14 +88,14 @@ ACT 和 Diffusion Policy 由检查点声明所需相机，实际列表记录在�
 
 ```bash
 ./scripts/evaluate.sh --benchmark ambench --env-profile FAHexa-Abs-MPC \
-  --tasks PressButton --seeds 101 102 --policy harness --model Qwen3-VL-8B-Instruct
+  --tasks PressButton --seeds 101 102 --high-level harness --model Qwen3-VL-8B-Instruct
 ./scripts/evaluate.sh --benchmark ambench --env-profile FAHexa-Abs-MPC \
-  --tasks PressButton --seeds 101 102 --policy openpi \
+  --tasks PressButton --seeds 101 102 --high-level openpi \
   --policy-url ws://127.0.0.1:8000 --policy-id pi05
 ```
 
-换 ACT 或 Diffusion Policy 时，改成 `--policy act --checkpoint 路径`
-或 `--policy diffusion_policy --checkpoint 路径`。检查点的状态、相机、
+换 ACT 或 Diffusion Policy 时，改成 `--high-level act --checkpoint 路径`
+或 `--high-level diffusion_policy --checkpoint 路径`。检查点的状态、相机、
 控制频率和动作语义都应与环境匹配。`--policy-id` 是记录名称，服务本身
 决定加载的模型。OpenPI 的动作预测频率可在配置的
 `policy_options.target_hz` 指定。
@@ -106,14 +106,14 @@ AM-Bench 的 `episode_length_s` 可在 JSON 实验配置中设置，两种策略
 
 ## AIR-VLA 两种 VLA 接法
 
-需要固定本体和 MPC 时，选择 `--policy openpi`。模型服务使用这套仓库的
-相机和 EE8 协议，可以和 `--policy harness` 对照。同样的选项适用于
+需要固定本体和 MPC 时，选择 `--high-level openpi`。模型服务使用这套仓库的
+相机和 EE8 协议，可以和 `--high-level harness` 对照。同样的选项适用于
 `quad_panda` 和 `amg`。
 
 ```bash
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda --policy harness \
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level harness \
   --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda --policy openpi \
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level openpi \
   --policy-url ws://127.0.0.1:8000 --policy-id panda-ee8
 ```
 
@@ -125,10 +125,10 @@ EE8 服务使用 OpenPI WebSocket 消息格式，可在服务元数据声明
 和 `[-1,1]` 夹爪请求。运行器以 10 Hz 消费动作序列。当前这一路向
 OpenPI 发送 RGB，Harness 的几何工具还可以读取深度。
 
-需要运行作者的 12 维控制链路时，选择 `--policy airvla_vla`。
+需要运行作者的 12 维控制链路时，选择 `--high-level airvla_vla`。
 
 ```bash
-./scripts/evaluate.sh --benchmark air-vla --robot quad_panda --policy airvla_vla \
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level airvla_vla \
   --policy-url ws://127.0.0.1:8000 --policy-id airvla-original
 ```
 

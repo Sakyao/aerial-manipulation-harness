@@ -230,7 +230,8 @@ def _value(value: object) -> str:
 
 def _dashboard(summary: dict, rows: list[dict]) -> str:
     overall = summary["overall"]
-    benchmark = "AIR-VLA" if summary["manifest"].get("benchmark") == "air_vla" else "AM-Bench"
+    manifest = summary["manifest"]
+    benchmark = "AIR-VLA" if manifest.get("benchmark") == "air-vla" or "air_vla" in manifest else "AM-Bench"
     trial_label = "重复编号" if benchmark == "AIR-VLA" else "种子"
     outcome_rows = []
     tasks = [("所有任务", overall), *summary["by_task"].items()]

@@ -10,7 +10,7 @@ def single_env_path(path):
 
 
 def parse_task_config(parse_env_cfg, request, task, *, device, num_envs):
-    if request["config"]["robot"] != "amg":
+    if request["config"]["platform"] != "amg":
         return parse_env_cfg(task, device=device, num_envs=num_envs)
     from amg.benchmark.ambench_adapter import environment_config, register_suite
 

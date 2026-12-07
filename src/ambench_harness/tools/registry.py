@@ -41,8 +41,8 @@ class ToolRegistry:
     ) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (tool, backend, description)):
             raise ValueError("Tool ID, backend ID and description must be nonempty strings")
-        if tool == "locate":
-            raise ValueError("Register the locate tool through register_grounding_backend")
+        if tool in ("detection", "segmentation"):
+            raise ValueError("Use register_grounding_backend or register_segmenter for perception methods")
         if not callable(planner) or (available is not None and not callable(available)):
             raise TypeError("A planner and any availability check must be callable")
         implementations = self._tools.setdefault(tool, {})
@@ -53,9 +53,9 @@ class ToolRegistry:
     def backends(self) -> dict[str, tuple[str, ...]]:
         backends = {tool: tuple(implementations) for tool, implementations in self._tools.items()}
         if self._grounding:
-            backends["locate"] = tuple(self._grounding)
+            backends["detection"] = tuple(self._grounding)
         if self._segmenters:
-            backends["segment"] = tuple(self._segmenters)
+            backends["segmentation"] = tuple(self._segmenters)
         return backends
 
     def register_segmenter(self, name, segment):
@@ -83,7 +83,7 @@ class ToolRegistry:
         if not callable(detector) or (available is not None and not callable(available)):
             raise TypeError("A detector and any availability check must be callable")
         if backend in self._grounding:
-            raise ValueError(f"Backend {backend!r} is already registered for 'locate'")
+            raise ValueError(f"Backend {backend!r} is already registered for 'detection'")
         self._grounding[backend] = _Detector(description, detector, available)
 
     def grounding_options(self, view: View, camera: str, target: str) -> dict[str, str]:
@@ -96,9 +96,9 @@ class ToolRegistry:
     def detect(self, backend: str, view: View, camera: str, target: str):
         entry = self._grounding.get(backend)
         if entry is None:
-            raise ToolUnavailable(f"Backend {backend!r} is not registered for 'locate'")
+            raise ToolUnavailable(f"Backend {backend!r} is not registered for 'detection'")
         if entry.available is not None and not entry.available(view, camera, target):
-            raise ToolUnavailable(f"Prerequisites are not met for 'locate' with {backend!r}")
+            raise ToolUnavailable(f"Prerequisites are not met for 'detection' with {backend!r}")
         return entry.detect(view, camera, target)
 
     def options(self, tool: str, args: dict, context: ToolContext) -> dict[str, str]:

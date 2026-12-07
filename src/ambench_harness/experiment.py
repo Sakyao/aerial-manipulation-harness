@@ -21,12 +21,9 @@ PROFILE_CHOICES = {
 }
 CONTROLLERS = tuple(dict.fromkeys(controller for _, controller in PROFILE_CHOICES.values()))
 PLATFORMS = (*AM_BENCH_PROFILES, "quad_panda")
-METHOD_KEYS = {"detection": "locate", "segmentation": "segment", "grasp_pose": "grasp"}
 
 
 def ambench_profile(platform, controller, profile):
-    if platform == "ee":
-        platform = "ee_only"
     if profile is not None:
         if profile not in PROFILE_CHOICES:
             raise ValueError(f"Unknown AM-Bench environment profile: {profile}")

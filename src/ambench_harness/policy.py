@@ -79,11 +79,12 @@ class HarnessPolicy:
                 self._locate(stage, views, started)
             return self.command
 
-        backend = self.methods.get(stage.tool, "native")
+        method_stage = "grasp_pose" if stage.tool == "grasp" else stage.tool
+        backend = self.methods.get(method_stage, "native")
         context = ToolContext(observation, self.landmarks, views, self.gripper,
                               float(self.command[-1]), self.holding, self.target_observations)
         try:
-            steps = self.registry.plan(stage.tool, backend, stage.args, context)
+            steps = self.registry.plan(method_stage, backend, stage.args, context)
         except ToolUnavailable as error:
             self.failure = "tool_unavailable"
             self._record(stage, backend, self.failure, started, detail=str(error), diagnostics=context.diagnostics)
@@ -96,8 +97,8 @@ class HarnessPolicy:
         return self.command
 
     def _locate(self, stage, views, started):
-        backend = self.methods["locate"]
-        selected, proposals = locate(self.registry, stage.args, views, backend, self.methods["segment"], self.trace)
+        backend = self.methods["detection"]
+        selected, proposals = locate(self.registry, stage.args, views, backend, self.methods["segmentation"], self.trace)
         if selected is None:
             self.failure = "target_or_geometry_unconfirmed"
             self._record(stage, backend, self.failure, started, proposals=proposals)

@@ -14,7 +14,7 @@ AM_BENCH_MODULES = {
 }
 POLICIES = {
     "ambench": ("harness", *AM_BENCH_MODULES),
-    "air_vla": ("harness", "openpi", "airvla_vla"),
+    "air-vla": ("harness", "openpi", "airvla_vla"),
 }
 POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name in values))
 
@@ -51,7 +51,7 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
         raise ValueError("--checkpoint is for act and diffusion_policy")
     if "url" in options and selected not in ("openpi", "airvla_vla"):
         raise ValueError("--policy-url is for openpi and airvla_vla")
-    if config["benchmark"] == "air_vla":
+    if config["benchmark"] == "air-vla":
         if selected == "airvla_vla" and config.get("controller") is not None:
             raise ValueError("The AIR-VLA native 12-value route supplies its original controller")
         config["controller"] = "native_12d" if selected == "airvla_vla" else "mpc"
@@ -59,8 +59,8 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
         from .airvla import unavailable_original_judge_tasks
 
         air = config["air_vla"]
-        if air["robot"] != "quad_panda":
-            raise ValueError("The AIR-VLA 12-value VLA runner requires --robot quad_panda")
+        if config["platform"] != "quad_panda":
+            raise ValueError("The AIR-VLA 12-value VLA runner requires --platform quad_panda")
         unavailable = set(unavailable_original_judge_tasks(air["task_file"])).intersection(config["tasks"])
         if unavailable:
             if not all_tasks:

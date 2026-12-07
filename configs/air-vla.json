@@ -12,9 +12,9 @@
     "timeout_s": 45
   },
   "methods": {
-    "locate": "grounding_dino",
-    "segment": "sam2",
-    "grasp": "gpd",
+    "detection": "grounding_dino",
+    "segmentation": "sam2",
+    "grasp_pose": "gpd",
     "extract": "native",
     "place": "native"
   },
@@ -34,10 +34,10 @@
       "trace": true
     }
   },
-  "benchmark": "air_vla",
+  "benchmark": "air-vla",
+  "platform": "quad_panda",
   "worker_timeout_s": 1800,
   "air_vla": {
-    "robot": "quad_panda",
     "duration_s": 60
   }
 }

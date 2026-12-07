@@ -22,14 +22,14 @@ class AirVlaTest(unittest.TestCase):
             self.assertEqual(len(catalogue(path)), 3)
             tasks = ["object_room__place_mug", "manipulation_room__place_cube"]
             plan = schedule({"tasks": tasks, "seeds": [3, 4],
-                             "air_vla": {"task_file": str(path), "robot": "airvla"}})
+                             "platform": "quad_panda", "air_vla": {"task_file": str(path)}})
         self.assertEqual([item["task_index"] for item in plan], [1, 1, 0, 0])
         self.assertEqual([item["seed"] for item in plan], [3, 4, 3, 4])
         self.assertEqual(plan[0]["prompt"], "place mug")
         self.assertEqual(plan[0]["seed_semantics"], "replicate_id_fixed_scene")
 
     def test_native_physics_result_not_legacy_score_sets_success(self):
-        request = {"task": "example", "env_id": "AIR-VLA/test", "seed": 0, "benchmark": "air_vla",
+        request = {"task": "example", "env_id": "AIR-VLA/test", "seed": 0, "benchmark": "air-vla",
                    "seed_semantics": "replicate_id_fixed_scene", "output_dir": "/example"}
         native = {"success": False, "legacy_success": True, "success_protocol": "airvla_amg_physical_v1",
                   "physical_verification": {"subtasks_done": [True, False]}, "video": "overview.mp4"}
@@ -50,11 +50,11 @@ class AirVlaTest(unittest.TestCase):
             "(native / 'harness_events.json').write_text(json.dumps({'skill': 'acquire_and_place'}))\n"
             "os._exit(0)\n"
         )
-        planned = {"task": "example", "env_id": "AIR-VLA/test", "seed": 0, "benchmark": "air_vla",
+        planned = {"task": "example", "env_id": "AIR-VLA/test", "seed": 0, "benchmark": "air-vla",
                    "seed_semantics": "replicate_id_fixed_scene"}
         with TemporaryDirectory() as directory:
             base = Path(directory)
-            config = {"benchmark": "air_vla", "device": "cuda:0", "worker_timeout_s": 5,
+            config = {"benchmark": "air-vla", "device": "cuda:0", "worker_timeout_s": 5,
                       "air_vla": {"python": sys.executable, "acados": "/example"}}
             with patch("ambench_harness.airvla.worker_command",
                        side_effect=lambda _, path: [sys.executable, "-c", child, str(path)]):

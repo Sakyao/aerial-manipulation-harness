@@ -19,7 +19,7 @@ class StageReportTest(unittest.TestCase):
             trace = native / "grasp_trace/0001"
             trace.mkdir(parents=True)
             (trace / "grasps.csv").write_text("one\ntwo\n")
-            (run / "manifest.json").write_text(json.dumps({"config": {"methods": {"segment": "sam2"}}}))
+            (run / "manifest.json").write_text(json.dumps({"config": {"methods": {"segmentation": "sam2"}}}))
             episode = {"task": "Example", "seed": 102, "status": "policy_failed", "success": False,
                        "reason": "motion_unreached", "official_subtasks": {"placed": False}}
             (run / "episodes.jsonl").write_text(json.dumps(episode) + "\n")

@@ -79,7 +79,7 @@ def observation_resources(config):
     }
     if observation["cameras"] is None:
         resources["camera_selection"] = "checkpoint"
-    if config["benchmark"] == "air_vla" and policy != "airvla_vla":
+    if config["benchmark"] == "air-vla" and policy != "airvla_vla":
         resources["renderer_cameras"] = list(CAMERAS)
         resources["renderer_produces_depth"] = True
     if policy != "harness":

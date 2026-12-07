@@ -130,6 +130,6 @@ def register(registry, name, options, device, seed):
     adapter = Gpd(options)
     if adapter.trace_dir is not None:
         adapter.trace_dir.mkdir(parents=True, exist_ok=True)
-    registry.register("grasp", name, "Upstream GPD score-ordered grasps.", adapter.plan,
+    registry.register("grasp_pose", name, "Upstream GPD score-ordered grasps.", adapter.plan,
                       available=lambda args, ctx: not ctx.holding and has_target(args, ctx)
                       and args["target"] in ctx.target_observations)

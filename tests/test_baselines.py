@@ -22,13 +22,13 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(args[args.index("--port") + 1], "8000")
 
     def test_airvla_openpi_keeps_the_existing_ee8_worker(self):
-        config = {"benchmark": "air_vla", "air_vla": {"robot": "amg"}}
+        config = {"benchmark": "air-vla", "platform": "amg", "air_vla": {}}
         baselines.resolve(config, Path.cwd(), policy="openpi", url="ws://127.0.0.1:8000")
         self.assertFalse(baselines.uses_native_baseline(config))
         self.assertTrue(baselines.uses_native_baseline({"benchmark": "ambench", "policy": "openpi"}))
 
     def test_airvla_requires_panda_for_the_native_action_contract(self):
-        config = {"benchmark": "air_vla", "air_vla": {"robot": "amg"}}
+        config = {"benchmark": "air-vla", "platform": "amg", "air_vla": {}}
         with self.assertRaisesRegex(ValueError, "quad_panda"):
             baselines.resolve(config, Path.cwd(), policy="airvla_vla")
 
@@ -50,7 +50,7 @@ class BaselineTest(unittest.TestCase):
                 {"usd": "object_room.usd", "cmd": "open drawer", "type": "drawer", "operation": "open"},
                 {"usd": "object_room.usd", "cmd": "close drawer", "type": "drawer", "operation": "close"},
             ]))
-            config = {"benchmark": "air_vla", "air_vla": {"robot": "quad_panda", "task_file": str(task_file)},
+            config = {"benchmark": "air-vla", "platform": "quad_panda", "air_vla": {"task_file": str(task_file)},
                       "tasks": list(airvla.catalogue(task_file))}
             baselines.resolve(config, root, policy="airvla_vla", all_tasks=True)
         self.assertEqual(config["tasks"], ["object_room__open_drawer"])

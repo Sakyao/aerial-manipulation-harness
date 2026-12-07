@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
 from .backends import MODULES
-from .experiment import CONTROLLERS, METHOD_KEYS, PLATFORMS, PROFILE_CHOICES, ambench_profile
+from .experiment import CONTROLLERS, PLATFORMS, PROFILE_CHOICES, ambench_profile
 from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
 from .report import write_report
 from .runtime import check_runtime, installed_versions
@@ -53,12 +53,14 @@ _DEFAULT_CONFIG = {
     "policy_hz": 20,
     "worker_timeout_s": 1800,
     "video_cameras": [],
-    "methods": {"locate": "grounding_dino", "segment": "sam2", "grasp": "gpd"},
+    "methods": {"detection": "grounding_dino", "segmentation": "sam2", "grasp_pose": "gpd"},
     "plugins": [],
     "backends": {},
     "perception_trace": False,
     "vlm": {"backend": "native", "url": "http://127.0.0.1:8014", "model": None, "timeout_s": 30},
 }
+
+_METHOD_STAGES = (*_DEFAULT_CONFIG["methods"], "contact", "push_along", "extract", "place", "retreat")
 
 
 def _json(payload: object) -> str:
@@ -106,9 +108,14 @@ def _positive_number(value: object, field: str) -> None:
         raise ValueError(f"{field} must be a positive finite number")
 
 
+def _validate_method_stage(stage: str) -> None:
+    if stage not in _METHOD_STAGES:
+        raise ValueError(f"Unknown method stage {stage!r}. Choose from {', '.join(_METHOD_STAGES)}")
+
+
 def _load_config(
     path: Path, tasks: list[str] | None, seeds: list[int] | None, *, local_vlm: tuple[str, str] | None = None,
-    robot: str | None = None, duration_s: float | None = None, all_tasks: bool = False,
+    platform: str | None = None, duration_s: float | None = None, all_tasks: bool = False,
     env_profile: str | None = None, controller: str | None = None, repeats: int | None = None,
 ) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -123,36 +130,32 @@ def _load_config(
         "methods": {**_DEFAULT_CONFIG["methods"], **data.get("methods", {})},
         "vlm": {**_DEFAULT_CONFIG["vlm"], **data.get("vlm", {})},
     }
-    methods = config["methods"]
-    for public, internal in METHOD_KEYS.items():
-        if public in methods:
-            if internal in data.get("methods", {}):
-                raise ValueError(f"Specify either methods.{public} or methods.{internal}")
-            methods[internal] = methods.pop(public)
+    for stage in config["methods"]:
+        _validate_method_stage(stage)
+    if "robot" in data:
+        raise ValueError("Set the platform in the top-level platform field")
     if repeats is not None:
         if seeds is not None or type(repeats) is not int or not 1 <= repeats < 2**32:
             raise ValueError("--repeats must be positive and cannot be combined with --seeds")
         seeds = list(range(repeats))
     controller = controller or config.get("controller")
-    robot = robot or config.get("platform")
+    platform = platform if platform is not None else config.get("platform")
     if tasks is not None:
         config["tasks"] = tasks
     if seeds is not None:
         config["seeds"] = seeds
 
     benchmark = config["benchmark"]
-    if benchmark == "air_vla":
+    if benchmark == "air-vla":
         if env_profile is not None or "env_profile" in data:
             raise ValueError("--env-profile selects an AM-Bench environment")
         options = airvla.resolve_config(config.get("air_vla", {}), path.parent)
-        if robot is not None:
-            options["robot"] = airvla.robot_profile(robot)
         if duration_s is not None:
             options["duration_s"] = duration_s
         _positive_number(options["duration_s"], "air_vla.duration_s")
         if controller not in (None, "mpc"):
             raise ValueError("AIR-VLA's EE route currently supports controller=mpc")
-        config["platform"] = options["robot"]
+        config["platform"] = airvla.platform_profile("quad_panda" if platform is None else platform)
         config["controller"] = controller
         config["air_vla"] = options
         choices = set(airvla.catalogue(options["task_file"]))
@@ -168,17 +171,17 @@ def _load_config(
         if duration_s is not None:
             raise ValueError("--duration is an AIR-VLA option")
         profile = env_profile
-        if profile is None and robot is None and controller is None:
+        if profile is None and platform is None and controller is None:
             profile = config.get("env_profile")
         elif profile is None and any(key in data for key in ("platform", "controller")):
             profile = config.get("env_profile")
-        platform, selected_controller, profile = ambench_profile(robot, controller, profile)
-        config.update(platform=platform, robot=platform, controller=selected_controller, env_profile=profile)
+        platform, selected_controller, profile = ambench_profile(platform, controller, profile)
+        config.update(platform=platform, controller=selected_controller, env_profile=profile)
         choices = set(TASK_PROMPTS)
         if config.get("episode_length_s") is not None:
             _positive_number(config["episode_length_s"], "episode_length_s")
     else:
-        raise ValueError("benchmark must be ambench or air_vla")
+        raise ValueError("benchmark must be ambench or air-vla")
     config["complete_task_selection"] = all_tasks or (tasks is None and "tasks" not in data)
     if config["complete_task_selection"]:
         config["tasks"] = sorted(choices)
@@ -220,7 +223,7 @@ def _load_config(
         raise ValueError("policy_hz must be a positive integer")
     _positive_number(config["worker_timeout_s"], "worker_timeout_s")
     _string_list(config["video_cameras"], "video_cameras", _VIDEO_CAMERAS)
-    if benchmark == "air_vla" and set(config["video_cameras"]) - {"scene_camera"}:
+    if benchmark == "air-vla" and set(config["video_cameras"]) - {"scene_camera"}:
         raise ValueError("The AIR-VLA runner records its native overview camera")
     _string_list(config["plugins"], "plugins")
     if any(not re.fullmatch(r"[A-Za-z_][\w.]*:[A-Za-z_][\w]*", ref) for ref in config["plugins"]):
@@ -360,7 +363,7 @@ def _official_prompts(config: dict) -> tuple[dict[str, str], Path | None]:
 
 
 def _schedule(config: dict, official: dict[str, str]) -> list[dict]:
-    if config.get("benchmark") == "air_vla":
+    if config.get("benchmark") == "air-vla":
         return airvla.schedule(config)
     prompts = {**TASK_PROMPTS, **official, **config.get("prompts", {})}
     sources = {
@@ -424,7 +427,7 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
     native_baseline = baselines.uses_native_baseline(config)
     if native_baseline:
         command = baselines.worker_command(config, request_path)
-    elif config.get("benchmark") == "air_vla":
+    elif config.get("benchmark") == "air-vla":
         command = airvla.worker_command(config, request_path)
     imports = [str(root / ".runtime")]
     imports.extend(str(Path(entry).resolve()) for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep) if entry)
@@ -446,7 +449,7 @@ def _run_episode(planned: dict, config: dict, root: Path) -> dict:
                 recovered = baselines.read_result(request)
                 _validate_result(recovered, planned)
                 _write_json(result_path, recovered)
-            elif config.get("benchmark") == "air_vla" and not result_path.is_file():
+            elif config.get("benchmark") == "air-vla" and not result_path.is_file():
                 # Kit may terminate its process after the native result and video are saved.
                 recovered = airvla_worker.read_native_result(request, monotonic() - started, process.returncode)
                 _validate_result(recovered, planned)
@@ -489,7 +492,7 @@ def _fingerprint_artifacts(output_dir: Path) -> None:
 
 def _evaluate(args: argparse.Namespace) -> int:
     config = _load_config(args.config, args.tasks, args.seeds, local_vlm=args.local_vlm,
-                          robot=args.robot, duration_s=args.duration, all_tasks=args.all_tasks,
+                          platform=args.platform, duration_s=args.duration, all_tasks=args.all_tasks,
                           env_profile=args.env_profile, controller=args.controller, repeats=args.repeats)
     checkpoint = str(args.checkpoint.expanduser().resolve()) if args.checkpoint is not None else None
     baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=checkpoint,
@@ -503,7 +506,8 @@ def _evaluate(args: argparse.Namespace) -> int:
         tool, separator, method = override.partition("=")
         if not separator or not tool.strip() or not method.strip():
             raise ValueError("--method must be tool=backend")
-        config["methods"][METHOD_KEYS.get(tool, tool)] = method
+        _validate_method_stage(tool)
+        config["methods"][tool] = method
     resolve_observations(config, args.config.parent, cameras=args.cameras,
                          depth_source=args.depth_source, depth_model=args.depth_model)
     if not args.dry_run:
@@ -518,7 +522,7 @@ def _evaluate(args: argparse.Namespace) -> int:
 
 
 def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *, on_update=None, code_source=None) -> int:
-    is_air_vla = config["benchmark"] == "air_vla"
+    is_air_vla = config["benchmark"] == "air-vla"
     official, instruction_file = ({}, None) if is_air_vla else _official_prompts(config)
     output_dir.mkdir(parents=True, exist_ok=False)
     plan = _schedule(config, official)
@@ -593,7 +597,7 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    evaluate = commands.add_parser("evaluate", help="schedule aerial manipulation episodes and write reports")
+    evaluate = commands.add_parser("evaluate", allow_abbrev=False, help="schedule aerial manipulation episodes and write reports")
     evaluate.add_argument("--config", required=True, type=Path)
     evaluate.add_argument("--output-dir", required=True, type=Path)
     tasks = evaluate.add_mutually_exclusive_group()
@@ -602,18 +606,18 @@ def main(argv: list[str] | None = None) -> int:
     repetitions = evaluate.add_mutually_exclusive_group()
     repetitions.add_argument("--seeds", nargs="+", type=int)
     repetitions.add_argument("--repeats", type=int, help="repetitions per task, numbered from zero")
-    evaluate.add_argument("--platform", "--robot", dest="robot", choices=(*PLATFORMS, "airvla", "ee"))
+    evaluate.add_argument("--platform", choices=PLATFORMS)
     evaluate.add_argument("--controller", choices=CONTROLLERS)
     evaluate.add_argument("--env-profile", choices=tuple(PROFILE_CHOICES), help="exact AM-Bench robot/action/controller profile")
     evaluate.add_argument("--duration", type=float, help="AIR-VLA episode budget in simulation seconds")
-    evaluate.add_argument("--high-level", "--policy", dest="policy", choices=baselines.POLICY_NAMES, help="select a Harness or upstream policy evaluator")
+    evaluate.add_argument("--high-level", dest="policy", choices=baselines.POLICY_NAMES, help="select a Harness or upstream policy evaluator")
     evaluate.add_argument("--checkpoint", type=Path, help="ACT or Diffusion Policy checkpoint on this host")
     evaluate.add_argument("--policy-url", help="OpenPI or AIR-VLA WebSocket policy service")
     evaluate.add_argument("--policy-id", help="name of the served policy for evaluation metadata")
     evaluate.add_argument("--cameras", nargs="+", choices=CAMERAS, help="policy RGB cameras")
     evaluate.add_argument("--depth-source", choices=DEPTH_SOURCES, help="how the policy obtains depth")
     evaluate.add_argument("--depth-model", type=Path, help="local metric monocular depth checkpoint")
-    evaluate.add_argument("--method", action="append", help="override a tool backend, e.g. locate=grounding_dino")
+    evaluate.add_argument("--method", action="append", help="override a tool backend, e.g. detection=grounding_dino")
     evaluate.add_argument("--local-vlm", nargs=2, metavar=("MODEL", "URL"), help=argparse.SUPPRESS)
     evaluate.add_argument("--dry-run", action="store_true", help="write the planned matrix without starting workers")
     args = parser.parse_args(argv)

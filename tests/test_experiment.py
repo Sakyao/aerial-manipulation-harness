@@ -26,6 +26,19 @@ class ExperimentTest(unittest.TestCase):
             config = _load_config(ROOT / "configs" / filename, None, None, repeats=2)
             self.assertEqual(len(_schedule(config, {})), count * 2)
 
+    def test_method_config_accepts_only_the_canonical_stage_names(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            path.write_text(json.dumps({"methods": {"segmentation": "none"}}))
+            config = _load_config(path, None, None)
+            self.assertEqual(config["methods"], {
+                "detection": "grounding_dino", "segmentation": "none", "grasp_pose": "gpd",
+            })
+            for removed in ("locate", "segment", "grasp"):
+                path.write_text(json.dumps({"methods": {removed: "unused"}}))
+                with self.assertRaisesRegex(ValueError, "Unknown method stage"):
+                    _load_config(path, None, None)
+
     def test_table_config_pins_environment_and_openpi_rate(self):
         path = ROOT / "configs/ambench-table2.json"
         config = _load_config(path, None, None, repeats=30)
@@ -51,7 +64,7 @@ class ExperimentTest(unittest.TestCase):
         self.assertTrue(resources["renderer_depth_for_policy"])
         self.assertEqual(resources["rgb_cameras"], ["wrist", "front"])
         self.assertIsNone(resources["metric_depth_checkpoint"])
-        self.assertIn("metric_point_cloud", resources["tools"]["grasp"]["inputs"])
+        self.assertIn("metric_point_cloud", resources["tools"]["grasp_pose"]["inputs"])
 
     def test_openpi_paper_omits_front_even_with_video_and_rejects_depth(self):
         path = ROOT / "configs/ambench-table2.json"

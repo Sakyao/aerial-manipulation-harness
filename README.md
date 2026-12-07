@@ -1,15 +1,11 @@
 # Aerial Manipulation Harness
 
-[中文仓库结构、执行流程和评测输出说明](docs/REPOSITORY_STRUCTURE.md) · [原版策略与 Harness 对照评测](docs/POLICY_EVALUATION.md)
+[中文仓库结构与参数](docs/REPOSITORY_STRUCTURE.md) · [原版策略对照评测](docs/POLICY_EVALUATION.md) · [Word 评测指南](docs/EVALUATION_GUIDE.zh-CN.docx)
 
-One evaluation repository for AM-Bench and AIR-VLA. Both use Isaac Sim 6.1
-and Isaac Lab 3.0, the same VLM planner, Markdown Skills, pluggable Tools,
-and reporting. Each benchmark retains its own environment and success judge.
-
-Choose the benchmark, platform, controller, and high-level policy independently.
-The ordinary defaults are FA-Hexa + MPC for AM-Bench and quad–Panda + MPC for AIR-VLA.
-The Table II preset selects FA-Hexa + IK–PID. See the
-[complete options and compatibility matrix](docs/REPOSITORY_STRUCTURE.md#评测参数与可选组合).
+This repository evaluates aerial manipulation in AM-Bench and AIR-VLA on
+Isaac Sim 6.1 and Isaac Lab 3.0. Both benchmarks can run the shared Harness
+with a VLM planner, Markdown Skills, and pluggable Tools. Each also exposes
+its supported upstream policies and evaluation routes.
 
 ```text
 benchmarks/ambench/    AM-Bench Lab 3 environment, robot profiles, metrics, and assets
@@ -22,7 +18,8 @@ scripts/evaluate.sh  Common launcher
 
 ## Launch evaluations
 
-From the checkout, preview the task list before launching a GPU job.
+Run from the checkout. Start with `--dry-run` to write the evaluation plan.
+Omit it when the simulator and selected policy or model service are ready.
 
 ```bash
 ./scripts/evaluate.sh --benchmark ambench --platform fa_hexa --controller ik_pid --repeats 1 --dry-run
@@ -31,12 +28,51 @@ From the checkout, preview the task list before launching a GPU job.
 ./scripts/evaluate.sh --benchmark air-vla --platform amg --all-tasks --dry-run
 ```
 
-Run a single-task video with the local Qwen checkpoint.
+### Choose an experiment
+
+| Option | What it selects |
+| --- | --- |
+| `--benchmark` | `ambench` or `air-vla`. The full catalogues have 12 and 30 tasks, respectively. |
+| `--platform` | The robot. AM-Bench offers `fa_hexa`, `ua_hexa`, `ua_quad`, `omni_hexa`, `ee_only`, and `amg`. AIR-VLA offers `quad_panda` and `amg`. |
+| `--controller` | The controller for the selected platform. Standard defaults are `fa_hexa + mpc` and `quad_panda + mpc`. |
+| `--high-level` | Defaults to `harness`. AM-Bench also offers `act`, `diffusion_policy`, and `openpi`. AIR-VLA also offers `openpi` and `airvla_vla`. |
+| `--tasks`, `--repeats`, `--seeds` | Select tasks and runs. By default, the launcher uses the full catalogue and runs three trials per AM-Bench task or one per AIR-VLA task. AIR-VLA uses seed values as repeat IDs for fixed scenes. |
+| `--cameras`, `--depth-source` | Choose the observations where the policy supports overrides. Harness supports wrist and front RGB plus sensor or estimated metric depth. |
+| `--method` | Set one Harness stage per flag. The detector, segmentation, and grasp-pose keys are `detection`, `segmentation`, and `grasp_pose`. Use the same keys under `methods` in a JSON preset. |
+
+See the [platform and controller matrix](docs/REPOSITORY_STRUCTURE.md#本体和控制器)
+for supported combinations. To hold other factors fixed in a method comparison,
+use the same tasks, seeds, platform, controller, observation profile, and policy.
+
+### AIR-VLA on Quad Panda
+
+Choose `quad_panda` for both execution routes. The MPC route takes an eight-value
+end-effector target (`XYZ + WXYZ + gripper`). Use the same route with a compatible
+EE8 `openpi` service for a Harness–VLA comparison with shared control and scoring.
+
+```bash
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
+  --controller mpc --high-level harness --repeats 1 --dry-run
+```
+
+Choose `airvla_vla` to use the original 12-value policy interface, execution, and
+scoring. Its action contains four body-motion values, seven Panda joint values,
+and one gripper value. The original route selects its own controller, so omit
+`--controller`. Its full-catalogue plan schedules 29 tasks and lists the drawer
+closing task in `unscored_tasks` because the original judge has no closure criterion.
+
+```bash
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
+  --high-level airvla_vla --policy-url ws://127.0.0.1:8000 \
+  --repeats 1 --dry-run
+```
+
+### Record a single AM-Bench trial
+
+The video preset runs `PressButton` at seed 101 and records the front and wrist cameras.
 
 ```bash
 ./scripts/evaluate.sh --benchmark ambench --platform fa_hexa --video \
-  --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
   --model Qwen3-VL-8B-Instruct
 ```
 
@@ -76,19 +112,14 @@ commands to start a local Qwen checkpoint. After a run, compare
 `stage_dashboard.md` for detection, segmentation, localization and grasping,
 and `eval_summary.json` for the final task result.
 
-The default schedules the selected benchmark's full task catalogue. Use
-`--tasks` for a subset and `--repeats` or `--seeds` for rollout counts.
-`--video` selects the AM-Bench PressButton video preset. AIR-VLA records
-its native overview camera and uses repeat identifiers for a fixed scene. `--duration` is the AIR-VLA simulation
-budget. The full lists contain 12 AM-Bench and 30 AIR-VLA tasks. Scheduling
-a task does not establish that the current Skill catalogue can perform it.
+## Evaluation outputs
 
-The evaluator writes `manifest.json`, `eval_summary.json`, `episodes.csv`,
-`stage_dashboard.md`, `stage_results.json`, and episode logs/video under
-`runs/` or the chosen output directory. The manifest records the Isaac runtime
-versions, benchmark profile, task instructions, configuration, and source
-hashes. The stage report traces detection, masks, 3D localization, pose
-generation and selection, and execution using the available tool events.
+Read the plan and resolved experiment settings in `manifest.json`. Completed
+runs also write `eval_summary.json` and `episodes.csv` for task results and timing,
+and `stage_dashboard.md` and `stage_results.json` for tool-stage evidence such as
+detection, segmentation, 3D localization, grasp-pose generation, and execution.
+Logs and enabled recordings are saved alongside these files under `runs/` or
+the supplied `--output-dir`.
 
 ## Paired AM-Bench Table II evaluation
 
@@ -120,14 +151,10 @@ AIR-VLA uses the local whole-body MPC snapshot at `1176e04`. Kindred AMG
 files that were byte-identical are linked to `platforms/amg`; the distinct
 config, asset, controller-loop, and MPC files retain their original variants.
 
-The policy receives images, robot observations, the language instruction,
-and tool feedback. Skill Markdown defines the capability, and the accompanying
-workflow declares tool order. The configured backend can be fixed for an
-experiment. The environment supplies the official result: AM-Bench reports
-task criteria and AIR-VLA reports its native physical verification. The
-local AIR-VLA backend uses xyz, WXYZ tool orientation and a gripper scalar
-through MPC. The original 12-value AIR-VLA action interface is available through `--policy airvla_vla` with the compatibility
-runner described above.
+The Harness receives images, robot observations, the language instruction,
+and tool feedback. Skill Markdown describes when to use a workflow, and the
+accompanying workflow declares the tool order. The benchmark's judge supplies
+the task-level result.
 
 ## Build GPD
 

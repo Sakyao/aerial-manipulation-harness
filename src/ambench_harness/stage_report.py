@@ -197,7 +197,7 @@ def _retreat_row(event, detach, *, stage="extract"):
     return result
 
 
-def _per_episode(run_dir, episode, events, methods):
+def _per_episode(run_dir, episode, events, methods, *, air_vla):
     native = run_dir / "episodes" / episode["task"] / str(episode["seed"]) / "native"
     plan = next((e for e in events if e.get("kind") == "transition" and e.get("stage") == "select_skill"), None)
     infer = next((e for e in events if e.get("kind") == "vlm" and e.get("stage") == "select_skill"), None)
@@ -213,18 +213,18 @@ def _per_episode(run_dir, episode, events, methods):
     stages = [planning] if policy == "harness" else [
         row("planning", "not_applicable", evidence=f"{policy} 直接生成动作")]
     if skill:
-        stages.extend(_visual_rows(run_dir, native, tools.get(("locate", "object")), methods.get("segment")))
+        stages.extend(_visual_rows(run_dir, native, tools.get(("locate", "object")), methods.get("segmentation")))
     if skill == "acquire_and_place":
         grasp = tools.get(("grasp", None))
-        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp") == "gpd"))
+        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp_pose") == "gpd"))
         stages.extend(_grasp_rows(run_dir, native, grasp))
         stages.append(_retreat_row(tools.get(("extract", None)), args.get("detach") is True))
         destination = tools.get(("locate", "destination"))
         stages.extend({**stage, "stage": f"destination_{stage['stage']}"}
-                      for stage in _visual_rows(run_dir, native, destination, methods.get("segment")))
+                      for stage in _visual_rows(run_dir, native, destination, methods.get("segmentation")))
         stages.extend((_event_row("destination", destination),
                        _event_row("place", tools.get(("place", None)))))
-        if episode.get("benchmark") == "air_vla":
+        if air_vla:
             stages.append(_retreat_row(tools.get(("retreat", None)), True, stage="post_release_retreat"))
         elif methods.get("place", "native") == "native":
             stages.append(row("post_release_retreat", "not_applicable", evidence="原生 place 在释放后结束"))
@@ -284,9 +284,14 @@ def write_stage_report(run_dir):
     grouped = {}
     for event in _json_lines(run_dir / "tool_events.jsonl"):
         grouped.setdefault((event["task"], event["seed"]), []).append(event)
-    methods = config["config"].get("methods", {})
-    results = [_per_episode(run_dir, e, grouped.get((e["task"], e["seed"]), []), methods) for e in episodes]
-    benchmark = "AIR-VLA" if config.get("benchmark") == "air_vla" else "AM-Bench"
+    methods = dict(config["config"].get("methods", {}))
+    # Existing run artifacts can still be summarized. These fields are never parsed as launch options.
+    methods.setdefault("segmentation", methods.get("segment"))
+    methods.setdefault("grasp_pose", methods.get("grasp"))
+    air_vla = config.get("benchmark") == "air-vla" or "air_vla" in config
+    results = [_per_episode(run_dir, e, grouped.get((e["task"], e["seed"]), []), methods, air_vla=air_vla)
+               for e in episodes]
+    benchmark = "AIR-VLA" if air_vla else "AM-Bench"
     lines = [f"# {benchmark} 分阶段评测", "",
              "模块的产出与官方任务判分分别记录。检测框、掩码和抓姿产出只说明工具有输出。"
              "目标身份、分割质量和抓姿质量需参照标注或执行结果。", "",

@@ -9,8 +9,6 @@ import sys
 from time import monotonic
 import traceback
 
-from .airvla import native_robot
-
 
 def normalize_result(request, native, harness, elapsed, code):
     success = native.get("success") is True
@@ -78,7 +76,9 @@ def _run(request_path, request):
 
     factory = ("ambench_harness.airvla_ee_policy:make_policy" if request["config"].get("policy") == "openpi"
                else "ambench_harness.airvla_policy:make_policy")
-    command = ["--robot", native_robot(options["robot"]), "--scene", request["scene"],
+    # The bundled AIR-VLA runner names its Panda platform airvla.
+    native_robot = "airvla" if request["config"]["platform"] == "quad_panda" else "amg"
+    command = ["--robot", native_robot, "--scene", request["scene"],
                "--tasks-json", options["task_file"], "--task-index", str(request["task_index"]),
                "--policy", factory,
                "--device", request["config"]["device"], "--duration", str(options["duration_s"]),

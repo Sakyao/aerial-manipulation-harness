@@ -91,7 +91,7 @@ class CleanPipelineTest(unittest.TestCase):
         self.assertAlmostEqual(event["withdrawal"]["measured_path_length_m"], 0.12, places=2)
 
     def test_panda_bridge_preserves_pose_and_converts_per_finger_width(self):
-        request = {"config": {"air_vla": {"robot": "airvla"}}, "output_dir": "/example"}
+        request = {"config": {"platform": "quad_panda"}, "output_dir": "/example"}
         policy = AirVlaPolicy(request, "Pick the part")
         sample = {"robot": {"tool_pos": [1., 2., 3.], "tool_quat_wxyz": [1., 0., 0., 0.],
                             "gripper_finger_m": 0.03}, "cameras": {}}
@@ -123,9 +123,9 @@ class CleanPipelineTest(unittest.TestCase):
                     final[-1] = -1.
                     return [Step(final, 0.25, hold_seconds=0.1)]
 
-                registry.register("grasp", "gpd", "Injected document-independent grasp", plan)
+                registry.register("grasp_pose", "gpd", "Injected document-independent grasp", plan)
                 planner = Planner()
-                policy = HarnessPolicy(planner, registry, {"locate": "grounding_dino", "segment": "sam2", "grasp": "gpd"},
+                policy = HarnessPolicy(planner, registry, {"detection": "grounding_dino", "segmentation": "sam2", "grasp_pose": "gpd"},
                                        "Move the blue part to the tray", self.gripper, self.initial, 0.05, monotonic())
                 command = self.initial.copy()
                 measured = command.copy()

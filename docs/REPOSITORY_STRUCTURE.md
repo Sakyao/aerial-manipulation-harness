@@ -70,17 +70,21 @@ AM-Bench 与 AIR-VLA 共用工具注册。基准内的原版 AIR-VLA 评测器
 
 ### 本体和控制器
 
-`--platform` 选本体，`--controller` 选实际控制链。`--robot` 是
-`--platform` 的旧别名。表中的第一项是未传 `--controller` 时的默认值。
+`--platform` 选本体，`--controller` 选控制器。表中先列出每个本体的默认配置。
 
-| `--benchmark` | `--platform` | `--controller` |
+| `--benchmark` | `--platform` | 控制器与执行路线 |
 | --- | --- | --- |
 | `ambench` | `fa_hexa` | `mpc`、`ik_pid`、`ik_l1`、`base_joint_pid`、`base_joint_l1` |
 | `ambench` | `ua_hexa`、`ua_quad`、`omni_hexa` | `ik_pid` |
-| `ambench` | `ee_only`（别名 `ee`） | `pose_pid`、`pose_l1` |
+| `ambench` | `ee_only` | `pose_pid`、`pose_l1` |
 | `ambench` | `amg` | `mpc` |
-| `air-vla`（别名 `air_vla`） | `quad_panda`（别名 `airvla`）、`amg` | 8 维末端路线用 `mpc` |
-| `air-vla` | `quad_panda` | 选 `--high-level airvla_vla`，使用原版 12 维执行链，省略 `--controller` |
+| `air-vla` | `quad_panda` | 默认走 8 维末端目标加 `mpc`。选 `--high-level airvla_vla` 时走原版 12 维执行链，省略 `--controller`。 |
+| `air-vla` | `amg` | 8 维末端目标加 `mpc`。 |
+
+两条 AIR-VLA 路线都通过 `--platform quad_panda` 选择四旋翼与 Panda 机械臂。
+MPC 路线接收末端位置 XYZ、朝向四元数和夹爪指令。原版路线接收机体 XYZ
+位移和航向增量、Panda 的 7 个关节指令及夹爪指令，并使用 AIR-VLA 原版判分。
+因此当前入口通过 `--high-level airvla_vla` 同时选定原版的策略接口、执行和判分。
 
 普通启动默认是 AM-Bench 的 `fa_hexa + mpc`，或 AIR-VLA 的
 `quad_panda + mpc`。论文表 II 对照脚本则固定 `fa_hexa + ik_pid`。
@@ -107,11 +111,14 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 
 | 阶段 | 支持的设置 |
 | --- | --- |
-| 检测 | `--method detection=grounding_dino`（旧键 `locate`） |
-| 分割 | `--method segmentation=sam2` 或 `segmentation=none`（旧键 `segment`） |
+| 检测 | `--method detection=grounding_dino` |
+| 分割 | `--method segmentation=sam2` 或 `segmentation=none` |
 | 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |
-| 抓姿 | `--method grasp_pose=gpd`（旧键 `grasp`） |
+| 抓姿 | `--method grasp_pose=gpd` |
 | 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
+
+JSON 的 `methods` 与命令行使用相同的阶段名。Skill 的 `locate` 步骤会执行
+检测、分割和深度反投影。`grasp` 步骤调用抓姿方法并执行夹取。
 
 `segmentation=none` 是检测框加深度的消融。AnyGrasp、主动搜索、建图和导航
 目前未注册为此入口的内置可选方法。存在于 AMG 源码的模块和接入评测入口的
@@ -123,8 +130,8 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 | --- | --- |
 | `--benchmark ambench\|air-vla` | 选择基准。省略时默认 AM-Bench。 |
 | `--config FILE` | 读取 JSON 预设，由文件指定基准，可再传适用的 CLI 覆盖项。 |
-| `--platform NAME` / `--robot NAME`、`--controller NAME`、`--env-profile NAME` | 选本体和控制器，或直接指定 AM-Bench 已注册的组合。 |
-| `--high-level NAME` / `--policy NAME` | 上层策略，默认 `harness`。 |
+| `--platform NAME`、`--controller NAME`、`--env-profile NAME` | 选本体和控制器，或直接指定 AM-Bench 已注册的组合。 |
+| `--high-level NAME` | 上层策略，默认 `harness`。 |
 | `--tasks TASK ...` / `--all-tasks` | 选任务，或使用基准完整任务目录。AM-Bench 有 12 项，AIR-VLA 有 30 条；AIR-VLA 原版评分会单列缺少判据的关抽屉任务。 |
 | `--repeats N` / `--seeds SEED ...` | 每项 N 轮（编号从 0 起），或明确给定种子。默认 AM-Bench 3 轮，AIR-VLA 1 轮。当前 AIR-VLA 的种子字段用作固定场景的重跑编号。 |
 | `--duration SEC` | AIR-VLA 的仿真时限，默认 60 秒。AM-Bench 沿用任务时限，可用 JSON 的 `episode_length_s` 覆盖。 |

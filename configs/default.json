@@ -14,9 +14,9 @@
     "timeout_s": 45
   },
   "methods": {
-    "locate": "grounding_dino",
-    "segment": "sam2",
-    "grasp": "gpd",
+    "detection": "grounding_dino",
+    "segmentation": "sam2",
+    "grasp_pose": "gpd",
     "extract": "native",
     "place": "native"
   },
