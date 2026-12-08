@@ -15,6 +15,22 @@ scripts/evaluate.sh
 
 定位工具读取图像，当前配置用 Grounding DINO 生成检测框、用 SAM2 获得目标掩码，再结合深度计算三维位置。抓取工具可以按配置调用 GPD 生成抓姿。抓取、按压、放置等操作更新末端目标。VLM 选择 Skill 并给出目标物、目的地等语言参数。工作流规定工具调用顺序，实验配置选定工具后端。
 
+## Harness 的五个主阶段
+
+五个主阶段按**每一步向下游交付什么**来划分。VLM 先选择 Skill 并填写目标等参数，Skill 再按 `workflow.yaml` 调度工具。一次回合可以回到某个阶段，也可以重复执行同一个工具。
+
+| 主阶段 | 输入 | 输出与当前实现 |
+| --- | --- | --- |
+| 1. 搜索与换视角 | 目标描述、当前腕视、已尝试方向 | 获取新观测，或报告候选方向已用完。取放 Skill 可以在定位失败时触发局部换视角，支持覆盖搜索和 VLM 选视角。 [搜索工具](../src/ambench_harness/tools/search.py) |
+| 2. 识别、分割与三维定位 | 目标描述、选定相机的 RGB、深度和标定 | 输出可用于操作的三维目标候选。检测框、分割掩码和反投影是可单独记录的环节，可以在同一个 `locate` 步骤里完成。 [定位工具](../src/ambench_harness/tools/locate.py) |
+| 3. 导航、抵近与对齐 | 三维目标或操作位姿、实测末端状态 | 输出接近或撤离路点的到位情况。当前评测证据覆盖抓取前的局部接近和放置后的撤离。 [执行流程](../src/ambench_harness/policy.py) |
+| 4. 抓取或接触操作 | 目标几何、操作意图、选定抓姿或接触点 | 输出物理动作及其反馈。抓姿生成与选取、夹取、摘取、推动和放置都可单独记录。 [操作工具](../src/ambench_harness/tools/) |
+| 5. 核验与恢复 | 动作反馈、实测夹宽、重新观测的结果 | 记录夹持是否得到初步确认，或换视角后是否重新得到三维候选。整任务成功由各基准单独判定。 [阶段报告](../src/ambench_harness/stage_report.py) |
+
+例如，取放 Skill 会先 `locate` 物体，抓取后再 `locate` 目的地。两次都属于阶段 2。开启搜索后，某次定位失败会执行 **② 定位 → ① 换视角 → ② 重新定位**，保留同一回合和当前夹爪指令。`grasp` 则可以同时提供阶段 3 的接近证据、阶段 4 的抓取证据和阶段 5 的夹宽证据。 [取放工作流](../src/ambench_harness/skills/acquire-and-place/workflow.yaml)
+
+**当前代码边界。** 五阶段由 `stage_report.py` 的 `PHASES` 显式定义，用来归类 `stage_dashboard.md` 和 `stage_results.json` 的细粒度指标。Skill 的运行步骤由 `tool`、`args` 和可选恢复分支定义，执行层尚未给每一步设置独立的 `Phase` 字段。报告另外记录 VLM 的 Skill 选择和官方整任务判分。 [步骤定义](../src/ambench_harness/skills/contracts.py) · [指标口径与搜索对照](POLICY_EVALUATION.md#harness-五阶段与主动搜索)
+
 ## 代码放在哪里
 
 | 位置 | 作用 |
@@ -109,7 +125,7 @@ AM-Bench 的 `--env-profile` 保留精确的环境 ID 入口，可用值为
 
 Harness 内置方法如下。`--method` 可以重复传入，每次设置一个工具。
 
-| 阶段 | 支持的设置 |
+| 工具或处理环节 | 支持的设置 |
 | --- | --- |
 | 搜索与换视角 | `--method search=none`、`--method search=coverage` 或 `--method search=vlm_viewpoint` |
 | 检测 | `--method detection=grounding_dino` |
@@ -118,12 +134,12 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 | 抓姿 | `--method grasp_pose=gpd`、`grasp_pose=geometry`、`grasp_pose=ggcnn` |
 | 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
 
-JSON 的 `methods` 与命令行使用相同的阶段名。Skill 的 `locate` 步骤会执行
+JSON 的 `methods` 与命令行使用相同的工具设置键。Skill 的 `locate` 步骤会执行
 检测、分割和深度反投影。`grasp` 步骤调用抓姿方法并执行夹取。
 
-`segmentation=none` 是检测框加深度的消融。AnyGrasp、主动搜索、建图和导航
-目前未注册为此入口的内置可选方法。存在于 AMG 源码的模块和接入评测入口的
-工具是两个层次。
+`segmentation=none` 是检测框加深度的消融。局部换视角通过
+`--method search=...` 选择。AnyGrasp、全局建图及全局导航仍待接入这个
+评测入口。
 
 GPD、几何法和 GG-CNN 共用抓姿选取和末端动作。几何法和 GG-CNN 从目标深度图
 给出沿相机视轴接近的平面抓姿。GG-CNN 使用作者的 Cornell 深度权重，路径由预设
