@@ -21,11 +21,13 @@ scripts/evaluate.sh
 
 | 主阶段 | 输入 | 输出与当前实现 |
 | --- | --- | --- |
-| 1. 搜索与换视角 | 目标描述、当前腕视、已尝试方向 | 获取新观测，或报告候选方向已用完。取放 Skill 可以在定位失败时触发局部换视角，支持覆盖搜索和 VLM 选视角。 [搜索工具](../src/ambench_harness/tools/search.py) |
+| 1. 建图与搜索 | 传感器观测、相机位姿，以及可选的已有地图和目标描述 | 可在任务开始前探索并建立或更新地图，也可在执行中利用已有观测或地图搜索目标，输出地图或供下一阶段识别的新观测。当前已接入局部换视角。 [搜索工具](../src/ambench_harness/tools/search.py) |
 | 2. 识别、分割与三维定位 | 目标描述、选定相机的 RGB、深度和标定 | 输出可用于操作的三维目标候选。检测框、分割掩码和反投影是可单独记录的环节，可以在同一个 `locate` 步骤里完成。 [定位工具](../src/ambench_harness/tools/locate.py) |
 | 3. 导航、抵近与对齐 | 三维目标或操作位姿、实测末端状态 | 输出接近或撤离路点的到位情况。当前评测证据覆盖抓取前的局部接近和放置后的撤离。 [执行流程](../src/ambench_harness/policy.py) |
 | 4. 抓取或接触操作 | 目标几何、操作意图、选定抓姿或接触点 | 输出物理动作及其反馈。抓姿生成与选取、夹取、摘取、推动和放置都可单独记录。 [操作工具](../src/ambench_harness/tools/) |
 | 5. 核验与恢复 | 动作反馈、实测夹宽、重新观测的结果 | 记录夹持是否得到初步确认，或换视角后是否重新得到三维候选。整任务成功由各基准单独判定。 [阶段报告](../src/ambench_harness/stage_report.py) |
+
+任务前建图是可选步骤。进入陌生区域时可以先探索建图。有可复用地图时，可以用它选定要查看的区域。目标已在视野中时，Skill 可以直接识别定位。提前建图和基于地图的搜索目前待接入。
 
 例如，取放 Skill 会先 `locate` 物体，抓取后再 `locate` 目的地。两次都属于阶段 2。开启搜索后，某次定位失败会执行 **② 定位 → ① 换视角 → ② 重新定位**，保留同一回合和当前夹爪指令。`grasp` 则可以同时提供阶段 3 的接近证据、阶段 4 的抓取证据和阶段 5 的夹宽证据。 [取放工作流](../src/ambench_harness/skills/acquire-and-place/workflow.yaml)
 
@@ -127,7 +129,7 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 
 | 工具或处理环节 | 支持的设置 |
 | --- | --- |
-| 搜索与换视角 | `--method search=none`、`--method search=coverage` 或 `--method search=vlm_viewpoint` |
+| 局部换视角 | `--method search=none`、`--method search=coverage` 或 `--method search=vlm_viewpoint` |
 | 检测 | `--method detection=grounding_dino` |
 | 分割 | `--method segmentation=sam2` 或 `segmentation=none` |
 | 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |

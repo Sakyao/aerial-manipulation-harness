@@ -42,8 +42,10 @@ class StageReportTest(unittest.TestCase):
 
             dashboard = write_stage_report(run)
             self.assertIn("motion_unreached", dashboard.read_text())
+            self.assertIn("| 建图与搜索 | 目标换视角 |", dashboard.read_text())
             parsed = json.loads((run / "stage_results.json").read_text())
             rows = {row["stage"]: row for row in parsed["episodes"][0]["stages"]}
+            self.assertEqual(rows["search_object"]["phase"], "建图与搜索")
             self.assertEqual(rows["search_object"]["search_moves"], 2)
             self.assertEqual(rows["search_object"]["reached_views"], 1)
             self.assertEqual(rows["recover_object"]["state"], "ok")

@@ -102,14 +102,16 @@ contribute evidence to several phases.
 
 | Evaluation phase | Examples of recorded evidence |
 | --- | --- |
-| Search and viewpoint changes | Requested views, views reached, and viewpoint choice |
+| Mapping and search | Requested views, views reached, and viewpoint choice |
 | Recognition, segmentation, and 3D localization | Boxes, masks, and usable spatial candidates |
 | Navigation, approach, and alignment | Grasp approach and post-release retreat waypoints |
 | Grasp or contact manipulation | Grasp candidates, execution, extraction, placement, and contact |
 | Verification and recovery | Measured jaw width and relocalization after an initial miss |
 
-The current navigation evidence covers local manipulation waypoints. The
-benchmark judge records whole-task success separately.
+The mapping and search phase can include exploration and map construction
+before a task, as well as search during execution. The current implementation
+records local viewpoint changes. The current navigation evidence covers local
+manipulation waypoints. The benchmark judge records whole-task success separately.
 
 ## Active wrist search
 

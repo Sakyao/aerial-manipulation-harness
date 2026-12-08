@@ -36,7 +36,7 @@ LABELS = {
     "official": "基准整任务判分",
 }
 PHASES = {
-    "搜索与换视角": ("search_object", "search_destination"),
+    "建图与搜索": ("search_object", "search_destination"),
     "识别、分割与三维定位": ("detection", "segmentation", "localization_3d", "guide", "destination",
                            "destination_detection", "destination_segmentation", "destination_localization_3d"),
     "导航、抵近与对齐": ("grasp_approach", "post_release_retreat"),
@@ -361,7 +361,7 @@ def write_stage_report(run_dir):
     lines = [f"# {benchmark} 分阶段评测", "",
              "五个主阶段用于汇总工具执行证据。检测框、掩码和抓姿产出记录工具输出。"
              "目标身份、分割质量和抓姿质量需参照标注或执行结果。整任务结果采用基准判分。", "",
-             "取放搜索以首次定位失败为触发条件。视角到位和获得三维候选分别记录。"
+             "建图与搜索目前记录取放流程中定位失败触发的局部换视角。视角到位和获得三维候选分别记录。"
              "候选是否对应正确目标需要独立核验。", "",
              "| 主阶段 | 指标 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
              "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
