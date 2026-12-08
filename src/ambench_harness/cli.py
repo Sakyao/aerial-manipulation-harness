@@ -615,7 +615,8 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--checkpoint", type=Path, help="ACT or Diffusion Policy checkpoint on this host")
     evaluate.add_argument("--policy-url", help="OpenPI or AIR-VLA WebSocket policy service")
     evaluate.add_argument("--policy-id", help="name of the served policy for evaluation metadata")
-    evaluate.add_argument("--policy-action-semantics", choices=(baselines.AIRVLA_EE_ACTIONS, baselines.DROID_ACTIONS),
+    evaluate.add_argument("--policy-action-semantics", choices=(baselines.AIRVLA_EE_ACTIONS, baselines.DROID_ACTIONS,
+                                                                         baselines.AIRVLA_HYBRID_ACTIONS),
                           help="action interface of an AIR-VLA OpenPI service")
     evaluate.add_argument("--cameras", nargs="+", choices=CAMERAS, help="policy RGB cameras")
     evaluate.add_argument("--depth-source", choices=DEPTH_SOURCES, help="how the policy obtains depth")

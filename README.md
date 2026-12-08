@@ -44,57 +44,8 @@ See the [platform and controller matrix](docs/REPOSITORY_STRUCTURE.md#本体和�
 for supported combinations. To hold other factors fixed in a method comparison,
 use the same tasks, seeds, platform, controller, observation profile, and policy.
 
-### AIR-VLA on Quad Panda
-
-Choose `quad_panda` for both execution routes. The MPC route takes an eight-value
-end-effector target (`XYZ + WXYZ + gripper`). Use the same route with a compatible
-EE8 `openpi` service for a Harness–VLA comparison with shared control and scoring.
-
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
-  --controller mpc --high-level harness --repeats 1 --dry-run
-```
-
-Choose `airvla_vla` to use the original 12-value policy interface, execution, and
-scoring. Its action contains four body-motion values, seven Panda joint values,
-and one gripper value. The original route selects its own controller, so omit
-`--controller`. Its full-catalogue plan schedules 29 tasks and lists the drawer
-closing task in `unscored_tasks` because the original judge has no closure criterion.
-
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda \
-  --high-level airvla_vla --policy-url ws://127.0.0.1:8000 \
-  --repeats 1 --dry-run
-```
-
-### AIR-VLA paired grasp evaluation
-
-Run one recorded test case with the three grasp-pose backends on the same Quad
-Panda and MPC. Each backend gets a fresh physical reset and the identical
-reference wrist RGB-D and simulation instance mask. It gets one chance to grip
-and lift the target at least 10 cm and hold it for 0.5 s. All methods use the
-same quintic end-effector reference interpolation at the native control tick.
-
-```bash
-./scripts/evaluate-grasps.sh --case-limit 1 --dry-run
-./scripts/evaluate-grasps.sh --gpu 2 --case-limit 1 --video \
-  --output-dir runs/paired-grasp-smoke
-```
-
-Omit `--case-limit` to use the 20 nominal and randomized tabletop cases in
-`configs/grasp-cases.json`. Use `--cases FILE` for a different case specification
-and `--methods geometry gpd ggcnn` to select the methods. Use
-`--references-from RUN_DIR` to reuse an earlier run’s captured inputs with the
-same case specification. GG-CNN uses one-shot
-grasp generation from the author's Cornell checkpoint. Geometry and GG-CNN use
-the wrist camera's approach axis. GPD samples 6D poses from the scene point
-cloud. The launcher uses the backend paths in `configs/air-vla.json`.
-
-See `report.md` for first-attempt success, stage counts and per-case results.
-The case directory includes the target mask, the exact input shared by all
-methods, the measured reset state, and the optional videos. Cases with invalid
-reference data or a mismatched reset are identifiable in the report. Routine
-algorithm failures such as no acceptable grasp remain in the paired denominator.
+For benchmark-specific policy adapters and optional method comparisons, see
+[the evaluation guide](docs/POLICY_EVALUATION.md).
 
 ### Record a single AM-Bench trial
 

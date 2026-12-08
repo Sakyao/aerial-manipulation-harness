@@ -195,7 +195,14 @@ def run(root, args, task, report, *, grasp_trial=None):
                 raise TypeError('Policy factory must return a callable')
             if callable(getattr(policy, 'reset', None)):
                 policy.reset()
-        cameras = {n:scene[n] for n in ('front','wrist')} if args.cameras else {}
+        hybrid_policy = getattr(args, 'airvla_hybrid_policy', False)
+        if hybrid_policy:
+            from vla_evaluator_final import CAMERAS
+
+            camera_names = CAMERAS
+        else:
+            camera_names = ('front', 'wrist')
+        cameras = {name: scene[name] for name in camera_names} if args.cameras else {}
         video = None
         if args.video:
             from .recording import OverviewVideo
@@ -207,7 +214,9 @@ def run(root, args, task, report, *, grasp_trial=None):
                 camera.set_world_poses_from_view((focus+[-2.5,-2.5,1.5]).reshape(1,3),focus.reshape(1,3))
             filename='perspective.mp4' if args.video_camera=='perspective' else 'overview.mp4'
             video = OverviewVideo(camera,output/filename,physics_dt)
-        render_stride = max(1,round(.1/physics_dt))
+        policy_stride = decimation * max(1, round(.1 / control_dt))
+        render_stride = max(1, round(.1 / physics_dt))
+        hybrid_action_index = 0
 
         camera_shapes = {}
         camera_statistics = {}
@@ -223,7 +232,9 @@ def run(root, args, task, report, *, grasp_trial=None):
                     if sim.is_stopped():
                         reason = 'simulation_stopped';break
                     t = k*physics_dt
-                    if args.gui or (video and k % video.stride == 0) or (cameras and k % render_stride == 0):
+                    hybrid_tick = hybrid_policy and k == round(hybrid_action_index / (20 * physics_dt))
+                    if args.gui or hybrid_tick or (video and k % video.stride == 0) or (
+                            cameras and not hybrid_policy and k % render_stride == 0):
                         sim.forward()
                         sim.render()
                     if video: video.capture(k)
@@ -234,8 +245,12 @@ def run(root, args, task, report, *, grasp_trial=None):
                         camera_statistics = {n:dict(rgb_mean=float(data['rgb'].mean()),
                                                    rgb_min=int(data['rgb'].min()),
                                                    rgb_max=int(data['rgb'].max()),
-                                                   finite_depth_fraction=float(np.isfinite(data['depth_m']).mean()))
+                                                   finite_depth_fraction=(float(np.isfinite(data['depth_m']).mean())
+                                                                          if 'depth_m' in data else None))
                                              for n,data in sample['cameras'].items()}
+                    if hybrid_tick:
+                        command = action8(policy(sensor_observation(io, cameras, task['cmd'], t)))
+                        hybrid_action_index += 1
                     if k % decimation == 0:
                         ee, fk_quat, _ = io.getEEPose(toolOffset=io.kin.toolOffset)
                         measured_ee, measured_quat = io.measured_tool_pose()
@@ -258,7 +273,7 @@ def run(root, args, task, report, *, grasp_trial=None):
                             if grasp_trial.done:
                                 reason = grasp_trial.outcome
                                 break
-                        elif policy and k % (decimation*max(1,round(.1/control_dt))) == 0:
+                        elif policy and not hybrid_policy and k % policy_stride == 0:
                             command = action8(policy(sensor_observation(io,cameras,task['cmd'],t)))
                         if expert and getattr(pipeline,'uses_expert_posture',True) and hasattr(expert,'arm_preference'):
                             mpc=pipeline.controller.mpc

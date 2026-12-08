@@ -34,9 +34,13 @@ def main(argv=None, *, grasp_trial=None):
     p.add_argument('--video-camera',choices=('overview','perspective'),default='overview',
                    help='Use overview or the original scene Camera_Perspective pose and optics')
     p.add_argument('--gui',action='store_true')
+    p.add_argument('--airvla-hybrid-policy', action='store_true',
+                   help='Use training-camera RGB and 20 Hz policy updates for hybrid AIR-VLA policies')
     p.add_argument('--cameras',action='store_true',help='Enable AMG front/wrist RGB-D sensors; implied by --policy')
     p.add_argument('--output',type=Path)
     args=p.parse_args(argv)
+    if args.airvla_hybrid_policy and (args.robot != 'airvla' or not args.policy):
+        p.error('--airvla-hybrid-policy requires --robot airvla and --policy')
     args.cameras = args.cameras or bool(args.policy) or grasp_trial is not None
     if args.duration <= 0 or (args.steps is not None and args.steps <= 0):
         p.error('duration and steps must be positive')

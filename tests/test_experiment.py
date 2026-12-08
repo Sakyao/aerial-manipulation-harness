@@ -90,6 +90,19 @@ class ExperimentTest(unittest.TestCase):
         self.assertEqual(config["observations"]["cameras"],
                          ["cam_high", "cam_low", "cam_left_wrist", "cam_right_wrist"])
 
+    def test_airvla_hybrid_policy_uses_four_rgb_views_and_mpc(self):
+        path = ROOT / "configs/air-vla.json"
+        config = _load_config(path, None, None)
+        baselines.resolve(config, path.parent, policy="openpi", action_semantics=baselines.AIRVLA_HYBRID_ACTIONS)
+        resolve_observations(config, path.parent)
+        self.assertEqual(config["policy_hz"], 20)
+        self.assertEqual(config["controller"], "mpc")
+        self.assertEqual(config["observations"]["cameras"],
+                         ["cam_high", "cam_low", "cam_left_wrist", "cam_right_wrist"])
+        self.assertFalse(observation_resources(config)["renderer_produces_depth"])
+        with self.assertRaisesRegex(ValueError, "four RGB"):
+            resolve_observations(config, path.parent, cameras=["wrist"])
+
     def test_comparison_rejects_different_paired_seeds(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

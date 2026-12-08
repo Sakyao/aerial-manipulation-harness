@@ -96,7 +96,12 @@ def scene_config(root, args, report, task):
     joint_pos.update({n: 0.04 for n in FINGERS})
     cfg.light = AssetBaseCfg(prim_path='/World/NativeLight', spawn=sim_utils.DomeLightCfg(intensity=2000.0))
     cfg.robot = ArticulationCfg(prim_path=path, articulation_root_prim_path='/Geometry/chassis', spawn=sim_utils.UsdFileCfg(usd_path=str(root / 'amg_generated/airvla_quad_panda.usda'), articulation_props=sim_utils.ArticulationRootPropertiesCfg(enabled_self_collisions=False)), init_state=ArticulationCfg.InitialStateCfg(pos=tuple(base), joint_pos=joint_pos), actuators={'shoulder': ImplicitActuatorCfg(joint_names_expr=['panda_joint[1-4]'], stiffness=0.0, damping=1.0, armature=0.1, joint_effort_limit=87.0), 'wrist': ImplicitActuatorCfg(joint_names_expr=['panda_joint[5-7]'], stiffness=0.0, damping=1.0, armature=0.01, joint_effort_limit=12.0), 'gripper': ImplicitActuatorCfg(joint_names_expr=list(FINGERS), stiffness=2000.0, damping=80.0, armature=0.001, joint_effort_limit=40.0)})
-    if args.cameras:
+    if getattr(args, 'airvla_hybrid_policy', False):
+        from ...policy_cameras import training_camera_configs
+
+        for name, camera in training_camera_configs(root / 'environments' / f'{args.scene}.usd', path).items():
+            setattr(cfg, name, camera)
+    elif args.cameras:
         # Keep the observation names shared with AMG, with mounts calibrated to
         # the native arm workspace rather than copied from the other robot.
         front_position = np.array([0.0, -0.18, -0.05])

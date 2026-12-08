@@ -11,7 +11,7 @@
 | AM-Bench | `diffusion_policy` | `--checkpoint` 指向训练权重文件 | 作者的 Diffusion Policy 评测器，使用同一环境与判分 |
 | AM-Bench | `openpi` | `--policy-url` 指向兼容的 π₀ / π₀.₅ 服务 | 作者的 OpenPI 评测器，使用同一环境与判分 |
 | AIR-VLA | `harness` | Qwen 或已运行的 VLM 服务 | 8 维末端目标、所选本体的 MPC、`airvla_amg_physical_v1` |
-| AIR-VLA | `openpi` | `--policy-url` 指向 8 维 AIR-VLA 末端策略服务 | 与上一行共用本体、MPC、场景和物理判分 |
+| AIR-VLA | `openpi` | `--policy-url` 指向兼容末端协议的服务，或通过适配器接入微调 AIR-VLA π₀.₅ | 与上一行共用本体、MPC、场景和物理判分 |
 | AIR-VLA | `airvla_vla` | `--policy-url` 指向原版 12 维动作服务 | 原版动作执行方式和评分器，通过 6.1 兼容层运行 |
 
 ## AM-Bench Table II paired evaluation
@@ -138,6 +138,85 @@ OpenPI 发送 RGB，Harness 的几何工具还可以读取深度。
 用抽屉位移检查开启，缺少关闭判据。因此 12 维路线的 `--all-tasks` 将一条
 需要关抽屉的任务记录在 `unscored_tasks`，其余 29 条进入计划。物理判分
 路线仍调度完整的 30 条。
+
+## AIR-VLA 微调 π₀.₅ 与全身 MPC
+
+肉罐放到盘子上的单任务检查点使用训练配置 `pi05_airvla_meat`。
+其部署脚本和接口文档位于 OpenPI 训练仓库的 `examples/airvla/`。
+实际加载目录是
+`checkpoints/pi05_airvla_meat/meat_2gpu_3wsteps/29999`。
+该目录提供微调参数和肉罐任务的归一化统计。
+
+| 接口 | 字段 |
+| --- | --- |
+| VLA 图像输入 | 四路 224×224 RGB。机载、透视、固定侧视、腕视分别用 `cam_high`、`cam_low`、`cam_left_wrist`、`cam_right_wrist` |
+| VLA 非图像输入 | 7 个实测 Panda 关节角（rad）、单侧夹爪实际位置（m），以及文本指令 |
+| VLA 输出 | `50 × 12`。每行是世界系 XYZ 位移增量（m）、yaw 增量（°）、7 个绝对关节目标（rad）、单侧夹爪目标（m） |
+| MPC 上层输入 | 世界系末端 XYZ、WXYZ 四元数、归一化夹爪请求 `[-1, 1]`，共 8 个值 |
+| MPC 求解输入 | 26 维物理状态及参考量。物理状态包含机体位置姿态、7 个关节角和对应速度 |
+| MPC 求解输出 | 4 个旋翼推力（N）和 7 个关节力矩（N·m）。夹爪位置由独立伺服跟踪 |
+
+新增路线从原场景读取四路相机的光学配置和安装位姿。适配器以每次
+推理时的实测机体位姿为起点，积分前 5 个动作的世界位移和 yaw，
+把目标机体位姿及 7 个关节目标通过 Panda 正运动学转换成末端位姿。
+例如单侧夹爪目标 `0.01 m` 对应末端接口的 `-0.5`。策略按 20 Hz 消费
+动作，每 5 个动作重新观测并推理。现有 MPC 以原有频率跟踪转换后的
+末端参考，机体和关节实际运动由优化器决定。该路线采用同一末端控制
+接口，因此可以与 Harness 共享 MPC 和物理判分。比较时应同时报告
+各策略使用的相机和深度来源。
+
+仓库原版 `airvla_vla` 执行器也读取 12 维动作，按它自己的机体系位移和
+夹爪开关规则直接更新机体位姿及关节位置目标。微调检查点使用世界位移和
+米制夹爪位置，以下命令显式选择对应适配器。
+
+```bash
+cd /home/ljf/openpi-airvla
+CUDA_VISIBLE_DEVICES=2 bash examples/airvla/serve_meat.sh
+```
+
+在 Harness 仓库中运行计划，删除 `--dry-run` 可执行仿真。根据机器
+空闲显存为两个进程分别选卡。
+
+```bash
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --controller mpc \
+  --high-level openpi --policy-action-semantics airvla_hybrid_12d \
+  --policy-url ws://127.0.0.1:8000 --policy-id pi05_airvla_meat \
+  --tasks manipulation_room__place_the_meat_can_on_the_plate --repeats 1 --dry-run
+```
+
+本次核验包含真实检查点收到四路图像后返回 `50 × 12`、原场景四路
+USD 相机定位、真实服务动作经 Panda 正运动学生成 `5 × 8` MPC 参考，
+以及任务计划和 42 项回归测试。闭环烟测停在 Isaac Sim Kit 初始化，
+肉罐任务的物理跟踪和通过率待验证。
+
+## AIR-VLA 同初态抓取对照
+
+Run one recorded test case with the three grasp-pose backends on the same Quad
+Panda and MPC. Each backend gets a fresh physical reset and the identical
+reference wrist RGB-D and simulation instance mask. It gets one chance to grip
+and lift the target at least 10 cm and hold it for 0.5 s. All methods use the
+same quintic end-effector reference interpolation at the native control tick.
+
+```bash
+./scripts/evaluate-grasps.sh --case-limit 1 --dry-run
+./scripts/evaluate-grasps.sh --gpu 2 --case-limit 1 --video \
+  --output-dir runs/paired-grasp-smoke
+```
+
+Omit `--case-limit` to use the 20 nominal and randomized tabletop cases in
+`configs/grasp-cases.json`. Use `--cases FILE` for a different case specification
+and `--methods geometry gpd ggcnn` to select the methods. Use
+`--references-from RUN_DIR` to reuse an earlier run’s captured inputs with the
+same case specification. GG-CNN uses one-shot
+grasp generation from the author's Cornell checkpoint. Geometry and GG-CNN use
+the wrist camera's approach axis. GPD samples 6D poses from the scene point
+cloud. The launcher uses the backend paths in `configs/air-vla.json`.
+
+See `report.md` for first-attempt success, stage counts and per-case results.
+The case directory includes the target mask, the exact input shared by all
+methods, the measured reset state, and the optional videos. Cases with invalid
+reference data or a mismatched reset are identifiable in the report. Routine
+algorithm failures such as no acceptable grasp remain in the paired denominator.
 
 ## Harness 五阶段与主动搜索
 

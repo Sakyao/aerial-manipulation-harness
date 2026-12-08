@@ -9,6 +9,8 @@ import sys
 from time import monotonic
 import traceback
 
+from .baselines import AIRVLA_HYBRID_ACTIONS
+
 
 def normalize_result(request, native, harness, elapsed, code):
     success = native.get("success") is True
@@ -83,6 +85,8 @@ def _run(request_path, request):
                "--policy", factory,
                "--device", request["config"]["device"], "--duration", str(options["duration_s"]),
                "--output", str(reldir)]
+    if request["config"].get("policy_options", {}).get("action_semantics") == AIRVLA_HYBRID_ACTIONS:
+        command.append("--airvla-hybrid-policy")
     if request["config"]["video_cameras"]:
         command.append("--video")
     started = monotonic()

@@ -3,7 +3,7 @@
 from pathlib import Path
 import os
 
-from .baselines import DROID_ACTIONS
+from .baselines import AIRVLA_HYBRID_ACTIONS, DROID_ACTIONS
 
 CAMERAS = ("wrist", "front")
 DEPTH_SOURCES = ("none", "sensor", "estimated")
@@ -32,8 +32,11 @@ def resolve_observations(config, root, *, cameras=None, depth_source=None, depth
     supplied = config.get("observations", {})
     if not isinstance(supplied, dict) or set(supplied) - {"cameras", "depth_source"}:
         raise ValueError("observations accepts only cameras and depth_source")
-    if policy == "airvla_vla":
+    hybrid = config.get("policy_options", {}).get("action_semantics") == AIRVLA_HYBRID_ACTIONS
+    if policy == "airvla_vla" or hybrid:
         if supplied or cameras is not None or depth_source is not None:
+            if hybrid:
+                raise ValueError("AIR-VLA hybrid actions require the original four RGB camera inputs")
             raise ValueError("AIR-VLA's original 12D evaluator uses its original observation contract")
         config["observations"] = {"cameras": list(AIR_VLA_ORIGINAL_CAMERAS), "depth_source": "none"}
         return
@@ -90,8 +93,9 @@ def observation_resources(config):
     if observation["cameras"] is None:
         resources["camera_selection"] = "checkpoint"
     if config["benchmark"] == "air-vla" and policy != "airvla_vla":
-        resources["renderer_cameras"] = list(CAMERAS)
-        resources["renderer_produces_depth"] = True
+        hybrid = config.get("policy_options", {}).get("action_semantics") == AIRVLA_HYBRID_ACTIONS
+        resources["renderer_cameras"] = list(AIR_VLA_ORIGINAL_CAMERAS if hybrid else CAMERAS)
+        resources["renderer_produces_depth"] = not hybrid
     if policy != "harness":
         options = config["policy_options"]
         resources["policy_artifacts"] = {key: options[key] for key in ("checkpoint", "id", "url") if key in options}

@@ -1,12 +1,13 @@
 import unittest
 from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
 from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
-from ambench_harness.airvla_ee_policy import AirVlaDroidPolicy
+from ambench_harness.airvla_ee_policy import AirVlaDroidPolicy, AirVlaHybridPolicy
 from ambench_harness.airvla_policy import AirVlaPolicy, _rotation
 from ambench_harness.backends.depth_grasp import DepthGrasp
 from ambench_harness.backends.grasp import Gpd
@@ -156,6 +157,49 @@ class CleanPipelineTest(unittest.TestCase):
                  "arm_joint_pos": np.zeros(7)}
         action = np.array([1., -1., 0., 0., 0., 0., 0., .6])
         np.testing.assert_allclose(policy._command(action, robot), [1.1, 1.9, 3., 1., 0., 0., 0., -1.])
+
+    def test_hybrid_policy_maps_airvla_training_protocol_to_ee8(self):
+        class Kinematics:
+            lower = np.full(7, -2.)
+            upper = np.full(7, 2.)
+
+            def forwardKinematics(self, position, quaternion, joints):
+                np.testing.assert_allclose(joints, np.arange(7) / 10)
+                return np.asarray(position) + [0., 0., .2], quaternion, None
+
+        class Client:
+            def infer(self, payload):
+                np.testing.assert_allclose(payload["state"], np.r_[np.arange(7) / 10, .03])
+                self.images = payload["images"]
+                self.prompt = payload["prompt"]
+                actions = np.zeros((50, 12))
+                actions[:, :4] = [.01, -.02, 0., 10.]
+                actions[:, 4:11] = np.arange(7) / 10
+                actions[:, 11] = .01
+                return {"actions": actions}
+
+        client = Client()
+        policy = AirVlaHybridPolicy(client, "Place the can", None, Kinematics())
+        robot = {"base_pos": [1., 2., 3.], "base_quat_wxyz": [1., 0., 0., 0.],
+                 "arm_joint_pos": np.arange(7) / 10, "gripper_finger_m": .03}
+        cameras = {name: {"rgb": np.full((480, 640, 3), i, dtype=np.uint8)}
+                   for i, name in enumerate(policy.cameras)}
+        image_tools = SimpleNamespace(resize_with_pad=lambda rgb, h, w: rgb[:h, :w])
+        with patch.dict("sys.modules", {"openpi_client": SimpleNamespace(image_tools=image_tools)}):
+            first = policy({"robot": robot, "cameras": cameras})
+            second = policy({"robot": robot, "cameras": cameras})
+        self.assertEqual(client.prompt, "Place the can")
+        self.assertEqual(list(client.images), list(policy.cameras))
+        for i, image in enumerate(client.images.values()):
+            self.assertEqual(image.shape, (224, 224, 3))
+            self.assertEqual(image[0, 0, 0], i)
+        self.assertEqual(len(policy.actions), 3)
+        np.testing.assert_allclose(first, [1.01, 1.98, 3.2, np.cos(np.deg2rad(5)), 0., 0.,
+                                           np.sin(np.deg2rad(5)), -.5])
+        np.testing.assert_allclose(second, [1.02, 1.96, 3.2, np.cos(np.deg2rad(10)), 0., 0.,
+                                            np.sin(np.deg2rad(10)), -.5])
+        with self.assertRaisesRegex(ValueError, r"50, 12"):
+            list(policy._prepare_chunk(np.zeros((5, 12)), robot))
 
     def test_native_extraction_records_trajectory_and_arrival(self):
         registry = make_builtin_registry()

@@ -10,9 +10,10 @@ def sensor_observation(io, cameras, instruction, time_s):
         data = camera.data
         q = array(data.quat_w_ros)[0]
         output[name] = dict(rgb=array(data.output['rgb'])[0, ..., :3],
-                            depth_m=array(data.output['distance_to_image_plane'])[0].squeeze(-1),
                             intrinsics=array(data.intrinsic_matrices)[0],
                             position_m=array(data.pos_w)[0], optical_quat_wxyz=q[[3,0,1,2]])
+        if 'distance_to_image_plane' in data.output:
+            output[name]['depth_m'] = array(data.output['distance_to_image_plane'])[0].squeeze(-1)
     return dict(instruction=instruction, time_s=float(time_s), robot=io.observation(), cameras=output)
 
 
