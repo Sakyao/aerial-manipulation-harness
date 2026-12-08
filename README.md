@@ -56,42 +56,6 @@ The video preset runs `PressButton` at seed 101 and records the front and wrist 
   --model Qwen3-VL-8B-Instruct
 ```
 
-### LemonHarvesting with and without SAM2
-
-Both groups use AM-Bench, FA-Hexa, IK–PID, Harness, Grounding DINO and GPD.
-Each plans one LemonHarvesting rollout with seed 0. Only the segmentation
-method changes.
-
-**Box and depth**
-
-```bash
-./scripts/evaluate.sh --benchmark ambench \
-  --platform fa_hexa --controller ik_pid --high-level harness \
-  --tasks LemonHarvesting --repeats 1 \
-  --method detection=grounding_dino \
-  --method segmentation=none \
-  --method grasp_pose=gpd \
-  --dry-run
-```
-
-**SAM2 mask and depth**
-
-```bash
-./scripts/evaluate.sh --benchmark ambench \
-  --platform fa_hexa --controller ik_pid --high-level harness \
-  --tasks LemonHarvesting --repeats 1 \
-  --method detection=grounding_dino \
-  --method segmentation=sam2 \
-  --method grasp_pose=gpd \
-  --dry-run
-```
-
-The commands print each plan's output directory. Remove `--dry-run` to launch
-the simulation with the configured VLM, or add the same `--model` to both
-commands to start a local Qwen checkpoint. After a run, compare
-`stage_dashboard.md` for detection, segmentation, localization and grasping,
-and `eval_summary.json` for the final task result.
-
 ## Harness workflow and evaluation phases
 
 The VLM selects a Skill and provides its arguments. The Skill workflow in
@@ -170,8 +134,8 @@ for the checkpoint, observation contract, and launch command.
 - Qwen checkpoints are read from `AMBENCH_MODELS_DIR`, default
   `/home/datasets/models`. Grounding DINO and SAM2 paths are in the presets.
   Set `HARNESS_VLM_URL` to use a running service with the configured backend.
-- GPD binaries and weights are external and configured under `external/`.
-  The server checkout has a local GPD exporter, classifier weights and runtime library.
+- Optional tool backends declare their dependencies under `backends` in the
+  evaluation preset. See the [grasp backend setup](docs/POLICY_EVALUATION.md#抓姿后端与依赖).
 
 ## Benchmarks and provenance
 
@@ -186,16 +150,3 @@ The Harness receives images, robot observations, the language instruction,
 and tool feedback. Skill Markdown describes when to use a workflow, and the
 accompanying workflow declares the tool order. The benchmark's judge supplies
 the task-level result.
-
-## Build GPD
-
-Use the [upstream GPD project](https://github.com/atenpas/gpd) and its
-classifier weights. The exporter passes RGB-D points and target samples to
-GPD and emits scores and poses.
-
-```bash
-git clone https://github.com/atenpas/gpd.git external/gpd
-git -C external/gpd apply "$PWD/integrations/gpd/modern-toolchain.patch"
-cmake -S integrations/gpd -B external/gpd-build -DGPD_SOURCE="$PWD/external/gpd"
-cmake --build external/gpd-build --target ambench-gpd -j2
-```

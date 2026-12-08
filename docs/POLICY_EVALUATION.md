@@ -189,6 +189,71 @@ USD 相机定位、真实服务动作经 Panda 正运动学生成 `5 × 8` MPC �
 以及任务计划和 42 项回归测试。闭环烟测停在 Isaac Sim Kit 初始化，
 肉罐任务的物理跟踪和通过率待验证。
 
+## 抓姿后端与依赖
+
+通过 `--method grasp_pose=<方法>` 或预设的 `methods.grasp_pose` 选择抓姿
+后端。AM-Bench 和 AIR-VLA 的默认预设选用 `gpd`。以下三个后端共用候选
+筛选、抵近和闭爪流程。
+
+| 方法 | 启用条件 |
+| --- | --- |
+| 几何法 `geometry` | 使用目标区域与米制深度。实现已包含在仓库中。 |
+| GPD `gpd` | 在 `backends.gpd` 配置导出器、上游配置文件和运行目录，并准备对应分类器权重。 |
+| GG-CNN `ggcnn` | 在 `backends.ggcnn` 配置上游实现目录及 Cornell 检查点。 |
+
+默认路径见 [AM-Bench 预设](../configs/default.json)和
+[AIR-VLA 预设](../configs/air-vla.json)。已有服务器环境提供 GPD 导出器、
+分类器权重和运行库。
+
+### GPD 导出器
+
+Use the [upstream GPD project](https://github.com/atenpas/gpd) and its
+classifier weights. The exporter passes RGB-D points and target samples to
+GPD and emits scores and poses.
+
+```bash
+git clone https://github.com/atenpas/gpd.git external/gpd
+git -C external/gpd apply "$PWD/integrations/gpd/modern-toolchain.patch"
+cmake -S integrations/gpd -B external/gpd-build -DGPD_SOURCE="$PWD/external/gpd"
+cmake --build external/gpd-build --target ambench-gpd -j2
+```
+
+## LemonHarvesting with and without SAM2
+
+Both groups use AM-Bench, FA-Hexa, IK–PID, Harness, Grounding DINO and GPD.
+Each plans one LemonHarvesting rollout with seed 0. Only the segmentation
+method changes.
+
+**Box and depth**
+
+```bash
+./scripts/evaluate.sh --benchmark ambench \
+  --platform fa_hexa --controller ik_pid --high-level harness \
+  --tasks LemonHarvesting --repeats 1 \
+  --method detection=grounding_dino \
+  --method segmentation=none \
+  --method grasp_pose=gpd \
+  --dry-run
+```
+
+**SAM2 mask and depth**
+
+```bash
+./scripts/evaluate.sh --benchmark ambench \
+  --platform fa_hexa --controller ik_pid --high-level harness \
+  --tasks LemonHarvesting --repeats 1 \
+  --method detection=grounding_dino \
+  --method segmentation=sam2 \
+  --method grasp_pose=gpd \
+  --dry-run
+```
+
+The commands print each plan's output directory. Remove `--dry-run` to launch
+the simulation with the configured VLM, or add the same `--model` to both
+commands to start a local Qwen checkpoint. After a run, compare
+`stage_dashboard.md` for detection, segmentation, localization and grasping,
+and `eval_summary.json` for the final task result.
+
 ## AIR-VLA 同初态抓取对照
 
 Run one recorded test case with the three grasp-pose backends on the same Quad
