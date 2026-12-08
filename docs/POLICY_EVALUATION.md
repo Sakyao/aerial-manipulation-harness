@@ -1,7 +1,7 @@
 # 在统一入口切换上层策略
 
 两套基准都通过 `scripts/evaluate.sh --high-level ...` 选择策略。`harness`
-是默认策略，使用 VLM、Skills、Tools 和现有 MPC。加入的策略入口均使用
+是默认策略，使用 VLM、Skills、Tools 和所选环境的控制器。加入的策略入口均使用
 当前仓库的 Isaac Sim 6.1 / Isaac Lab 3 运行环境。
 
 | 基准 | 策略 | 模型来源 | 执行与判分 |
@@ -139,7 +139,65 @@ OpenPI 发送 RGB，Harness 的几何工具还可以读取深度。
 需要关抽屉的任务记录在 `unscored_tasks`，其余 29 条进入计划。物理判分
 路线仍调度完整的 30 条。
 
+## Harness 五阶段与主动搜索
+
+`workflow.yaml` 定义 Skill 的工具步骤及恢复分支。`stage_report.py` 的
+`PHASES` 将执行证据归到五个主阶段。一个阶段可以包含多个工具，
+同一个工具也可以提供多个阶段的证据。例如 `grasp` 同时留下抵近路点、
+抓取执行和夹宽核验记录。
+
+| 主阶段 | 报告中的证据 |
+| --- | --- |
+| 搜索与换视角 | 尝试方向、到位次数、视角由 VLM 还是覆盖规则选出 |
+| 识别、分割与三维定位 | 检测框、掩码、三维候选及各工具耗时 |
+| 导航、抵近与对齐 | 抓取前抵近和释放后撤离路点的完成情况 |
+| 抓取或接触操作 | 抓姿候选与选取、抓取执行、摘取、搬运与释放、接触与推动 |
+| 核验与恢复 | 实测夹宽、首次定位失败后的重定位结果 |
+
+取放 Skill 的物体和目的地定位都可以通过 `on_miss: search` 触发同回合
+恢复。搜索以首次定位失败时的腕视为基准，生成最多四个候选方向。到位后
+重新调用同一定位工具，物体和目的地各自记录已试方向。
+`search=none` 是默认对照，`search=coverage` 由覆盖规则选视角，
+`search=vlm_viewpoint` 由模型优先选有线索的方向，不确定时用覆盖规则。
+当前范围是末端位置附近的换视角。
+
+比较搜索时固定任务、初态、VLM、相机、检测、分割、抓取方法和控制器。
+`stage_dashboard.md` 显示视角到位和重定位结果，`stage_results.json` 和
+`tool_events.jsonl` 保留逐次记录。重定位完成表示得到了可用三维候选。
+确认找对物体需要独立标注，整任务是否成功以 `eval_summary.json` 的
+基准判分为准。按物体和目的地分别统计恢复时，以首次定位失败并触发搜索
+的次数为分母。整任务成功率仍按全部有效回合统计。
+
+本轮搜索变更通过了 40 项测试，两套基准的三种搜索配置通过
+`--dry-run`。Qwen3-VL-2B 服务在合成图上返回了预期视角。
+AM-Bench `LemonHarvesting` 和 AIR-VLA 香蕉取放烟测在场景初始化期间
+结束，记录为 `infra_error`。目前没有物理回合的搜索恢复率或整任务对照结果。
+
 ## 依赖、预检与输出
+
+### 在 AIR VLA 测试未微调的 π₀.₅ 基座
+
+用 OpenPI 的 Python 启动服务器，从公开的 `pi05_base` 检查点读取参数及 DROID
+归一化数据。服务使用 DROID 观测和动作约定。AIR-VLA 适配器把 7 个归一化关节速度
+换成一步目标关节角，再用现有 Panda 正运动学生成末端目标交给原 MPC。
+此设置使用机身前视代替 DROID 的外部相机，因此记录为跨本体零样本迁移。
+
+```bash
+OPENPI_PYTHON=/home/datasets/openpi/repo/.venv/bin/python
+CUDA_VISIBLE_DEVICES=2 "$OPENPI_PYTHON" scripts/serve_droid_zero_shot.py \
+  --checkpoint /home/datasets/openpi_assets/checkpoints/pi05_base --port 8000
+```
+
+用另一个终端运行评测，按机器资源选择仿真 GPU。
+
+```bash
+./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --controller mpc \
+  --high-level openpi --policy-action-semantics droid_joint_velocity \
+  --policy-url ws://127.0.0.1:8000 --policy-id pi05_base-droid \
+  --tasks manipulation_room__place_the_meat_can_on_the_plate --repeats 1 --dry-run
+```
+
+### 运行环境与输出
 
 - 所有组合都可用 `--dry-run` 生成任务清单。真实运行需要对应服务或检查点。
 - OpenPI 路线使用作者的 `openpi_client`。AIR-VLA 12 维路线需要

@@ -32,7 +32,7 @@ class ExperimentTest(unittest.TestCase):
             path.write_text(json.dumps({"methods": {"segmentation": "none"}}))
             config = _load_config(path, None, None)
             self.assertEqual(config["methods"], {
-                "detection": "grounding_dino", "segmentation": "none", "grasp_pose": "gpd",
+                "search": "none", "detection": "grounding_dino", "segmentation": "none", "grasp_pose": "gpd",
             })
             for removed in ("locate", "segment", "grasp"):
                 path.write_text(json.dumps({"methods": {removed: "unused"}}))

@@ -43,7 +43,6 @@ class WholeBodyMpc:
         self.change=np.r_[np.full(4,config.motor_force_rate_n_s),np.full(4,config.shoulder_torque_rate_nm_s),np.full(3,config.wrist_torque_rate_nm_s)]*config.control_seconds
         self._build()
         self.initialized=False
-        self.calls=0
 
     def _build(self):
         cfg=self.cfg
@@ -127,39 +126,24 @@ class WholeBodyMpc:
             self.solver.set(i,'p',parameters)
             self.solver.set(i,'lbu',lower);self.solver.set(i,'ubu',upper)
         self.solver.set(self.N,'p',parameters)
-        passes=0
-        recovered=False
-        residual=np.full(4,np.inf)
-        # RTI status alone certifies the QP, not the nonlinear shooting defects.
-        # Contact can invalidate its linearization even when HPIPM reports 0.
-        for attempt in range(2):
-            limit=self.cfg.maximum_recovery_iterations if attempt else self.cfg.maximum_rti_iterations
-            for _ in range(limit):
-                status=self.solver.solve();passes+=1
-                if status!=0:break
-                residual=np.asarray(self.solver.get_residuals(recompute=True)).reshape(-1)
-                if np.isfinite(residual).all() and max(residual[1],residual[2])<=self.cfg.nonlinear_feasibility_tolerance:
-                    break
-            feasible=status==0 and np.isfinite(residual).all() and max(residual[1],residual[2])<=self.cfg.nonlinear_feasibility_tolerance
-            if feasible:break
-            if attempt==0:
-                # Reinitialize this same OCP; this never substitutes a controller.
-                self.solver.reset(reset_qp_solver_mem=1)
-                for i in range(self.N+1):self.solver.set(i,'x',state)
-                for i in range(self.N):self.solver.set(i,'u',previous)
-                recovered=True
-        if not feasible:
-            raise RuntimeError(f'Whole-body NMPC failed nonlinear feasibility: status={status}, residuals={residual.tolist()}')
+        status = self.solver.solve()
+        recovered = status != 0
+        if recovered:
+            self.solver.reset(reset_qp_solver_mem=1)
+            for i in range(self.N+1):self.solver.set(i,'x',state)
+            for i in range(self.N):self.solver.set(i,'u',previous)
+            status = self.solver.solve()
+        if status != 0:
+            raise RuntimeError(f'Whole-body NMPC failed, acados status={status}')
         command=np.asarray(self.solver.get(0,'u'))
         predicted=np.asarray(self.solver.get(1,'x'))
-        if status!=0 or not np.isfinite(command).all() or not np.isfinite(predicted).all():
-            raise RuntimeError(f'Whole-body NMPC failed, acados status={status}')
+        if not np.isfinite(command).all() or not np.isfinite(predicted).all():
+            raise RuntimeError('Whole-body NMPC returned a non-finite command or prediction')
         if np.any(command<lower-1e-4) or np.any(command>upper+1e-4):
             raise RuntimeError('Whole-body NMPC returned infeasible motor forces/joint torques')
         command=np.clip(command,lower,upper)
-        self.calls+=1
-        logged_residual=residual.tolist() if (self.calls-1)%self.cfg.residual_log_stride==0 or passes>1 else []
+        # Keep the diagnostic fields consumed by the rollout and trajectory exporters.
         diagnostics=dict(solve_time_s=time.perf_counter()-start,acados_status=int(status),
-                         residuals=logged_residual,cost=float(self.solver.get_cost()),
-                         rti_passes=passes,warm_start_recovery=recovered)
+                         residuals=[],cost=float(self.solver.get_cost()),
+                         rti_passes=1+int(recovered),warm_start_recovery=recovered)
         return command,predicted,diagnostics

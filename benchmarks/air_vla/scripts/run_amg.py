@@ -11,7 +11,7 @@ sys.path.insert(0,str(ROOT/'third_party/amg'))
 from amg_airvla.contract import SCENES, load_tasks
 
 
-def main(argv=None):
+def main(argv=None, *, grasp_trial=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--robot',choices=('amg','airvla'),default='amg')
     p.add_argument('--scene',choices=(*SCENES,'all'),default='manipulation_room')
@@ -37,7 +37,7 @@ def main(argv=None):
     p.add_argument('--cameras',action='store_true',help='Enable AMG front/wrist RGB-D sensors; implied by --policy')
     p.add_argument('--output',type=Path)
     args=p.parse_args(argv)
-    args.cameras = args.cameras or bool(args.policy)
+    args.cameras = args.cameras or bool(args.policy) or grasp_trial is not None
     if args.duration <= 0 or (args.steps is not None and args.steps <= 0):
         p.error('duration and steps must be positive')
     scenes=SCENES if args.scene=='all' else [args.scene]
@@ -87,7 +87,8 @@ def main(argv=None):
     report_path=ROOT/'amg_generated'/f'{args.scene}.json'
     if not report_path.exists():p.error('Run --prepare for this scene first')
     from amg_airvla.runtime import run
-    return run(ROOT,args,tasks_by_scene[args.scene][args.task_index],json.loads(report_path.read_text()))
+    return run(ROOT,args,tasks_by_scene[args.scene][args.task_index],json.loads(report_path.read_text()),
+               grasp_trial=grasp_trial)
 
 
 if __name__=='__main__':

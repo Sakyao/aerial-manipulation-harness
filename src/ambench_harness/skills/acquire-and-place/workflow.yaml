@@ -13,6 +13,7 @@ inputs:
 stages:
   - tool: locate
     args: {name: object, target: "{target}"}
+    on_miss: search
   - tool: grasp
     args: {target: object}
   - when: {detach: true}
@@ -20,6 +21,7 @@ stages:
     args: {target: object}
   - tool: locate
     args: {name: destination, target: "{destination}"}
+    on_miss: search
   - tool: place
     args: {target: destination}
   - when: {retreat_after_release: true}

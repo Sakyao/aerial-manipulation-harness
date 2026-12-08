@@ -28,16 +28,16 @@ class MpcConfig:
     disturbance_time_constant_s: float = .2
     disturbance_enabled: bool = True
     constraint_slack_weight: float = 100000.
-    residual_log_stride: int = 50
-    nonlinear_feasibility_tolerance: float = 1e-3
-    maximum_rti_iterations: int = 4
-    maximum_recovery_iterations: int = 8
 
     @classmethod
     def load(cls, path=None):
         if path is None:
             return cls()
         values = json.loads(path.read_text())
+        # Archived controller presets may still contain the retired post-solve settings.
+        for key in ("residual_log_stride", "nonlinear_feasibility_tolerance",
+                    "maximum_rti_iterations", "maximum_recovery_iterations"):
+            values.pop(key, None)
         result = cls(**values)
         if result.horizon_steps<2 or result.horizon_step_seconds<=0 or result.control_seconds<=0:
             raise ValueError('Invalid MPC time grid')

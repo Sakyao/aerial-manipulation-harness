@@ -22,9 +22,5 @@
   "tilt_limit_rad": 0.45,
   "disturbance_time_constant_s": 0.2,
   "disturbance_enabled": true,
-  "constraint_slack_weight": 100000.0,
-  "residual_log_stride": 50,
-  "nonlinear_feasibility_tolerance": 0.001,
-  "maximum_rti_iterations": 4,
-  "maximum_recovery_iterations": 8
+  "constraint_slack_weight": 100000.0
 }

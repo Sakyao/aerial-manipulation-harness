@@ -45,33 +45,10 @@ class Gpd:
             foreground = (x0 <= cols) & (cols <= x1) & (y0 <= rows) & (rows <= y1)
         else:
             foreground = seen.mask[rows, cols]
-        context.diagnostics.update(operation_point_mode="direct_grasp_pose",
-                                   scene_points=len(points), target_depth_samples=int(np.count_nonzero(foreground)))
-        if not np.any(foreground):
-            raise ToolUnavailable("no_target_depth")
+        foreground = require_target_depth(points, foreground, context)
         started = monotonic()
-        raw = self.detect(points, points[foreground])
-        context.diagnostics.update(candidate_count=len(raw), candidate_generation_wall_s=monotonic() - started)
-        for rank, grasp in enumerate(sorted(raw, key=lambda entry: entry[12], reverse=True), start=1):
-            if not np.isfinite(grasp).all():
-                continue
-            frame = grasp[3:12].reshape(3, 3)
-            if not np.allclose(frame.T @ frame, np.eye(3), atol=0.02) or np.linalg.det(frame) <= 0:
-                continue
-            if context.gripper.closed_width <= grasp[13] <= context.gripper.open_width:
-                steps = self._steps(grasp[:3], frame, view, context)
-                context.diagnostics["selected_grasp"] = {
-                    "detector_rank": rank,
-                    "score": float(grasp[12]),
-                    "predicted_width_m": float(grasp[13]),
-                    "camera": landmark.camera,
-                    "tip_camera_m": grasp[:3].tolist(),
-                    "rotation_camera": frame.tolist(),
-                    "ee_goal_local": steps[-1].goal.tolist(),
-                }
-                context.diagnostics["preclose_waypoints"] = len(steps) - 1
-                return steps
-        raise ToolUnavailable("no_compatible_gpd_grasp")
+        raw = self.detect(points, foreground)
+        return plan_ranked_grasps(raw, view, context, landmark.camera, "gpd", monotonic() - started)
 
     def detect(self, points, samples):
         with TemporaryDirectory(prefix="ambench-gpd-", dir=self.trace_dir) as temporary:
@@ -101,22 +78,56 @@ class Gpd:
                 return np.empty((0, 14))
             return np.loadtxt(candidates, delimiter=",", ndmin=2)
 
-    @staticmethod
-    def _steps(tip, frame, view, context):
-        rotation = Rotation.from_matrix(view.optical_to_local @ frame)
-        position = view.origin + view.optical_to_local @ tip - rotation.apply(context.gripper.tip_offset)
-        quat = np.roll(rotation.as_quat(), 1)
-        forward = rotation.apply([1., 0., 0.])
-        pregrasp = position - 0.065 * forward
-        steps = []
-        if np.linalg.norm(context.observation.pose[:3] - pregrasp) > 0.27:
-            steps.append(Step(np.r_[pregrasp - 0.175 * forward, quat, 1.], 0.48, tolerance=0.045))
-        steps.extend((
-            Step(np.r_[pregrasp, quat, 1.], 0.25),
-            Step(np.r_[position, quat, 1.], 0.13, tolerance=0.016),
-            Step(np.r_[position, quat, -1.], 0.13, tolerance=0.022, hold_seconds=0.38),
-        ))
-        return steps
+
+def require_target_depth(scene_points, foreground, context):
+    target_points = scene_points[foreground]
+    context.diagnostics.update(operation_point_mode="direct_grasp_pose",
+                               scene_points=len(scene_points), target_depth_samples=len(target_points))
+    if not len(target_points):
+        raise ToolUnavailable("no_target_depth")
+    return target_points
+
+
+def plan_ranked_grasps(raw, view, context, camera, backend, elapsed):
+    """Apply the same score ordering, gripper check and motion to each pose backend."""
+    context.diagnostics.update(candidate_count=len(raw), candidate_generation_wall_s=elapsed)
+    for rank, grasp in enumerate(sorted(raw, key=lambda entry: entry[12], reverse=True), start=1):
+        if not np.isfinite(grasp).all():
+            continue
+        frame = grasp[3:12].reshape(3, 3)
+        if not np.allclose(frame.T @ frame, np.eye(3), atol=0.02) or np.linalg.det(frame) <= 0:
+            continue
+        if context.gripper.closed_width <= grasp[13] <= context.gripper.open_width:
+            steps = grasp_steps(grasp[:3], frame, view, context)
+            context.diagnostics["selected_grasp"] = {
+                "detector_rank": rank,
+                "score": float(grasp[12]),
+                "predicted_width_m": float(grasp[13]),
+                "camera": camera,
+                "tip_camera_m": grasp[:3].tolist(),
+                "rotation_camera": frame.tolist(),
+                "ee_goal_local": steps[-1].goal.tolist(),
+            }
+            context.diagnostics["preclose_waypoints"] = len(steps) - 1
+            return steps
+    raise ToolUnavailable(f"no_compatible_{backend}_grasp")
+
+
+def grasp_steps(tip, frame, view, context):
+    rotation = Rotation.from_matrix(view.optical_to_local @ frame)
+    position = view.origin + view.optical_to_local @ tip - rotation.apply(context.gripper.tip_offset)
+    quat = np.roll(rotation.as_quat(), 1)
+    forward = rotation.apply([1., 0., 0.])
+    pregrasp = position - 0.065 * forward
+    steps = []
+    if np.linalg.norm(context.observation.pose[:3] - pregrasp) > 0.27:
+        steps.append(Step(np.r_[pregrasp - 0.175 * forward, quat, 1.], 0.48, tolerance=0.045))
+    steps.extend((
+        Step(np.r_[pregrasp, quat, 1.], 0.25),
+        Step(np.r_[position, quat, 1.], 0.13, tolerance=0.016),
+        Step(np.r_[position, quat, -1.], 0.13, tolerance=0.022, hold_seconds=0.38),
+    ))
+    return steps
 
 
 def _pcd_header(size):

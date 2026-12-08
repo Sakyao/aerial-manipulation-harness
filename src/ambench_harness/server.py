@@ -13,6 +13,7 @@ from PIL import Image
 from ambench_learn.policies.vlm_tools.server import _decode
 
 from .qwen import load_model
+from .tools.search import VIEWPOINT_SYSTEM
 
 
 _WORKFLOW_SYSTEM = '''Select a reusable skill for context.instruction using the
@@ -23,7 +24,8 @@ unsupported if no listed skill fits. Return one JSON object with tool and args.
 
 
 def choose(model, image, context):
-    answer, _ = model._ask(image, _WORKFLOW_SYSTEM + "\ncontext=" + json.dumps(context, ensure_ascii=False), tokens=192)
+    system = VIEWPOINT_SYSTEM if context.get("purpose") == "search_viewpoint" else _WORKFLOW_SYSTEM
+    answer, _ = model._ask(image, system + "\ncontext=" + json.dumps(context, ensure_ascii=False), tokens=192)
     call = _decode(answer)
     if not isinstance(call, dict) or not isinstance(call.get("args"), dict):
         return {"call": None}

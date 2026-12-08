@@ -19,13 +19,19 @@ class StageReportTest(unittest.TestCase):
             trace = native / "grasp_trace/0001"
             trace.mkdir(parents=True)
             (trace / "grasps.csv").write_text("one\ntwo\n")
-            (run / "manifest.json").write_text(json.dumps({"config": {"methods": {"segmentation": "sam2"}}}))
+            (run / "manifest.json").write_text(json.dumps({"config": {"methods": {"segmentation": "sam2", "search": "vlm_viewpoint"}}}))
             episode = {"task": "Example", "seed": 102, "status": "policy_failed", "success": False,
                        "reason": "motion_unreached", "official_subtasks": {"placed": False}}
             (run / "episodes.jsonl").write_text(json.dumps(episode) + "\n")
             events = [
                 {"kind": "transition", "stage": "select_skill", "skill": "acquire_and_place",
                  "outcome": "ok", "args": {"detach": False}},
+                {"kind": "tool", "tool": "locate", "args": {"name": "object"}, "recovery_enabled": True,
+                 "outcome": "target_or_geometry_unconfirmed", "proposals": {}},
+                {"kind": "tool", "tool": "search", "backend": "vlm_viewpoint", "outcome": "motion_unreached",
+                 "args": {"name": "object", "viewpoint": "right"}},
+                {"kind": "tool", "tool": "search", "backend": "vlm_viewpoint", "outcome": "ok",
+                 "args": {"name": "object", "viewpoint": "left"}},
                 {"kind": "tool", "tool": "locate", "args": {"name": "object"}, "outcome": "ok",
                  "point_m": [1., 2., 3.], "proposals": {"front": {"boxes": [[1, 2, 3, 4]],
                      "visualization": "perception/0001/overlay.png"}}},
@@ -38,6 +44,12 @@ class StageReportTest(unittest.TestCase):
             self.assertIn("motion_unreached", dashboard.read_text())
             parsed = json.loads((run / "stage_results.json").read_text())
             rows = {row["stage"]: row for row in parsed["episodes"][0]["stages"]}
+            self.assertEqual(rows["search_object"]["search_moves"], 2)
+            self.assertEqual(rows["search_object"]["reached_views"], 1)
+            self.assertEqual(rows["recover_object"]["state"], "ok")
+            self.assertEqual(rows["recover_object"]["phase"], "核验与恢复")
+            self.assertEqual(rows["recover_object"]["relocalization_attempts"], 1)
+            self.assertEqual([attempt["box_count"] for attempt in rows["recover_object"]["attempts"]], [0, 1])
             self.assertEqual(rows["detection"]["boxes"], 1)
             self.assertEqual(rows["segmentation"]["state"], "ok")
             self.assertEqual(rows["grasp_candidates"]["candidates"], 2)

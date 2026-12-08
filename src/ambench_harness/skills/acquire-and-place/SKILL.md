@@ -9,4 +9,7 @@ description: >-
 # Acquire and place
 
 Locate, grasp, optionally detach, locate the destination, and place.
-The tool order is declared in workflow.yaml.
+The tool order is declared in workflow.yaml. If object or destination localization
+returns no usable geometry and search is enabled, look from untried wrist
+viewpoints, then localize the same target again in the current episode. Keep
+the current jaw command during each view change.

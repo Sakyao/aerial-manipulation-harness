@@ -71,7 +71,10 @@ def bind_workflow(skill: Skill, args: dict) -> tuple[Stage, ...]:
         if not isinstance(tool, str) or not tool:
             raise ValueError("Each workflow stage must name a tool")
         params = {key: _resolve(value, values) for key, value in _mapping(step.get("args", {}), "stage args").items()}
-        stages.append(Stage(tool, params))
+        recovery = step.get("on_miss")
+        if recovery is not None and (tool != "locate" or recovery != "search"):
+            raise ValueError("Only locate stages can declare on_miss: search")
+        stages.append(Stage(tool, params, recovery))
     if not stages:
         raise ValueError("No workflow stages matched the arguments")
     return tuple(stages)

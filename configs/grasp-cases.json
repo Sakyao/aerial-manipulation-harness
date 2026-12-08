@@ -1,0 +1,12 @@
+{
+  "seed": 42,
+  "variants": 5,
+  "xy_range_m": 0.04,
+  "yaw_range_deg": 25,
+  "targets": [
+    {"task": "manipulation_room__place_the_meat_can_on_the_plate"},
+    {"task": "manipulation_room__place_the_mug_in_the_basket"},
+    {"task": "manipulation_room__place_the_banana_in_the_basket"},
+    {"task": "manipulation_room__place_the_gray_cube_in_the_basket"}
+  ]
+}

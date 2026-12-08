@@ -9,6 +9,10 @@ from statistics import median
 
 LABELS = {
     "planning": "VLM 任务理解与 Skill 选择",
+    "search_object": "目标换视角",
+    "search_destination": "目的地换视角",
+    "recover_object": "目标重新定位",
+    "recover_destination": "目的地重新定位",
     "detection": "目标检测",
     "segmentation": "目标分割",
     "localization_3d": "RGB-D 三维定位",
@@ -17,7 +21,8 @@ LABELS = {
     "grasp_candidates": "抓姿候选生成",
     "grasp_selection": "抓姿选取",
     "grasp_approach": "抓取接近",
-    "grasp_execution": "抓取执行与夹持",
+    "grasp_execution": "抓取执行",
+    "grip_check": "夹宽核验",
     "extract": "摘取与持物撤离",
     "destination": "目的地定位",
     "destination_detection": "目的地检测",
@@ -30,6 +35,17 @@ LABELS = {
     "push_along": "沿导轨推动",
     "official": "基准整任务判分",
 }
+PHASES = {
+    "搜索与换视角": ("search_object", "search_destination"),
+    "识别、分割与三维定位": ("detection", "segmentation", "localization_3d", "guide", "destination",
+                           "destination_detection", "destination_segmentation", "destination_localization_3d"),
+    "导航、抵近与对齐": ("grasp_approach", "post_release_retreat"),
+    "抓取或接触操作": ("operation_points", "operation_point_selection", "grasp_candidates",
+                       "grasp_selection", "grasp_execution", "extract", "place", "contact", "push_along"),
+    "核验与恢复": ("recover_object", "recover_destination", "grip_check"),
+}
+PHASE_LABELS = {stage: phase for phase, stages in PHASES.items() for stage in stages}
+
 STATUS = {
     "ok": "产出或完成",
     "failed": "失败",
@@ -197,6 +213,40 @@ def _retreat_row(event, detach, *, stage="extract"):
     return result
 
 
+def _search_rows(events, name, method, localization):
+    if not method or method == "none":
+        return [row(f"search_{name}", "not_applicable"), row(f"recover_{name}", "not_applicable")]
+    locates = [event for event in events if event.get("kind") == "tool" and event.get("tool") == "locate"
+               and event["args"].get("name") == name]
+    search = [event for event in events if event.get("kind") == "tool" and event.get("tool") == "search"
+              and event["args"].get("name") == name]
+    if not search and not any(e.get("recovery_enabled") for e in locates):
+        state = "not_applicable" if localization else "not_reached"
+        return [row(f"search_{name}", state), row(f"recover_{name}", state)]
+    moves = [e for e in search if e["args"].get("viewpoint")]
+    reached = sum(e["outcome"] == "ok" for e in moves)
+    recovered = localization is not None and localization["outcome"] == "ok"
+    outcome = search[-1]["outcome"] if search else "episode_ended"
+    move_state = "ok" if reached else "unknown" if outcome == "episode_ended" else "failed"
+    recovery_state = "ok" if recovered else "failed" if outcome in ("search_exhausted", "search_unavailable") else "unknown"
+    history = [{"viewpoint": e["args"]["viewpoint"], "outcome": e["outcome"],
+                "selector": e.get("diagnostics", {}).get("selector"), "sim_s": e.get("sim_seconds"),
+                "angle_rad": e.get("angle_rad")} for e in moves]
+    return [
+        row(f"search_{name}", move_state, backend=method, search_moves=len(moves), reached_views=reached,
+            outcome=outcome, wall_s=sum(e.get("duration_s", 0.) for e in search) if search else None,
+            viewpoints=history),
+        row(f"recover_{name}", recovery_state, relocalization_attempts=max(0, len(locates) - 1),
+            initial_locate_outcome=locates[0]["outcome"] if locates else None,
+            attempts=[{"outcome": e["outcome"], "sim_s": e.get("sim_seconds"),
+                       "wall_s": e.get("duration_s"),
+                       "box_count": sum(len(p.get("boxes", [])) for p in e.get("proposals", {}).values())}
+                      for e in locates],
+            sim_s=localization.get("sim_seconds") if recovered else None,
+            evidence="检测与三维定位产出有效候选" if recovered else None),
+    ]
+
+
 def _per_episode(run_dir, episode, events, methods, *, air_vla):
     native = run_dir / "episodes" / episode["task"] / str(episode["seed"]) / "native"
     plan = next((e for e in events if e.get("kind") == "transition" and e.get("stage") == "select_skill"), None)
@@ -215,11 +265,18 @@ def _per_episode(run_dir, episode, events, methods, *, air_vla):
     if skill:
         stages.extend(_visual_rows(run_dir, native, tools.get(("locate", "object")), methods.get("segmentation")))
     if skill == "acquire_and_place":
+        stages.extend(_search_rows(events, "object", methods.get("search"), tools.get(("locate", "object"))))
         grasp = tools.get(("grasp", None))
-        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp_pose") == "gpd"))
+        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp_pose") in ("gpd", "ggcnn", "geometry")))
         stages.extend(_grasp_rows(run_dir, native, grasp))
+        grip = row("grip_check", "not_reached")
+        if grasp and grasp.get("jaw_width_m") is not None:
+            grip = _event_row("grip_check", grasp)
+            grip.update(jaw_width_m=grasp["jaw_width_m"], wall_s=None)
+        stages.append(grip)
         stages.append(_retreat_row(tools.get(("extract", None)), args.get("detach") is True))
         destination = tools.get(("locate", "destination"))
+        stages.extend(_search_rows(events, "destination", methods.get("search"), destination))
         stages.extend({**stage, "stage": f"destination_{stage['stage']}"}
                       for stage in _visual_rows(run_dir, native, destination, methods.get("segmentation")))
         stages.extend((_event_row("destination", destination),
@@ -239,6 +296,8 @@ def _per_episode(run_dir, episode, events, methods, *, air_vla):
     official_state = "unknown" if episode["status"] == "infra_error" else "ok" if episode["success"] else "failed"
     stages.append(row("official", official_state, outcome=episode.get("reason"),
                       subtasks=episode.get("official_subtasks", {})))
+    for item in stages:
+        item["phase"] = PHASE_LABELS.get(item["stage"])
     return {"task": episode["task"], "seed": episode["seed"], "skill": skill, "policy": policy,
             "benchmark": episode.get("benchmark", "ambench"), "seed_semantics": episode.get("seed_semantics"),
             "status": episode["status"], "stages": stages}
@@ -255,6 +314,13 @@ def _details(item):
         if item.get(key) is not None:
             unit = "m" if key == "error_m" else "s"
             details.append(f"{name} {item[key]:.3f} {unit}")
+    if item.get("search_moves") is not None:
+        details.append(f"到位 {item['reached_views']}/{item['search_moves']} 次")
+        details.extend(f"{view['viewpoint']}（{view['outcome']}）" for view in item["viewpoints"])
+    if item.get("relocalization_attempts") is not None:
+        details.append(f"重新定位 {item['relocalization_attempts']} 次")
+    if item.get("jaw_width_m") is not None:
+        details.append(f"实测夹宽 {1000 * item['jaw_width_m']:.1f} mm")
     if item.get("selected_box") is not None:
         details.append(f"框 `{item['selected_box']}`")
     if item.get("point_m") is not None:
@@ -293,17 +359,21 @@ def write_stage_report(run_dir):
                for e in episodes]
     benchmark = "AIR-VLA" if air_vla else "AM-Bench"
     lines = [f"# {benchmark} 分阶段评测", "",
-             "模块的产出与官方任务判分分别记录。检测框、掩码和抓姿产出只说明工具有输出。"
-             "目标身份、分割质量和抓姿质量需参照标注或执行结果。", "",
-             "| 阶段 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
-             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "五个主阶段用于汇总工具执行证据。检测框、掩码和抓姿产出记录工具输出。"
+             "目标身份、分割质量和抓姿质量需参照标注或执行结果。整任务结果采用基准判分。", "",
+             "取放搜索以首次定位失败为触发条件。视角到位和获得三维候选分别记录。"
+             "候选是否对应正确目标需要独立核验。", "",
+             "| 主阶段 | 指标 | 产出或完成 | 失败 | 未到达 | 流程未启用 | 证据不足 | 耗时 P50（秒） |",
+             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     resources = config.get("resources")
     if resources:
         cameras = "、".join(resources["rgb_cameras"]) if resources["rgb_cameras"] else "由检查点决定"
         source = {"sensor": "仿真传感器", "estimated": "RGB 估计", "none": "无"}[resources["depth_source"]]
         lines[2:2] = [f"策略相机 **{cameras}**，深度来源 **{source}**。权重和工具资源见 `manifest.json`。", ""]
     summaries = []
-    for stage, label in LABELS.items():
+    ordered_stages = ["planning", *(stage for group in PHASES.values() for stage in group), "official"]
+    for stage in ordered_stages:
+        label = LABELS[stage]
         records = [r for episode in results for r in episode["stages"] if r["stage"] == stage]
         if not records:
             continue
@@ -311,8 +381,8 @@ def write_stage_report(run_dir):
         durations = [r["wall_s"] for r in records if r.get("wall_s") is not None]
         p50 = median(durations) if durations else None
         cells = " | ".join(str(counts[state]) for state in STATUS)
-        lines.append(f"| {label} | {cells} | {f'{p50:.3f}' if p50 is not None else '—'} |")
-        summaries.append({"stage": stage, "counts": {state: counts[state] for state in STATUS}, "wall_p50_s": p50})
+        lines.append(f"| {PHASE_LABELS.get(stage, '—')} | {label} | {cells} | {f'{p50:.3f}' if p50 is not None else '—'} |")
+        summaries.append({"stage": stage, "phase": PHASE_LABELS.get(stage), "counts": {state: counts[state] for state in STATUS}, "wall_p50_s": p50})
     if not results:
         lines.extend(("", "当前目录还没有已运行回合。"))
     for episode in results:

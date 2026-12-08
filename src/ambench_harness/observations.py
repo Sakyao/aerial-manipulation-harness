@@ -3,15 +3,21 @@
 from pathlib import Path
 import os
 
+from .baselines import DROID_ACTIONS
+
 CAMERAS = ("wrist", "front")
 DEPTH_SOURCES = ("none", "sensor", "estimated")
 AIR_VLA_ORIGINAL_CAMERAS = ("cam_high", "cam_low", "cam_left_wrist", "cam_right_wrist")
 CAMERA_FIELDS = {"wrist": "ee_camera", "front": "base_camera"}
 
 METHOD_INPUTS = {
+    "coverage": ["wrist_camera_calibration", "end_effector_pose"],
+    "vlm_viewpoint": ["wrist_rgb", "wrist_camera_calibration", "end_effector_pose", "target_text", "vlm"],
     "grounding_dino": ["rgb", "target_text"],
     "sam2": ["rgb", "box_prompt"],
     "gpd": ["metric_point_cloud", "parallel_jaw_geometry"],
+    "ggcnn": ["metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
+    "geometry": ["metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
     "native": ["robot_state", "task_geometry"],
     "none": [],
 }
@@ -49,6 +55,10 @@ def resolve_observations(config, root, *, cameras=None, depth_source=None, depth
         raise ValueError(f"{policy} on {config['platform']} supports only the wrist camera")
     if wrist_required and "wrist" not in selected:
         raise ValueError(f"{policy} requires the wrist camera")
+    if config.get("policy_options", {}).get("action_semantics") == DROID_ACTIONS and set(selected) != set(CAMERAS):
+        raise ValueError("DROID inference requires both front and wrist RGB cameras")
+    if policy == "harness" and config.get("methods", {}).get("search", "none") != "none" and "wrist" not in selected:
+        raise ValueError("Active search requires the wrist camera")
     default_depth = ("estimated" if wrist_only else "sensor") if policy == "harness" else "none"
     source = depth_source if depth_source is not None else supplied.get("depth_source", default_depth)
     if source not in DEPTH_SOURCES:
@@ -85,6 +95,8 @@ def observation_resources(config):
     if policy != "harness":
         options = config["policy_options"]
         resources["policy_artifacts"] = {key: options[key] for key in ("checkpoint", "id", "url") if key in options}
+        if options.get("action_semantics"):
+            resources["policy_action_semantics"] = options["action_semantics"]
         return resources
 
     resources["vlm_model"] = config["vlm"].get("model")

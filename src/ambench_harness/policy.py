@@ -1,4 +1,4 @@
-"""Run a single VLM-selected skill with fail-fast tool execution."""
+"""Run a single VLM-selected skill with measured motion and bounded localization recovery."""
 
 from collections import deque
 from dataclasses import dataclass, field
@@ -10,8 +10,10 @@ from ambench_learn.policies.vlm_tools.skills import motion_action, orientation_e
 
 from .images import encode_jpeg
 from .skills import SKILL_DESCRIPTIONS, bind_skill
+from .skills.contracts import Stage
 from .tools import ToolContext, ToolUnavailable
 from .tools.locate import locate
+from .tools.search import ViewpointSearch
 from .vlm import VlmError
 
 
@@ -26,6 +28,7 @@ class Motion:
     prepared: float
     diagnostics: dict
     planned_waypoints: list
+    recovery_stage: Stage | None = None
     withdrawal_samples: list = field(default_factory=list)
     elapsed: float = 0.
     settled: float = 0.
@@ -52,6 +55,7 @@ class HarnessPolicy:
         self.target_observations = {}
         self.holding = False
         self.motion = None
+        self.search = None
         self.events = []
         self.failure = None
         self.finished = False
@@ -76,7 +80,7 @@ class HarnessPolicy:
             views = views()
         if stage.tool == "locate":
             if views or self.tick >= 20:
-                self._locate(stage, views, started)
+                self._locate(stage, observation, views, started)
             return self.command
 
         method_stage = "grasp_pose" if stage.tool == "grasp" else stage.tool
@@ -96,19 +100,77 @@ class HarnessPolicy:
         self._begin_step()
         return self.command
 
-    def _locate(self, stage, views, started):
+    def _locate(self, stage, observation, views, started):
         backend = self.methods["detection"]
         selected, proposals = locate(self.registry, stage.args, views, backend, self.methods["segmentation"], self.trace)
         if selected is None:
-            self.failure = "target_or_geometry_unconfirmed"
-            self._record(stage, backend, self.failure, started, proposals=proposals)
+            miss = "target_or_geometry_unconfirmed"
+            can_search = (
+                stage.recovery == "search" and self.methods.get("search", "none") != "none"
+                and "wrist" in views and any("error" not in source for source in proposals.values())
+            )
+            self._record(stage, backend, miss, started, proposals=proposals, recovery_enabled=can_search)
+            if can_search:
+                self._search_viewpoint(stage, observation, views)
+            else:
+                self.failure = miss
             return
+        self.search = None
         name = stage.args["name"]
         self.landmarks[name] = selected.landmark
         self.target_observations[name] = selected.observation
         self._record(stage, backend, "ok", started, proposals=proposals, camera=selected.landmark.camera,
                      box=list(selected.landmark.box), point_m=selected.landmark.point.tolist())
         self.index += 1
+
+    def _search_viewpoint(self, stage, observation, views):
+        started = monotonic()
+        backend = self.methods["search"]
+        search_stage = Stage("search", stage.args.copy())
+        wrist = views["wrist"]
+        try:
+            if self.search is None:
+                self.search = ViewpointSearch.begin(observation.pose, wrist, use_vlm=backend == "vlm_viewpoint")
+            search = self.search
+            remaining = search.remaining()
+            if not remaining:
+                self.failure = "search_exhausted"
+                self._record(search_stage, backend, self.failure, started, attempted=dict(search.attempts))
+                return
+            direction, selector = search.coverage_choice(), "coverage"
+            if backend == "vlm_viewpoint":
+                choice = self._choose_search_viewpoint(search, stage.args["target"], remaining, wrist)
+                if choice in remaining:
+                    direction, selector = choice, "vlm"
+                else:
+                    selector = "coverage_fallback"
+            search_stage.args["viewpoint"] = direction
+            search.attempts[direction] = "requested"
+            goal = search.goal(direction, float(self.command[-1]))
+            context = ToolContext(observation, self.landmarks, views, self.gripper,
+                                  float(self.command[-1]), self.holding, self.target_observations)
+            steps = self.registry.plan("search", backend, {**search_stage.args, "goal": goal}, context)
+        except ToolUnavailable as error:
+            self.failure = "search_unavailable"
+            self._record(search_stage, backend, self.failure, started, detail=str(error))
+            return
+        self.motion = Motion(backend, deque(steps), started, monotonic(),
+                             {"selector": selector, "camera": "wrist", "prior_viewpoint": search.last_reached},
+                             [step.goal.tolist() for step in steps], recovery_stage=search_stage)
+        self._begin_step()
+
+    def _choose_search_viewpoint(self, search, target, options, wrist):
+        started = monotonic()
+        payload = {"instruction": self.instruction, "target": target, "last_reached": search.last_reached,
+                   "attempts": dict(search.attempts),
+                   "tools": {**options, "uncertain": "No defensible visual clue. Use coverage."}}
+        try:
+            call, event = self.client.decide(payload, {"wrist": search.decision_image(wrist)}, "search_viewpoint")
+        except VlmError as error:
+            call, event = {}, error.event
+        self.events.append({**event, "kind": "vlm", "stage": "search_viewpoint",
+                            "blocked_start_s": started - self.started, "blocked_end_s": monotonic() - self.started})
+        return call.get("tool")
 
     def _select_skill(self):
         started = monotonic()
@@ -153,19 +215,24 @@ class HarnessPolicy:
         self.command = motion_action(self.command, step.goal, step.speed * self.dt, 1.5 * self.dt)
         error = np.linalg.norm(observation.pose[:3] - step.goal[:3])
         angle = orientation_error(observation.pose[3:7], step.goal[3:7])
-        reached = np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= 0.20
+        angle_tolerance = 0.08 if motion.recovery_stage else 0.20
+        reached = np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= angle_tolerance
         motion.settled = motion.settled + self.dt if reached else 0.
         motion.elapsed += self.dt
         if not reached or motion.settled < step.hold_seconds:
             if motion.elapsed > motion.deadline:
-                self.failure = "motion_unreached"
+                if not motion.recovery_stage:
+                    self.failure = "motion_unreached"
                 self.command = observation.pose.copy()
                 self.command[-1] = previous_jaw
-                self._end_motion(self.failure, error_m=float(error), angle_rad=float(angle))
+                self._end_motion("motion_unreached", error_m=float(error), angle_rad=float(angle))
             return
         motion.steps.popleft()
         if motion.steps:
             self._begin_step()
+            return
+        if motion.recovery_stage:
+            self._end_motion("ok", error_m=float(error), angle_rad=float(angle))
             return
         if stage.tool in ("grasp", "extract"):
             width = observation.jaw_width
@@ -198,7 +265,13 @@ class HarnessPolicy:
                 "sim_duration_s": motion.withdrawal_samples[-1]["sim_s"] - motion.withdrawal_samples[0]["sim_s"],
                 "goal_reached": not motion.steps,
             }
-        self._record(self.stages[self.index], motion.backend, outcome, motion.started, motion.prepared,
+        stage = motion.recovery_stage or self.stages[self.index]
+        if motion.recovery_stage:
+            direction = stage.args["viewpoint"]
+            self.search.attempts[direction] = outcome
+            if outcome == "ok":
+                self.search.last_reached = direction
+        self._record(stage, motion.backend, outcome, motion.started, motion.prepared,
                      diagnostics=motion.diagnostics, planned_waypoints=motion.planned_waypoints,
                      completed_waypoints=len(motion.planned_waypoints) - len(motion.steps), **detail)
 

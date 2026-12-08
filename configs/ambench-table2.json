@@ -25,6 +25,10 @@
       "model": "facebook/sam2.1-hiera-tiny",
       "local_model": "../../../models/ambench/sam2.1-hiera-tiny"
     },
+    "ggcnn": {
+      "cwd": "../external/ggcnn",
+      "checkpoint": "../external/ggcnn/ggcnn_weights_cornell/ggcnn_epoch_23_cornell_statedict.pt"
+    },
     "gpd": {
       "executable": "../external/gpd-build/ambench-gpd",
       "config": "../external/gpd/cfg/eigen_params.cfg",

@@ -73,7 +73,7 @@ def scene_config(root, args, report, task):
     return cfg
 
 
-def run(root, args, task, report):
+def run(root, args, task, report, *, grasp_trial=None):
     import torch
     from isaaclab.app import launch_simulation
     from isaaclab.sim import SimulationCfg, SimulationContext
@@ -103,7 +103,11 @@ def run(root, args, task, report):
         stage = omni.usd.get_context().get_stage()
         world = UsdGeom.Xform.Define(stage, '/World')
         world.GetPrim().GetReferences().AddReference(str(root/'amg_generated'/f'{args.scene}.usda'), '/World')
+        if grasp_trial is not None:
+            task = grasp_trial.start_task(task, report)
         cfg = scene_config(root, args, report, task)
+        if grasp_trial is not None:
+            grasp_trial.prepare(stage, cfg, task)
         video_camera_info=None
         if args.video and args.video_camera=='perspective':
             from .recording import copy_scene_perspective
@@ -213,7 +217,6 @@ def run(root, args, task, report):
         reason = 'time_limit'
         legacy_scoring_first_step = None
         final_mpc_status = None
-        # Original object states are left to PhysX; no reset pose writes, no grasp joints.
         with (output/'trace.jsonl').open('w', buffering=1) as trace:
             try:
                 for k in range(args.steps if args.steps is not None else round(args.duration / physics_dt)):
@@ -246,6 +249,15 @@ def run(root, args, task, report):
                         if expert:
                             command = (expert.advance(t,ee,io.getGripperPosition(),tool_quaternion=measured_quat)
                                        if native and hasattr(expert,'reference') else expert.advance(t,ee,io.getGripperPosition()))
+                        elif grasp_trial is not None:
+                            observation = (sensor_observation(io,cameras,task['cmd'],t)
+                                           if grasp_trial.initial is None and t >= .19
+                                           else {'time_s': t, 'robot': {'gripper_finger_m': io.getGripperPosition()}})
+                            command = action8(grasp_trial.update(
+                                observation, cameras, pose, command, measured_ee, measured_quat))
+                            if grasp_trial.done:
+                                reason = grasp_trial.outcome
+                                break
                         elif policy and k % (decimation*max(1,round(.1/control_dt))) == 0:
                             command = action8(policy(sensor_observation(io,cameras,task['cmd'],t)))
                         if expert and getattr(pipeline,'uses_expert_posture',True) and hasattr(expert,'arm_preference'):
@@ -295,7 +307,7 @@ def run(root, args, task, report):
                             print(f"[whole-body-mpc] t={t:.1f}s phase={row.get('expert_phase','policy')} "
                                   f"position_error={row['action_position_error_m']:.4f}m "
                                   f"solve={row['mpc_solve_time_s']*1000:.1f}ms status={final_mpc_status}",flush=True)
-                        if judged['success']:
+                        if grasp_trial is None and judged['success']:
                             reason = 'task_success';break
                         if expert and expert.completed and expert.failure:
                             reason = expert.failure;break
@@ -339,6 +351,8 @@ def run(root, args, task, report):
                        initial_base=cfg.robot.init_state.pos, initial_actual_base=initial_actual_base.tolist(),
                        hardware_calibration='Source quad geometry and explicit simulation presets; not measured calibration' if native else 'existing AMG placeholder rotor geometry; not measured calibration')
         summary['physical_verification'] = judge.report()
+        if grasp_trial is not None:
+            summary['grasp_trial'] = grasp_trial.report(reason)
         if expert:
             summary['expert_diagnostics'] = expert.task_verification()
         if video:

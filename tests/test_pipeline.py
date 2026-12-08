@@ -6,7 +6,9 @@ import numpy as np
 
 from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
+from ambench_harness.airvla_ee_policy import AirVlaDroidPolicy
 from ambench_harness.airvla_policy import AirVlaPolicy, _rotation
+from ambench_harness.backends.depth_grasp import DepthGrasp
 from ambench_harness.backends.grasp import Gpd
 from ambench_harness.policy import HarnessPolicy
 from ambench_harness.skills import bind_skill
@@ -38,6 +40,66 @@ class CleanPipelineTest(unittest.TestCase):
         self.assertEqual([stage.tool for stage in ordinary], ["locate", "grasp", "locate", "place"])
         self.assertEqual([stage.tool for stage in detach], ["locate", "grasp", "extract", "locate", "place"])
 
+    def test_active_search_changes_direction_and_uses_fresh_frame_in_same_episode(self):
+        registry = make_builtin_registry()
+        observations = []
+        def detect(view, camera, target):
+            observations.append((camera, target, int(view.rgb[0, 0, 0])))
+            return [[8, 8, 24, 24]] if view.rgb[0, 0, 0] == 2 else []
+        registry.register_grounding_backend("test", "Annotated synthetic wrist frames", detect)
+
+        class SearchPlanner(Planner):
+            def decide(self, context, images, purpose):
+                if purpose == "search_viewpoint":
+                    self.calls.append((context, images))
+                    # An invalid attempt to revisit the first viewpoint falls back to coverage.
+                    return {"tool": "right", "args": {}}, {"outcome": "ok"}
+                return super().decide(context, images, purpose)
+
+        planner = SearchPlanner()
+        methods = {"detection": "test", "segmentation": "none", "search": "vlm_viewpoint"}
+        policy = HarnessPolicy(planner, registry, methods, "Find the blue part", self.gripper,
+                               self.initial, 0.05, monotonic())
+        def live_views():
+            reached = sum(e.get("tool") == "search" and e["outcome"] == "ok" for e in policy.events)
+            rgb = np.full_like(self.view.rgb, reached)
+            return {"wrist": View(rgb, self.view.depth, self.view.intrinsic, self.view.origin,
+                                  self.view.optical_to_local)}
+        for _ in range(160):
+            policy.action(Observation(policy.command.copy(), 0.1), live_views)
+            if policy.index == 1 or policy.failure:
+                break
+        self.assertIsNone(policy.failure)
+        self.assertEqual(policy.index, 1)
+        self.assertEqual(observations, [("wrist", "blue part", 0), ("wrist", "blue part", 1),
+                                        ("wrist", "blue part", 2)])
+        searches = [e for e in policy.events if e.get("tool") == "search"]
+        self.assertEqual([e["args"]["viewpoint"] for e in searches], ["right", "left"])
+        self.assertEqual([e["diagnostics"]["selector"] for e in searches], ["vlm", "coverage_fallback"])
+        for e in searches:
+            self.assertEqual(e["stage_index"], 0)
+            self.assertEqual(e["planned_waypoints"][0][:3], self.initial[:3].tolist())
+            self.assertEqual(e["planned_waypoints"][0][-1], self.initial[-1])
+        self.assertIsNone(policy.search)
+        self.assertEqual(planner.calls[2][0]["attempts"], {"right": "ok"})
+
+    def test_search_is_bounded_when_viewpoints_cannot_be_reached(self):
+        registry = make_builtin_registry()
+        registry.register_grounding_backend("empty", "No visible target", lambda *args: [])
+        methods = {"detection": "empty", "segmentation": "none", "search": "coverage"}
+        policy = HarnessPolicy(Planner(), registry, methods, "Find the blue part", self.gripper,
+                               self.initial, 0.05, monotonic())
+        for _ in range(300):
+            policy.action(Observation(self.initial, 0.1), {"wrist": self.view})
+            if policy.failure:
+                break
+        self.assertEqual(policy.failure, "search_exhausted")
+        self.assertEqual(policy.index, 0)
+        attempts = [e for e in policy.events if e.get("tool") == "search" and "viewpoint" in e["args"]]
+        self.assertEqual({e["args"]["viewpoint"] for e in attempts}, {"left", "right", "up", "down"})
+        self.assertEqual(len(attempts), 4)
+        self.assertTrue(all(e["outcome"] == "motion_unreached" for e in attempts))
+
     def test_place_matches_native_goals(self):
         landmark = measure(self.view, [8, 8, 24, 24], "front")
         observation = Observation(self.initial.copy(), 0.05)
@@ -66,6 +128,34 @@ class CleanPipelineTest(unittest.TestCase):
         self.assertEqual(context.diagnostics["selected_grasp"]["detector_rank"], 2)
         self.assertEqual(context.diagnostics["selected_grasp"]["ee_goal_local"], steps[-1].goal.tolist())
         self.assertEqual(context.diagnostics["preclose_waypoints"], len(steps) - 1)
+
+    def test_geometry_uses_target_mask_and_shared_grasp_motion(self):
+        landmark = measure(self.view, [8, 8, 24, 24], "front")
+        mask = np.zeros_like(self.view.depth, dtype=bool)
+        mask[10:22, 13:18] = True
+        context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
+                              1., False, {"object": TargetObservation(self.view, mask)})
+        steps = DepthGrasp("geometry", {}, "cpu").plan({"target": "object"}, context)
+        grasp = context.diagnostics["selected_grasp"]
+        self.assertLess(grasp["predicted_width_m"], 0.06)
+        self.assertEqual(context.diagnostics["target_depth_samples"], mask.sum())
+        self.assertEqual(steps[-2].goal[-1], 1.)
+        self.assertEqual(steps[-1].goal[-1], -1.)
+
+    def test_droid_joint_action_is_converted_via_fk(self):
+        class Kinematics:
+            lower = np.full(7, -.1)
+            upper = np.full(7, .1)
+
+            def forwardKinematics(self, position, quaternion, joints):
+                np.testing.assert_allclose(joints, [.1, -.1, 0., 0., 0., 0., 0.])
+                return np.asarray(position) + joints[:3], quaternion, None
+
+        policy = AirVlaDroidPolicy(None, "pick up the can", None, Kinematics())
+        robot = {"base_pos": [1., 2., 3.], "base_quat_wxyz": [1., 0., 0., 0.],
+                 "arm_joint_pos": np.zeros(7)}
+        action = np.array([1., -1., 0., 0., 0., 0., 0., .6])
+        np.testing.assert_allclose(policy._command(action, robot), [1.1, 1.9, 3., 1., 0., 0., 0., -1.])
 
     def test_native_extraction_records_trajectory_and_arrival(self):
         registry = make_builtin_registry()

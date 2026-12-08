@@ -136,6 +136,10 @@ class VlmClient:
         if not all(_valid_image(image) for image in images.values()):
             raise self._failure("invalid_image", purpose, started)
         displayed = {view: images[view]} if view is not None else images
+        if purpose == "search_viewpoint":
+            from .tools.search import VIEWPOINT_SYSTEM
+
+            return self._chat(purpose, VIEWPOINT_SYSTEM, context, displayed, check, started)
         return self._chat(
             purpose,
             "Choose one skill from context.tools using the language instruction. "

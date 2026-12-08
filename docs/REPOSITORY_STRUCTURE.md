@@ -111,10 +111,11 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 
 | 阶段 | 支持的设置 |
 | --- | --- |
+| 搜索与换视角 | `--method search=none`、`--method search=coverage` 或 `--method search=vlm_viewpoint` |
 | 检测 | `--method detection=grounding_dino` |
 | 分割 | `--method segmentation=sam2` 或 `segmentation=none` |
 | 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |
-| 抓姿 | `--method grasp_pose=gpd` |
+| 抓姿 | `--method grasp_pose=gpd`、`grasp_pose=geometry`、`grasp_pose=ggcnn` |
 | 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
 
 JSON 的 `methods` 与命令行使用相同的阶段名。Skill 的 `locate` 步骤会执行
@@ -123,6 +124,10 @@ JSON 的 `methods` 与命令行使用相同的阶段名。Skill 的 `locate` 步
 `segmentation=none` 是检测框加深度的消融。AnyGrasp、主动搜索、建图和导航
 目前未注册为此入口的内置可选方法。存在于 AMG 源码的模块和接入评测入口的
 工具是两个层次。
+
+GPD、几何法和 GG-CNN 共用抓姿选取和末端动作。几何法和 GG-CNN 从目标深度图
+给出沿相机视轴接近的平面抓姿。GG-CNN 使用作者的 Cornell 深度权重，路径由预设
+的 `backends.ggcnn` 提供。GPD 可生成其他接近方向的候选。
 
 ### `scripts/evaluate.sh` 的公开参数
 
@@ -140,6 +145,7 @@ JSON 的 `methods` 与命令行使用相同的阶段名。Skill 的 `locate` 步
 | `--method TOOL=BACKEND` | 设置 Harness 工具的方法，可重复传。 |
 | `--model CHECKPOINT_NAME`、`--vlm-gpu INDEX` | 给 Harness 启动本地 Qwen，可给模型指定独立 GPU。 |
 | `--checkpoint PATH`、`--policy-url WS_URL`、`--policy-id ID` | 指定学习策略的权重或服务，`policy-id` 用来记录服务身份。 |
+| `--policy-action-semantics` | AIR-VLA OpenPI 的服务动作协议，默认 `airvla_ee_absolute`。Panda 零样本 DROID 策略可选 `droid_joint_velocity`。 |
 | `--gpu INDEX` | 仿真使用的物理 GPU 编号。 |
 | `--video` | AM-Bench 一键录像预设，默认 PressButton、seed 101、前视和腕视。AIR-VLA 默认预设使用总览录像。指定各录像相机时用 JSON 的 `video_cameras`。 |
 | `--output-dir DIR` | 指定新输出目录。 |

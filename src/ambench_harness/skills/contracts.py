@@ -5,3 +5,4 @@ from dataclasses import dataclass
 class Stage:
     tool: str
     args: dict
+    recovery: str | None = None
