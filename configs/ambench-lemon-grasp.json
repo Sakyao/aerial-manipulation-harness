@@ -1,0 +1,42 @@
+{
+  "benchmark": "ambench",
+  "platform": "fa_hexa",
+  "controller": "mpc",
+  "tasks": [
+    "LemonHarvesting"
+  ],
+  "disturbance": false,
+  "asset_cache": "/home/sjs/ambench_assets",
+  "observations": {
+    "cameras": [
+      "wrist"
+    ],
+    "depth_source": "sensor"
+  },
+  "video_cameras": [
+    "base_camera",
+    "ee_camera"
+  ],
+  "backends": {
+    "ggcnn": {
+      "cwd": "../external/ggcnn",
+      "checkpoint": "../external/ggcnn/ggcnn_weights_cornell/ggcnn_epoch_23_cornell_statedict.pt"
+    },
+    "grconvnet_v2": {
+      "cwd": "../external/grconvnet-upstream",
+      "checkpoint": "../external/grconvnet-upstream/grconvnet_v2_cornell_state_dict.pt"
+    },
+    "graspgen": {
+      "cwd": "../external/graspgen-upstream",
+      "checkpoint": "../external/graspgen-models/graspgen_franka_panda.yml",
+      "python_path": "../external/graspgen-python",
+      "retarget_panda_tcp": true
+    },
+    "gpd": {
+      "executable": "../external/gpd-build/ambench-gpd",
+      "config": "../external/gpd/cfg/eigen_params.cfg",
+      "cwd": "../external/gpd/cfg",
+      "trace": true
+    }
+  }
+}

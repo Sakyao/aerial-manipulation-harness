@@ -42,14 +42,16 @@ scripts/evaluate.sh
 | [src/ambench_harness/cli.py](../src/ambench_harness/cli.py) | 生成任务计划，启动每个仿真进程，汇总结果。 |
 | [src/ambench_harness/policy.py](../src/ambench_harness/policy.py) | 共享策略。给 VLM 提供 Skill 描述，校验其选择，并推进工作流。 |
 | [src/ambench_harness/skills/](../src/ambench_harness/skills/) | 每个 Skill 有 `SKILL.md` 描述和 `workflow.yaml` 工具流程。目前包括抓取放置、接触操作。 |
-| [src/ambench_harness/tools/](../src/ambench_harness/tools/) | 工具接口、注册和通用动作实现。 |
-| [src/ambench_harness/backends/](../src/ambench_harness/backends/) | Grounding DINO、SAM2、GPD 等方法适配。配置选定的后端可用于固定方法的对照实验。 |
+| [tools/](../src/ambench_harness/tools/) | 工具接口、注册和通用动作。抓姿与感知算法放在下一级 tools/backends/。 |
+| [adapters/](../src/ambench_harness/adapters/) | 将基准观测接到 Harness，并将 OpenPI 输出整理成执行器所需的动作。 |
+| [src/ambench_harness/tools/backends/](../src/ambench_harness/tools/backends/) | Grounding DINO、SAM2、GPD 等方法适配。配置选定的后端可用于固定方法的对照实验。 |
 | [src/ambench_harness/worker.py](../src/ambench_harness/worker.py) | AM-Bench 回合适配，负责场景初始化、传感器读取、末端命令和任务判分。 |
-| [src/ambench_harness/airvla_worker.py](../src/ambench_harness/airvla_worker.py) 与 [airvla_policy.py](../src/ambench_harness/airvla_policy.py) | 把 AIR-VLA 的观测、动作和结果接到共享策略及报表。 |
+| [src/ambench_harness/airvla_worker.py](../src/ambench_harness/airvla_worker.py) 与 [airvla_policy.py](../src/ambench_harness/adapters/airvla_policy.py) | 把 AIR-VLA 的观测、动作和结果接到共享策略及报表。 |
 | [benchmarks/ambench/](../benchmarks/ambench/) | 一份 AM-Bench 任务、环境、原版机器人与控制器源码。 |
 | [benchmarks/air_vla/](../benchmarks/air_vla/) | AIR-VLA 任务列表、仿真入口、控制适配和物理判分。 |
 | [platforms/amg/](../platforms/amg/) | AMG 本体资产、控制源代码及 AM-Bench 注册适配。同名且内容相同的 AMG 模块共用一份。 |
-| [src/ambench_harness/stage_report.py](../src/ambench_harness/stage_report.py) | 按工具事件生成阶段报表。 |
+| [grasp_eval.py](../src/ambench_harness/grasp_eval.py)、[table2.py](../src/ambench_harness/table2.py) | 运行抓取对照及论文表 II 的配对评测。 |
+| [report.py](../src/ambench_harness/report.py)、[stage_report.py](../src/ambench_harness/stage_report.py) | 整理任务结果、耗时、失败原因及各阶段工具事件。 |
 | [integrations/gpd/](../integrations/gpd/) 与 [tests/](../tests/) | GPD 导出器构建代码，以及 Harness 的回归测试。 |
 
 ## 共享框架里的入口和依赖
@@ -60,7 +62,7 @@ scripts/evaluate.sh
 | `cli.py`、`experiment.py` | 实验选项、可用组合和调度 |
 | `observations.py` | 解析策略相机、深度来源，生成依赖清单 |
 | `worker.py`、`airvla_worker.py`、`*_baseline.py` | 每回合启动仿真、调用指定策略、执行动作并返回判分 |
-| `skills/`、`tools/`、`backends/` | 描述任务流程、装配可调用工具及算法后端 |
+| `skills/`、`tools/`、`tools/backends/` | 描述任务流程、装配可调用工具及算法后端 |
 | `report.py`、`stage_report.py`、`table2.py` | 单组与双组评分、阶段和资源记录 |
 
 AM-Bench 与 AIR-VLA 共用工具注册。基准内的原版 AIR-VLA 评测器
@@ -122,7 +124,7 @@ AM-Bench 的 `--env-profile` 保留精确的环境 ID 入口，可用值为
 | --- | --- | --- |
 | `harness` | 两套基准 | 使用 VLM、Skill 和 Tools。用 `--model` 启动本地 Qwen，也可使用配置里的服务。 |
 | `act`、`diffusion_policy` | AM-Bench | 运行 AM-Bench 自带评测器，使用 `--checkpoint`。 |
-| `openpi` | 两套基准 | 使用 `--policy-url` 连接兼容的 π₀ 或 π₀.₅ 等服务。两套基准的动作协议分别适配。 |
+| `openpi` | 两套基准 | 使用 `--policy-url` 连接兼容的 π₀ 或 π₀.₅ 等服务。各基准按固定动作协议接入，AIR-VLA OpenPI 使用 Quad Panda。 |
 | `airvla_vla` | AIR-VLA | 使用 `--policy-url` 接原版 12 维策略及评分路线。 |
 
 Harness 内置方法如下。`--method` 可以重复传入，每次设置一个工具。
@@ -133,7 +135,7 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 | 检测 | `--method detection=grounding_dino` |
 | 分割 | `--method segmentation=sam2` 或 `segmentation=none` |
 | 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |
-| 抓姿 | `--method grasp_pose=gpd`、`grasp_pose=geometry`、`grasp_pose=ggcnn` |
+| 抓姿 | `--method grasp_pose=<方法>`，可选 `geometry`、`gpd`、`ggcnn`、`grconvnet_v2`、`graspgen`。模型和运行依赖由预设提供。 |
 | 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
 
 JSON 的 `methods` 与命令行使用相同的工具设置键。Skill 的 `locate` 步骤会执行
@@ -143,9 +145,10 @@ JSON 的 `methods` 与命令行使用相同的工具设置键。Skill 的 `locat
 `--method search=...` 选择。AnyGrasp、全局建图及全局导航仍待接入这个
 评测入口。
 
-GPD、几何法和 GG-CNN 共用抓姿选取和末端动作。几何法和 GG-CNN 从目标深度图
-给出沿相机视轴接近的平面抓姿。GG-CNN 使用作者的 Cornell 深度权重，路径由预设
-的 `backends.ggcnn` 提供。GPD 可生成其他接近方向的候选。
+五个抓姿方法各有独立入口，共用候选筛选、抵近和闭爪代码。VLA 策略通过各自基准的动作接口接入。
+实现文件、输入和评测方法见 [抓姿后端与依赖](POLICY_EVALUATION.md#抓姿后端与依赖)。
+
+VLA 的 LoRA 训练与服务入口见 [VLA 训练与服务](VLA_TRAINING.md)。
 
 ### `scripts/evaluate.sh` 的公开参数
 
@@ -163,7 +166,6 @@ GPD、几何法和 GG-CNN 共用抓姿选取和末端动作。几何法和 GG-CN
 | `--method TOOL=BACKEND` | 设置 Harness 工具的方法，可重复传。 |
 | `--model CHECKPOINT_NAME`、`--vlm-gpu INDEX` | 给 Harness 启动本地 Qwen，可给模型指定独立 GPU。 |
 | `--checkpoint PATH`、`--policy-url WS_URL`、`--policy-id ID` | 指定学习策略的权重或服务，`policy-id` 用来记录服务身份。 |
-| `--policy-action-semantics` | AIR-VLA OpenPI 的服务动作协议，默认 `airvla_ee_absolute`。Panda 零样本 DROID 策略可选 `droid_joint_velocity`。 |
 | `--gpu INDEX` | 仿真使用的物理 GPU 编号。 |
 | `--video` | AM-Bench 一键录像预设，默认 PressButton、seed 101、前视和腕视。AIR-VLA 默认预设使用总览录像。指定各录像相机时用 JSON 的 `video_cameras`。 |
 | `--output-dir DIR` | 指定新输出目录。 |

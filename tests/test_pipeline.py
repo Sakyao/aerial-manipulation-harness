@@ -7,13 +7,12 @@ import numpy as np
 
 from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
-from ambench_harness.airvla_ee_policy import AirVlaDroidPolicy, AirVlaHybridPolicy
-from ambench_harness.airvla_policy import AirVlaPolicy, _rotation
-from ambench_harness.backends.depth_grasp import DepthGrasp
-from ambench_harness.backends.grasp import Gpd
+from ambench_harness.adapters.airvla_ee_policy import AirVlaHybridPolicy
+from ambench_harness.adapters.airvla_policy import AirVlaPolicy, _rotation
+from ambench_harness.tools.backends.gpd import Gpd
 from ambench_harness.policy import HarnessPolicy
 from ambench_harness.skills import bind_skill
-from ambench_harness.tools import Step, ToolContext, make_builtin_registry
+from ambench_harness.tools import Step, ToolContext, make_builtin_registry, make_episode_registry
 from ambench_harness.tools.contracts import GripperGeometry, Observation, TargetObservation
 
 
@@ -136,27 +135,13 @@ class CleanPipelineTest(unittest.TestCase):
         mask[10:22, 13:18] = True
         context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
                               1., False, {"object": TargetObservation(self.view, mask)})
-        steps = DepthGrasp("geometry", {}, "cpu").plan({"target": "object"}, context)
+        registry = make_episode_registry({"methods": {"grasp_pose": "geometry"}, "device": "cpu"}, None, 0)
+        steps = registry.plan("grasp_pose", "geometry", {"target": "object"}, context)
         grasp = context.diagnostics["selected_grasp"]
         self.assertLess(grasp["predicted_width_m"], 0.06)
         self.assertEqual(context.diagnostics["target_depth_samples"], mask.sum())
         self.assertEqual(steps[-2].goal[-1], 1.)
         self.assertEqual(steps[-1].goal[-1], -1.)
-
-    def test_droid_joint_action_is_converted_via_fk(self):
-        class Kinematics:
-            lower = np.full(7, -.1)
-            upper = np.full(7, .1)
-
-            def forwardKinematics(self, position, quaternion, joints):
-                np.testing.assert_allclose(joints, [.1, -.1, 0., 0., 0., 0., 0.])
-                return np.asarray(position) + joints[:3], quaternion, None
-
-        policy = AirVlaDroidPolicy(None, "pick up the can", None, Kinematics())
-        robot = {"base_pos": [1., 2., 3.], "base_quat_wxyz": [1., 0., 0., 0.],
-                 "arm_joint_pos": np.zeros(7)}
-        action = np.array([1., -1., 0., 0., 0., 0., 0., .6])
-        np.testing.assert_allclose(policy._command(action, robot), [1.1, 1.9, 3., 1., 0., 0., 0., -1.])
 
     def test_hybrid_policy_maps_airvla_training_protocol_to_ee8(self):
         class Kinematics:

@@ -1,7 +1,7 @@
 """Register the native motion tools needed by the skills."""
 from importlib import import_module
 
-from ..backends import register_backends
+from .backends import register_backends
 from . import contact, extract, place, push_along, retreat, search
 from .contracts import Step, ToolContext, ToolUnavailable
 from .registry import ToolRegistry
@@ -18,6 +18,9 @@ def make_episode_registry(config, output, seed):
     """Load only selected backends and validate them for either benchmark."""
     registry = make_builtin_registry()
     options = {name: dict(values) for name, values in config.get("backends", {}).items()}
+    if config["methods"].get("grasp_pose") == "graspgen" and "graspgen" in options:
+        if config.get("platform") != "quad_panda" and not options["graspgen"].get("retarget_panda_tcp"):
+            raise ValueError("The GraspGen Panda checkpoint requires Quad Panda or explicit TCP retargeting")
     if options.get("gpd", {}).get("trace"):
         options["gpd"]["_trace_dir"] = str(output / "grasp_trace")
     register_backends(registry, options, config["methods"], config["device"], seed)

@@ -40,7 +40,6 @@ Usage: ./scripts/evaluate.sh [--config FILE | [--benchmark ambench|air-vla] [--v
                              [--platform NAME] [--controller NAME] [--duration SEC]
                              [--high-level harness|act|diffusion_policy|openpi|airvla_vla]
                              [--checkpoint PATH | --policy-url WS_URL] [--policy-id ID]
-                             [--policy-action-semantics airvla_ee_absolute|droid_joint_velocity|airvla_hybrid_12d]
                              [--env-profile NAME]
                              [--cameras CAMERA ...] [--depth-source none|sensor|estimated]
                              [--depth-model DIR]

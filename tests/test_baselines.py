@@ -21,9 +21,10 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(args[args.index("--seed") + 1], "101")
         self.assertEqual(args[args.index("--port") + 1], "8000")
 
-    def test_airvla_openpi_keeps_the_existing_ee8_worker(self):
-        config = {"benchmark": "air-vla", "platform": "amg", "air_vla": {}}
+    def test_airvla_openpi_selects_the_hybrid_mpc_worker(self):
+        config = {"benchmark": "air-vla", "platform": "quad_panda", "air_vla": {}}
         baselines.resolve(config, Path.cwd(), policy="openpi", url="ws://127.0.0.1:8000")
+        self.assertEqual(config["policy_options"]["action_semantics"], baselines.AIRVLA_HYBRID_ACTIONS)
         self.assertFalse(baselines.uses_native_baseline(config))
         self.assertTrue(baselines.uses_native_baseline({"benchmark": "ambench", "policy": "openpi"}))
 

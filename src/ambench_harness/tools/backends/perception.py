@@ -4,7 +4,7 @@ from functools import cached_property
 
 from PIL import Image
 
-from ..tools.contracts import Detection
+from ..contracts import Detection
 
 
 class GroundingDino:

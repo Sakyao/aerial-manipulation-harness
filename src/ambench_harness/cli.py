@@ -19,7 +19,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
-from .backends import MODULES
+from .tools.backends import BACKENDS
 from .experiment import CONTROLLERS, PLATFORMS, PROFILE_CHOICES, ambench_profile
 from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
 from .report import write_report
@@ -232,9 +232,9 @@ def _load_config(
         raise ValueError("Each method must name a registered backend")
 
     for name, options in config["backends"].items():
-        if name not in MODULES or not isinstance(options, dict):
+        if name not in BACKENDS or not isinstance(options, dict):
             raise ValueError(f"Unknown backend or invalid options for {name}")
-        for key in ("checkpoint", "config", "executable", "cwd", "local_model"):
+        for key in ("checkpoint", "config", "executable", "cwd", "local_model", "python_path"):
             if key in options:
                 if not isinstance(options[key], str) or not options[key].strip():
                     raise ValueError(f"backends.{name}.{key} must be a filesystem path")
@@ -496,7 +496,7 @@ def _evaluate(args: argparse.Namespace) -> int:
                           env_profile=args.env_profile, controller=args.controller, repeats=args.repeats)
     checkpoint = str(args.checkpoint.expanduser().resolve()) if args.checkpoint is not None else None
     baselines.resolve(config, args.config.parent, policy=args.policy, checkpoint=checkpoint,
-                      url=args.policy_url, policy_id=args.policy_id, action_semantics=args.policy_action_semantics,
+                      url=args.policy_url, policy_id=args.policy_id,
                       all_tasks=config["complete_task_selection"])
     if (config["policy"] == "harness" and config["benchmark"] == "ambench"
             and "-BaseJoint-" in config["env_profile"]):
@@ -615,9 +615,6 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--checkpoint", type=Path, help="ACT or Diffusion Policy checkpoint on this host")
     evaluate.add_argument("--policy-url", help="OpenPI or AIR-VLA WebSocket policy service")
     evaluate.add_argument("--policy-id", help="name of the served policy for evaluation metadata")
-    evaluate.add_argument("--policy-action-semantics", choices=(baselines.AIRVLA_EE_ACTIONS, baselines.DROID_ACTIONS,
-                                                                         baselines.AIRVLA_HYBRID_ACTIONS),
-                          help="action interface of an AIR-VLA OpenPI service")
     evaluate.add_argument("--cameras", nargs="+", choices=CAMERAS, help="policy RGB cameras")
     evaluate.add_argument("--depth-source", choices=DEPTH_SOURCES, help="how the policy obtains depth")
     evaluate.add_argument("--depth-model", type=Path, help="local metric monocular depth checkpoint")

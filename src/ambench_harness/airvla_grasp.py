@@ -7,10 +7,12 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
-from ambench_learn.policies.vlm_tools.skills import orientation_error
+from ambench_learn.policies.vlm_tools.skills import motion_action, orientation_error
 from ambench_learn.policies.vlm_tools.vision import Landmark
 
-from .airvla_policy import AirVlaPolicy, _quat, _rotation, _view
+from .adapters.airvla_policy import AirVlaPolicy, _quat, _rotation, _view
+from .adapters.airvla_ee_policy import policy_from_request
+from .adapters.ambench_ee_policy import METHODS as LEMON_VLA_METHODS
 from .tools import ToolContext, ToolUnavailable, make_episode_registry
 from .tools.contracts import Observation, Step, TargetObservation
 
@@ -21,6 +23,14 @@ ROTATION_TOLERANCE_RAD = 0.04
 LIFT_M = 0.10
 HOLD_S = 0.50
 MIN_DEPTH_PIXELS = 30
+ZERO_SHOT = "pi05_zero_shot_airvla"
+FINETUNED = "pi05_airvla_meat"
+DEFAULT_MEAT_CHECKPOINT_ID = "pi05_airvla_meat/29999"
+VLA_METHODS = (ZERO_SHOT, FINETUNED)
+ALL_VLA_METHODS = (*VLA_METHODS, *LEMON_VLA_METHODS)
+POLICY_PERIOD_S = .05
+MEAT_TRAINING_PROMPT = "place the meat can on the plate"
+LEMON_VLA_PROMPT = "Pick the yellow lemon and keep holding it."
 
 
 def instance_mask(ids, labels, target):
@@ -63,24 +73,45 @@ class GraspTrial:
         self.hold_started = None
         self.max_hold = 0.
         self.command = None
+        self.vla = None
+        self.scene_spawn = self.case.get("scene_spawn")
+        self.restore_after_settling = bool(self.scene_spawn and self.scene_spawn.get("restore_after_settling", False))
+        self.next_policy_time = 0. if self.scene_spawn is not None else .19
+        self.approach = self.case.get("approach_profile")
+        self.approach_budget_s = 25. if self.approach is not None else 0.
+        self.approach_goals = None
+        self.approach_settled_since = None
+        self.approach_ready = False
+        self.handoff_s = None
 
     @property
     def done(self):
         return self.outcome is not None
 
+    @property
+    def uses_training_views(self):
+        return self.method in VLA_METHODS
+
     def start_task(self, task, report):
         position = np.asarray(report["objects"][self.target])
         self.object_paths = sorted(report["objects"])
+        spawn = self.scene_spawn if self.scene_spawn is not None else self.approach
+        if spawn is not None:
+            self.nominal_target = position
+            return dict(task, spawn_base_position_m=spawn["spawn_base_xyz_m"],
+                        arm_init_deg=spawn["spawn_arm_deg"], base_yaw_deg=0.)
         # Use a common top-down inspection start around each nominal object.
         # The sampled offset does not move the camera with the object.
-        return dict(task, spawn_tool_position_m=(position + [0., 0., .30]).tolist())
+        tool_offset = self.case.get("tool_offset_m", [0., 0., .30])
+        return dict(task, spawn_tool_position_m=(position + tool_offset).tolist())
 
     def prepare(self, stage, cfg, task):
         from pxr import Gf, UsdGeom, UsdPhysics
 
         camera = getattr(cfg, CAMERA)
-        camera.data_types = [*camera.data_types, SEGMENTATION]
-        camera.colorize_instance_id_segmentation = False
+        if self.scene_spawn is None:
+            camera.data_types = [*camera.data_types, SEGMENTATION]
+            camera.colorize_instance_id_segmentation = False
         prim = stage.GetPrimAtPath(self.target)
         if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
             raise ValueError(f"Grasp trial target must be a free rigid body: {self.target}")
@@ -128,11 +159,7 @@ class GraspTrial:
         self.diagnostics["observation_sha256"] = hashlib.sha256(frame_file.read_bytes()).hexdigest()
         self.outcome = "reference_ready" if mask.sum() >= MIN_DEPTH_PIXELS else "insufficient_target_depth"
 
-    def _plan(self, robot, measured):
-        reference = json.loads((self.reference / "grasp.json").read_text())
-        if not matches_reset(reference["initial_state"], self.initial):
-            self.outcome = "reset_mismatch"
-            return
+    def _plan(self, robot, measured, reference):
         frame_file = self.reference / "observation.npz"
         checksum = hashlib.sha256(frame_file.read_bytes()).hexdigest()
         if checksum != reference["diagnostics"]["observation_sha256"]:
@@ -202,28 +229,144 @@ class GraspTrial:
             self.outcome = "grasp_success"
             self.success = True
 
+    def _approach_action(self, t, pose, robot, tool_position, tool_rotation, command):
+        if self.approach_goals is None:
+            translation = pose(self.target)[0] - self.nominal_target
+            waypoints = self.approach["waypoints"]
+            self.approach_goals = deque(
+                np.r_[point[:3] + translation * (i / len(waypoints)), point[3:], 1.]
+                for i, point in enumerate(np.asarray(waypoints), start=1)
+            )
+            self.diagnostics["approach_source"] = self.approach["source"]
+            self.diagnostics["handoff_goal"] = self.approach_goals[-1].tolist()
+
+        goal = self.approach_goals[0]
+        next_action = motion_action(command, goal, .15 * .02, .60 * .02)
+        if len(self.approach_goals) > 1:
+            if (np.linalg.norm(next_action[:3] - goal[:3]) < .001
+                    and orientation_error(next_action[3:7], goal[3:7]) < .01):
+                self.approach_goals.popleft()
+        else:
+            error_m = float(np.linalg.norm(tool_position - goal[:3]))
+            error_rad = float(orientation_error(tool_rotation, goal[3:7]))
+            self.diagnostics["handoff_position_error_m"] = error_m
+            self.diagnostics["handoff_orientation_error_rad"] = error_rad
+            if error_m <= .025 and error_rad <= .15 and robot["gripper_finger_m"] >= .0375:
+                if self.approach_settled_since is None:
+                    self.approach_settled_since = t
+                self.approach_ready = t - self.approach_settled_since + 1e-9 >= .20
+            else:
+                self.approach_settled_since = None
+        if t >= self.approach_budget_s and not self.approach_ready:
+            self.outcome = "pre_handoff_timeout"
+        return next_action
+
+    def needs_observation(self, t):
+        if self.initial is None:
+            return self.approach_ready if self.approach is not None else t >= self.next_policy_time
+        return self.vla is not None and t + 1e-9 >= self.next_policy_time
+
+    def _vla_command(self, observation, native_command, target, measured):
+        t = observation["time_s"]
+        if self.close_commanded:
+            self._score(t, target, measured, observation["robot"]["gripper_finger_m"] * 2)
+        if self.done or not self.needs_observation(t):
+            return native_command
+        if "first_policy_s" not in self.diagnostics:
+            self.diagnostics["first_policy_s"] = t
+            self.next_policy_time = t
+        self.next_policy_time += POLICY_PERIOD_S
+        command = self.vla(observation)
+        finger_m = .02 * (command[-1] + 1.)
+        closed = finger_m < .030
+        reopened = finger_m >= .038
+        if "first_policy_position_jump_m" not in self.diagnostics:
+            self.diagnostics["first_policy_position_jump_m"] = float(np.linalg.norm(command[:3] - measured[:3]))
+        if closed and not self.close_commanded:
+            self.close_commanded = True
+            self.diagnostics["first_close_s"] = t
+            self.close_tool_z = float(measured[2])
+        if self.close_commanded:
+            if reopened:
+                self.outcome = "first_grasp_reopened"
+                return native_command
+            self.lifting |= bool(command[2] > self.close_tool_z + .02)
+        return command
+
+    def close(self):
+        if self.vla is not None:
+            self.vla.close()
+
     def update(self, observation, cameras, pose, native_command, tool_position, tool_rotation):
         robot = observation["robot"]
         t = observation["time_s"]
         if self.initial is None:
-            if t < .19:
+            if self.approach is not None and not self.approach_ready:
+                return self._approach_action(t, pose, robot, tool_position, tool_rotation, native_command)
+            if t < self.next_policy_time:
                 return native_command
+            if self.approach is not None or self.scene_spawn is not None:
+                self.handoff_s = t
+                self.diagnostics["handoff_s"] = t
             frame = observation["cameras"][CAMERA]
             self.initial = self._state(robot, frame, pose, tool_position, tool_rotation)
+            if self.restore_after_settling:
+                arm_deg = np.rad2deg(self.initial["joints"])
+                base_pose = np.asarray(self.initial["poses"]["base"])
+                arm_error = float(np.max(np.abs(arm_deg - self.scene_spawn["spawn_arm_deg"])))
+                base_error = float(np.linalg.norm(base_pose[:3] - self.scene_spawn["spawn_base_xyz_m"]))
+                base_angle = float(np.rad2deg(_rotation(base_pose[3:]).magnitude()))
+                gripper_error = abs(float(robot["gripper_finger_m"]) - .04)
+                self.diagnostics.update(start_arm_error_deg=arm_error, start_base_error_m=base_error,
+                                        start_base_angle_deg=base_angle, start_finger_error_m=gripper_error)
+                if arm_error > .1 or base_error > .001 or base_angle > .1 or gripper_error > .001:
+                    self.outcome = "scene_start_mismatch"
+                    return native_command
             if self.method == "capture":
-                self._capture(cameras[CAMERA], frame)
+                if self.scene_spawn is None:
+                    self._capture(cameras[CAMERA], frame)
+                else:
+                    self.outcome = "reference_ready"
                 return native_command
             self.adapter = AirVlaPolicy(
                 {"config": self.request["config"], "output_dir": str(self.output)}, "")
             self.command = np.r_[native_command[:3], self._shared_quat(native_command[3:7]), native_command[-1]]
             measured = np.r_[tool_position, self._shared_quat(tool_rotation), self.command[-1]]
-            self._plan(robot, measured)
+            reference = json.loads((self.reference / "grasp.json").read_text())
+            if not matches_reset(reference["initial_state"], self.initial):
+                self.outcome = "reset_mismatch"
+                return native_command
+            if self.method in VLA_METHODS:
+                trained = self.method == FINETUNED
+                config = {**self.request["config"], "policy_options": {
+                    "url": self.request["policy_url"],
+                }}
+                prompt = MEAT_TRAINING_PROMPT
+                self.vla = policy_from_request({"config": config, "prompt": prompt,
+                                                "output_dir": str(self.output)})
+                metadata = self.vla.client.get_server_metadata()
+                checkpoint = (self.request.get("finetuned_checkpoint_id", DEFAULT_MEAT_CHECKPOINT_ID)
+                              if trained else "pi05_base")
+                if (metadata.get("checkpoint_id") != checkpoint
+                        or metadata.get("fine_tuned_on_air_vla") is not trained):
+                    raise ValueError(f"Paired grasp evaluation requires checkpoint {checkpoint}")
+                self.diagnostics["checkpoint_id"] = checkpoint
+                self.diagnostics["fine_tuned_on_air_vla"] = trained
+                self.diagnostics["policy_prompt"] = prompt
+                self.diagnostics["norm_stats_sha256"] = metadata.get("norm_stats_sha256")
+                return self._vla_command(observation, native_command, pose(self.target)[0], measured)
+            self._plan(robot, measured, reference)
             if self.done:
                 return native_command
             self._start_step(t)
             return native_command
 
         measured = np.r_[tool_position, self._shared_quat(tool_rotation), self.command[-1]]
+        if self.handoff_s is not None and t - self.handoff_s >= self.request["duration"]:
+            self.outcome = ("lift_not_held" if self.close_commanded else "no_close_before_timeout") if self.vla else "time_limit"
+            return native_command
+        if self.vla is not None:
+            return self._vla_command(observation, native_command, pose(self.target)[0], measured)
         if self.lifting:
             self._score(t, pose(self.target)[0], measured, robot["gripper_finger_m"] * 2)
         if self.steps and not self.done:
@@ -263,6 +406,12 @@ class GraspTrial:
         return _quat(_rotation(native_quat) * self.adapter.policy_to_native.inv())
 
     def report(self, reason):
+        if self.vla is not None:
+            latencies = [event["duration_s"] for event in self.vla.events]
+            self.diagnostics["policy_calls"] = len(latencies)
+            self.diagnostics["policy_call_median_s"] = float(np.median(latencies)) if latencies else None
+            if self.outcome is None and reason == "time_limit":
+                reason = "lift_not_held" if self.close_commanded else "no_close_before_timeout"
         return {
             "case_id": self.case["id"], "target": self.target, "method": self.method,
             "outcome": self.outcome or reason, "success": self.success,

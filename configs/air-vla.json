@@ -31,6 +31,15 @@
       "cwd": "../external/ggcnn",
       "checkpoint": "../external/ggcnn/ggcnn_weights_cornell/ggcnn_epoch_23_cornell_statedict.pt"
     },
+    "grconvnet_v2": {
+      "cwd": "../external/grconvnet-upstream",
+      "checkpoint": "../external/grconvnet-upstream/grconvnet_v2_cornell_state_dict.pt"
+    },
+    "graspgen": {
+      "cwd": "../external/graspgen-upstream",
+      "checkpoint": "../external/graspgen-models/graspgen_franka_panda.yml",
+      "python_path": "../external/graspgen-python"
+    },
     "gpd": {
       "executable": "../external/gpd-build/ambench-gpd",
       "config": "../external/gpd/cfg/eigen_params.cfg",

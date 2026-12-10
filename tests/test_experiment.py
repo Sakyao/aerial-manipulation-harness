@@ -93,7 +93,7 @@ class ExperimentTest(unittest.TestCase):
     def test_airvla_hybrid_policy_uses_four_rgb_views_and_mpc(self):
         path = ROOT / "configs/air-vla.json"
         config = _load_config(path, None, None)
-        baselines.resolve(config, path.parent, policy="openpi", action_semantics=baselines.AIRVLA_HYBRID_ACTIONS)
+        baselines.resolve(config, path.parent, policy="openpi")
         resolve_observations(config, path.parent)
         self.assertEqual(config["policy_hz"], 20)
         self.assertEqual(config["controller"], "mpc")

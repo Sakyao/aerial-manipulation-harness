@@ -91,7 +91,9 @@ def scene_config(root, args, report, task):
     sub = task.get('subtasks', [task])[0]
     target = np.asarray(report['objects'][sub.get('target', sub.get('check_obj'))])
     tool = np.asarray(task.get('spawn_tool_position_m', target + [0, 0, 0.35]))
-    base = np.asarray(args.base) if args.base is not None else tool - model.forwardKinematics([0, 0, 0], q, init)[0]
+    configured_base = args.base if args.base is not None else task.get('spawn_base_position_m')
+    base = (np.asarray(configured_base) if configured_base is not None
+            else tool - model.forwardKinematics([0, 0, 0], q, init)[0])
     joint_pos = {n: float(v) for n, v in zip(ARM_JOINTS, init)}
     joint_pos.update({n: 0.04 for n in FINGERS})
     cfg.light = AssetBaseCfg(prim_path='/World/NativeLight', spawn=sim_utils.DomeLightCfg(intensity=2000.0))

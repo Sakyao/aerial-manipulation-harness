@@ -9,11 +9,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from ambench_learn.policies.vlm_tools.vision import View
 
-from .perception_trace import PerceptionTrace
-from .policy import HarnessPolicy
-from .tools import make_episode_registry
-from .tools.contracts import GripperGeometry, Observation
-from .vlm import VlmClient
+from ..perception_trace import PerceptionTrace
+from ..policy import HarnessPolicy
+from ..tools import make_episode_registry
+from ..tools.contracts import GripperGeometry, Observation
+from ..vlm import VlmClient
 
 
 def _rotation(wxyz):
@@ -53,7 +53,7 @@ class AirVlaPolicy:
     def _initialize(self, pose):
         config = self.config
         if config["observations"]["depth_source"] == "estimated":
-            from .backends.metric_depth import MetricDepth
+            from ..tools.backends.metric_depth import MetricDepth
 
             self.metric_depth = MetricDepth(config["depth_model"], config["device"])
         model = config["vlm"]

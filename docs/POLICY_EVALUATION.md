@@ -104,106 +104,61 @@ AM-Bench 的 `episode_length_s` 可在 JSON 实验配置中设置，两种策略
 该值。严格比较策略时，应同时记录每种策略实际使用的传感器。Harness
 使用深度图而基线只接收 RGB 时，两组的感知输入也存在差异。
 
-## AIR-VLA 两种 VLA 接法
+## VLA 动作接口
 
-需要固定本体和 MPC 时，选择 `--high-level openpi`。模型服务使用这套仓库的
-相机和 EE8 协议，可以和 `--high-level harness` 对照。同样的选项适用于
-`quad_panda` 和 `amg`。
+零样本与微调使用各自基准的同一套观测和动作协议。模型服务声明 checkpoint 身份，
+评测记录所用权重。训练、服务和同场景对照的命令见 [VLA 训练与服务](VLA_TRAINING.md)。
 
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level harness \
-  --model Qwen3-VL-8B-Instruct
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level openpi \
-  --policy-url ws://127.0.0.1:8000 --policy-id panda-ee8
-```
+| 基准 | 模型输入 | 接入 MPC 的动作 |
+| --- | --- | --- |
+| AIR-VLA | 四路 224×224 RGB、7 个 Panda 关节角、单指位置及文本 | 输出 `50×12`。每轮消费前 5 步，在 20 Hz 以实测机体位姿为起点积分世界位移和偏航，将其与绝对关节目标通过正运动学换成 EE8。 |
+| AM-Bench | 腕视 RGB、实测末端状态和文本 | OpenPI 服务按 AM-Bench 的末端局部相对协议反归一化和解码，评测端收到绝对 EE8，按原生插值执行。 |
 
-EE8 服务使用 OpenPI WebSocket 消息格式，可在服务元数据声明
-`action_semantics=airvla_ee_absolute`。请求含 `prompt`、两路
-`images.front` 和 `images.wrist`（CHW RGB）以及 8 维 `state`
-（世界坐标下的工具点 XYZ、WXYZ、实测两指总开口，以米计）。
-响应的 `actions` 为 `[H,8]`，每行是世界坐标下的工具点 XYZ、WXYZ
-和 `[-1,1]` 夹爪请求。运行器以 10 Hz 消费动作序列。当前这一路向
-OpenPI 发送 RGB，Harness 的几何工具还可以读取深度。
-
-需要运行作者的 12 维控制链路时，选择 `--high-level airvla_vla`。
-
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --high-level airvla_vla \
-  --policy-url ws://127.0.0.1:8000 --policy-id airvla-original
-```
-
-这个分支保留作者的 12 维协议、机体位姿更新、Panda 关节指令和评分器。
-任务从同一张本地 AIR-VLA 任务表选取，场景从已链接的原始 USD 目录读取。
-结果标为 `airvla_original`，与 MPC 路线的物理判分分别记录。原评分器
-用抽屉位移检查开启，缺少关闭判据。因此 12 维路线的 `--all-tasks` 将一条
-需要关抽屉的任务记录在 `unscored_tasks`，其余 29 条进入计划。物理判分
-路线仍调度完整的 30 条。
-
-## AIR-VLA 微调 π₀.₅ 与全身 MPC
-
-肉罐放到盘子上的单任务检查点使用训练配置 `pi05_airvla_meat`。
-其部署脚本和接口文档位于 OpenPI 训练仓库的 `examples/airvla/`。
-实际加载目录是
-`checkpoints/pi05_airvla_meat/meat_2gpu_3wsteps/29999`。
-该目录提供微调参数和肉罐任务的归一化统计。
-
-| 接口 | 字段 |
-| --- | --- |
-| VLA 图像输入 | 四路 224×224 RGB。机载、透视、固定侧视、腕视分别用 `cam_high`、`cam_low`、`cam_left_wrist`、`cam_right_wrist` |
-| VLA 非图像输入 | 7 个实测 Panda 关节角（rad）、单侧夹爪实际位置（m），以及文本指令 |
-| VLA 输出 | `50 × 12`。每行是世界系 XYZ 位移增量（m）、yaw 增量（°）、7 个绝对关节目标（rad）、单侧夹爪目标（m） |
-| MPC 上层输入 | 世界系末端 XYZ、WXYZ 四元数、归一化夹爪请求 `[-1, 1]`，共 8 个值 |
-| MPC 求解输入 | 26 维物理状态及参考量。物理状态包含机体位置姿态、7 个关节角和对应速度 |
-| MPC 求解输出 | 4 个旋翼推力（N）和 7 个关节力矩（N·m）。夹爪位置由独立伺服跟踪 |
-
-新增路线从原场景读取四路相机的光学配置和安装位姿。适配器以每次
-推理时的实测机体位姿为起点，积分前 5 个动作的世界位移和 yaw，
-把目标机体位姿及 7 个关节目标通过 Panda 正运动学转换成末端位姿。
-例如单侧夹爪目标 `0.01 m` 对应末端接口的 `-0.5`。策略按 20 Hz 消费
-动作，每 5 个动作重新观测并推理。现有 MPC 以原有频率跟踪转换后的
-末端参考，机体和关节实际运动由优化器决定。该路线采用同一末端控制
-接口，因此可以与 Harness 共享 MPC 和物理判分。比较时应同时报告
-各策略使用的相机和深度来源。
-
-仓库原版 `airvla_vla` 执行器也读取 12 维动作，按它自己的机体系位移和
-夹爪开关规则直接更新机体位姿及关节位置目标。微调检查点使用世界位移和
-米制夹爪位置，以下命令显式选择对应适配器。
-
-```bash
-cd /home/ljf/openpi-airvla
-CUDA_VISIBLE_DEVICES=2 bash examples/airvla/serve_meat.sh
-```
-
-在 Harness 仓库中运行计划，删除 `--dry-run` 可执行仿真。根据机器
-空闲显存为两个进程分别选卡。
-
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --controller mpc \
-  --high-level openpi --policy-action-semantics airvla_hybrid_12d \
-  --policy-url ws://127.0.0.1:8000 --policy-id pi05_airvla_meat \
-  --tasks manipulation_room__place_the_meat_can_on_the_plate --repeats 1 --dry-run
-```
-
-本次核验包含真实检查点收到四路图像后返回 `50 × 12`、原场景四路
-USD 相机定位、真实服务动作经 Panda 正运动学生成 `5 × 8` MPC 参考，
-以及任务计划和 42 项回归测试。闭环烟测停在 Isaac Sim Kit 初始化，
-肉罐任务的物理跟踪和通过率待验证。
+EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--high-level openpi`
+自动选择 Panda 的混合动作协议，使用 `--platform quad_panda --controller mpc`。
+`airvla_vla` 保留原版 12 维直执行评分路线，使用它自身的控制和评分。原版未定义抽屉关闭
+判据，所以全目录把该任务列入 `unscored_tasks`，其余 29 条进入计划。
 
 ## 抓姿后端与依赖
 
-通过 `--method grasp_pose=<方法>` 或预设的 `methods.grasp_pose` 选择抓姿
-后端。AM-Bench 和 AIR-VLA 的默认预设选用 `gpd`。以下三个后端共用候选
-筛选、抵近和闭爪流程。
+使用 `--method grasp_pose=<方法>` 选择端到端 Harness 的抓姿后端。
+使用 `scripts/evaluate-grasps.sh --methods <方法> ...` 选择同初态抓取对照。
+每个抓姿后端有一个实现文件，命令名和模块由同一份
+[注册表](../src/ambench_harness/tools/backends/__init__.py)维护。
 
-| 方法 | 启用条件 |
-| --- | --- |
-| 几何法 `geometry` | 使用目标区域与米制深度。实现已包含在仓库中。 |
-| GPD `gpd` | 在 `backends.gpd` 配置导出器、上游配置文件和运行目录，并准备对应分类器权重。 |
-| GG-CNN `ggcnn` | 在 `backends.ggcnn` 配置上游实现目录及 Cornell 检查点。 |
+| 方法 | 实现文件 | 输入与外部依赖 |
+| --- | --- | --- |
+| `geometry` | [grasp_geometry.py](../src/ambench_harness/tools/backends/grasp_geometry.py) | 目标区域、米制深度与相机内参。用目标轮廓的主轴生成平面抓姿。 |
+| `gpd` | [gpd.py](../src/ambench_harness/tools/backends/gpd.py) | 全场景 XYZ 点云和目标采样点。使用 GPD 原版特征、分类器与配置。 |
+| `ggcnn` | [ggcnn.py](../src/ambench_harness/tools/backends/ggcnn.py) | 居中裁剪的深度图、Kinova 单帧开环选点、作者 Cornell PyTorch 检查点。 |
+| `grconvnet_v2` | [grconvnet_v2.py](../src/ambench_harness/tools/backends/grconvnet_v2.py) | 中央 224×224 RGB-D、作者预处理与首选抓姿、Cornell RGB-D 检查点。 |
+| `graspgen` | [graspgen.py](../src/ambench_harness/tools/backends/graspgen.py) | 用掩码反投影的目标点云、作者去离群点和 diffusion 采样、Panda 配置。 |
 
-默认路径见 [AM-Bench 预设](../configs/default.json)和
-[AIR-VLA 预设](../configs/air-vla.json)。已有服务器环境提供 GPD 导出器、
-分类器权重和运行库。
+[depth_grasp.py](../src/ambench_harness/tools/backends/depth_grasp.py) 提供相机反投影。
+[grasp.py](../src/ambench_harness/tools/backends/grasp.py) 将抓姿转换成统一的末端抵近与闭爪路点。
+默认后端和外部路径由 [AM-Bench 预设](../configs/default.json)、
+[AIR-VLA 预设](../configs/air-vla.json)及 [柠檬抓取预设](../configs/ambench-lemon-grasp.json)提供。
+
+### 作者实现与控制接口
+
+| 方法 | 作者实现 | 基准适配 |
+| --- | --- | --- |
+| GG-CNN | [Kinova 推理节点](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/run_ggcnn.py)，中心裁剪后缩放到 300×300，OpenCV 补洞，选质量最高的像素，用该像素原始米制深度反投影。 | 低于原始 480 像素短边的输入保留相同裁剪覆盖比例。使用作者发布的 PyTorch 版 Cornell 权重。预测开口按当前相机内参用作夹爪限位检查，原版 Kinova 的开口控制、力反馈和闭环跟踪由基准执行接口取代。 |
+| GR-ConvNet v2 | [Baxter 推理节点](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py)，直接调用原版图像归一化、后处理和 `detect_grasps`。取首位候选，按原公开脚本在反投影前减 40 mm。 | 仿真对齐深度已是米，额外的相机标定倍率取 1。将相机方向的平面抓姿转换到基准末端坐标。Baxter 的分步下降和力反馈属于其执行器。 |
+| GPD | [GPD](https://github.com/atenpas/gpd) 的 `preprocessPointCloud`、`detectGrasps` 与原配置。保留生成、评分和排序。 | 通过作者支持的 [CloudSamples](https://github.com/atenpas/gpd_ros/blob/master/msg/CloudSamples.msg) 形式传入目标采样点和完整场景。无界面导出器将 hand-base 位姿换成指尖参考，按实际夹爪开口筛除不可执行候选。 |
+| GraspGen | [目标点云 demo 的 diffusion 分支](https://github.com/NVlabs/GraspGen/blob/2dd8852/scripts/demo_object_pc.py)，目标点云居中，调用作者去离群点接口。每批 200 个候选，置信度阈值 0.8，重采样遵循作者默认值。 | AIR-VLA 使用原版 Panda 权重并将 hand-base 转为基准 TCP。FA-Hexa 使用 Panda 抓姿重定向，以作者 Panda TCP 深度为参考。原版未发布 FA-Hexa 夹爪权重，不能将该分支作为原生夹爪复现。执行由基准 MPC 完成。 |
+
+GG-CNN 和 GR-ConvNet v2 先按各自作者规则选一张画面的首选抓姿，再核对像素是否属于指定目标。落在其他物体上记为无可用抓姿。需要 GR-ConvNet v2 时，在评测 Python 环境安装其上游依赖 `scikit-image`（及该库依赖）。
+
+### VLA 抓取评测方法
+
+| 基准 | 零样本 | 微调 | 共用适配器 |
+| --- | --- | --- | --- |
+| AIR-VLA 肉罐 | `pi05_zero_shot_airvla` | `pi05_airvla_meat` | [airvla_ee_policy.py](../src/ambench_harness/adapters/airvla_ee_policy.py) |
+| AM-Bench 柠檬 | `pi05_zero_shot_ambench_ee` | `pi05_ambench_lemon` | [ambench_ee_policy.py](../src/ambench_harness/adapters/ambench_ee_policy.py) |
+
+旧肉罐零样本结果使用了 DROID 协议。新评测方法有独立名称，历史结果按原协议解释。
+启用的相机、动作表示、归一化文件和权重身份应随对照结果一起保存。
 
 ### GPD 导出器
 
@@ -256,7 +211,7 @@ and `eval_summary.json` for the final task result.
 
 ## AIR-VLA 同初态抓取对照
 
-Run one recorded test case with the three grasp-pose backends on the same Quad
+Run one recorded test case with the three default grasp-pose backends on the same Quad
 Panda and MPC. Each backend gets a fresh physical reset and the identical
 reference wrist RGB-D and simulation instance mask. It gets one chance to grip
 and lift the target at least 10 cm and hold it for 0.5 s. All methods use the
@@ -278,8 +233,8 @@ the wrist camera's approach axis. GPD samples 6D poses from the scene point
 cloud. The launcher uses the backend paths in `configs/air-vla.json`.
 
 See `report.md` for first-attempt success, stage counts and per-case results.
-The case directory includes the target mask, the exact input shared by all
-methods, the measured reset state, and the optional videos. Cases with invalid
+The pose-backend case directory includes the target mask, the exact shared input,
+the measured reset state, and the optional videos. Cases with invalid
 reference data or a mismatched reset are identifiable in the report. Routine
 algorithm failures such as no acceptable grasp remain in the paired denominator.
 
@@ -320,28 +275,6 @@ AM-Bench `LemonHarvesting` 和 AIR-VLA 香蕉取放烟测在场景初始化期�
 结束，记录为 `infra_error`。目前没有物理回合的搜索恢复率或整任务对照结果。
 
 ## 依赖、预检与输出
-
-### 在 AIR VLA 测试未微调的 π₀.₅ 基座
-
-用 OpenPI 的 Python 启动服务器，从公开的 `pi05_base` 检查点读取参数及 DROID
-归一化数据。服务使用 DROID 观测和动作约定。AIR-VLA 适配器把 7 个归一化关节速度
-换成一步目标关节角，再用现有 Panda 正运动学生成末端目标交给原 MPC。
-此设置使用机身前视代替 DROID 的外部相机，因此记录为跨本体零样本迁移。
-
-```bash
-OPENPI_PYTHON=/home/datasets/openpi/repo/.venv/bin/python
-CUDA_VISIBLE_DEVICES=2 "$OPENPI_PYTHON" scripts/serve_droid_zero_shot.py \
-  --checkpoint /home/datasets/openpi_assets/checkpoints/pi05_base --port 8000
-```
-
-用另一个终端运行评测，按机器资源选择仿真 GPU。
-
-```bash
-./scripts/evaluate.sh --benchmark air-vla --platform quad_panda --controller mpc \
-  --high-level openpi --policy-action-semantics droid_joint_velocity \
-  --policy-url ws://127.0.0.1:8000 --policy-id pi05_base-droid \
-  --tasks manipulation_room__place_the_meat_can_on_the_plate --repeats 1 --dry-run
-```
 
 ### 运行环境与输出
 

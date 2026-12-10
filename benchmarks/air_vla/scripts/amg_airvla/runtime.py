@@ -106,7 +106,15 @@ def run(root, args, task, report, *, grasp_trial=None):
         if grasp_trial is not None:
             task = grasp_trial.start_task(task, report)
         cfg = scene_config(root, args, report, task)
+        grasp_training_views = ()
         if grasp_trial is not None:
+            if grasp_trial.uses_training_views:
+                from .policy_cameras import training_camera_configs
+                training_cameras = training_camera_configs(root / 'environments' / f'{args.scene}.usd',
+                                                           '/World/envs/env_0/Robot')
+                for name, camera in training_cameras.items():
+                    setattr(cfg, name, camera)
+                grasp_training_views = tuple(training_cameras)
             grasp_trial.prepare(stage, cfg, task)
         video_camera_info=None
         if args.video and args.video_camera=='perspective':
@@ -120,16 +128,20 @@ def run(root, args, task, report, *, grasp_trial=None):
         robot = scene['robot']
         initial_xyzw=Rotation.from_euler('z',task.get('base_yaw_deg',0.),degrees=True).as_quat()
         root_pose = torch.tensor([[*cfg.robot.init_state.pos,*initial_xyzw]],device=robot.device,dtype=torch.float32)
-        robot.write_root_pose_to_sim_index(root_pose=root_pose)
-        robot.write_root_velocity_to_sim_index(root_velocity=torch.zeros((1,6),device=robot.device))
         joints = torch.zeros((1,len(robot.joint_names)),device=robot.device)
         for name,value in cfg.robot.init_state.joint_pos.items():
             joints[0,robot.joint_names.index(name)] = value
-        robot.write_joint_state_to_sim_index(position=joints,velocity=torch.zeros_like(joints))
-        robot.actuators.target_command.set_position_index(value=joints,env_ids=[0])
-        scene.write_data_to_sim()
-        sim.forward()
-        scene.update(physics_dt)
+
+        def restore_robot_start():
+            robot.write_root_pose_to_sim_index(root_pose=root_pose)
+            robot.write_root_velocity_to_sim_index(root_velocity=torch.zeros((1,6),device=robot.device))
+            robot.write_joint_state_to_sim_index(position=joints,velocity=torch.zeros_like(joints))
+            robot.actuators.target_command.set_position_index(value=joints,env_ids=[0])
+            scene.write_data_to_sim()
+            sim.forward()
+            scene.update(physics_dt)
+
+        restore_robot_start()
         native=getattr(args,'robot','amg')=='airvla'
         if native:
             from .robots.airvla.mpc.robot_io import WholeBodyRobotIO
@@ -155,6 +167,10 @@ def run(root, args, task, report, *, grasp_trial=None):
             (output/'result.json').write_text(json.dumps(failure,indent=2))
             print(json.dumps(failure),flush=True)
             return 1
+        if native and grasp_trial is not None and grasp_trial.restore_after_settling:
+            restore_robot_start()
+            pipeline = NativePipeline(io,output,config_path=getattr(args,'mpc_config',None))
+            print("[startup] restored the demonstrator robot start after scene settling", flush=True)
         print(f"[startup] scene ({startup['dynamic_body_count']} bodies) and robot stable after {startup['elapsed_seconds']:.2f} s; task/video clock starts now",flush=True)
         pipeline.start_task()
         task_start_actual_base = io.getBasePose()[0].copy()
@@ -201,7 +217,7 @@ def run(root, args, task, report, *, grasp_trial=None):
 
             camera_names = CAMERAS
         else:
-            camera_names = ('front', 'wrist')
+            camera_names = ('front', 'wrist', *grasp_training_views)
         cameras = {name: scene[name] for name in camera_names} if args.cameras else {}
         video = None
         if args.video:
@@ -233,7 +249,9 @@ def run(root, args, task, report, *, grasp_trial=None):
                         reason = 'simulation_stopped';break
                     t = k*physics_dt
                     hybrid_tick = hybrid_policy and k == round(hybrid_action_index / (20 * physics_dt))
-                    if args.gui or hybrid_tick or (video and k % video.stride == 0) or (
+                    grasp_render = (grasp_training_views and k % decimation == 0
+                                    and grasp_trial.needs_observation(t))
+                    if args.gui or hybrid_tick or grasp_render or (video and k % video.stride == 0) or (
                             cameras and not hybrid_policy and k % render_stride == 0):
                         sim.forward()
                         sim.render()
@@ -266,7 +284,7 @@ def run(root, args, task, report, *, grasp_trial=None):
                                        if native and hasattr(expert,'reference') else expert.advance(t,ee,io.getGripperPosition()))
                         elif grasp_trial is not None:
                             observation = (sensor_observation(io,cameras,task['cmd'],t)
-                                           if grasp_trial.initial is None and t >= .19
+                                           if grasp_trial.needs_observation(t)
                                            else {'time_s': t, 'robot': {'gripper_finger_m': io.getGripperPosition()}})
                             command = action8(grasp_trial.update(
                                 observation, cameras, pose, command, measured_ee, measured_quat))
@@ -341,6 +359,8 @@ def run(root, args, task, report, *, grasp_trial=None):
                     video.close()
                 close = getattr(policy,'close',None)
                 if callable(close):close()
+                if grasp_trial is not None:
+                    grasp_trial.close()
         scores = evaluator.calculate_scores(task)
         if not task.get('safety_objects'):
             scores['total_score'] -= scores['safety_score']

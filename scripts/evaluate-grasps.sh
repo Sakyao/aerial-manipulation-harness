@@ -8,7 +8,10 @@ export AERIAL_HARNESS_ROOT="$root"
 export AIRVLA_MPC_CACHE=${AIRVLA_MPC_CACHE:-$HOME/.cache/ambench-harness/airvla-mpc}
 export ACADOS_SOURCE_DIR=${ACADOS_SOURCE_DIR:-/home/ljf/wrj/acados}
 export LD_LIBRARY_PATH="$ACADOS_SOURCE_DIR/lib:$(dirname -- "$python_bin")/../lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export PYTHONPATH="$root/src:$root/benchmarks/ambench/source/ambench_learn:$root/platforms/amg${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$root/src:$root/benchmarks/ambench/source/ambench:$root/benchmarks/ambench/source/ambench_learn:$root/platforms/amg${PYTHONPATH:+:$PYTHONPATH}"
+if [[ -d "$root/external/native-policy-deps" ]]; then
+    export PYTHONPATH="$PYTHONPATH:$root/external/native-policy-deps"
+fi
 export PATH="$(dirname -- "$python_bin"):$PATH"
 export PYTHONUNBUFFERED=1 OMNI_KIT_ACCEPT_EULA=Y
 

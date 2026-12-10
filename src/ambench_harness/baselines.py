@@ -17,13 +17,11 @@ POLICIES = {
     "air-vla": ("harness", "openpi", "airvla_vla"),
 }
 POLICY_NAMES = tuple(dict.fromkeys(name for values in POLICIES.values() for name in values))
-AIRVLA_EE_ACTIONS = "airvla_ee_absolute"
-DROID_ACTIONS = "droid_joint_velocity"
 AIRVLA_HYBRID_ACTIONS = "airvla_hybrid_12d"
 
 
 def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None, policy_id=None,
-            action_semantics=None, all_tasks=False):
+            all_tasks=False):
     if "high_level" in config and "policy" in config and config["high_level"] != config["policy"]:
         raise ValueError("high_level and policy select different strategies")
     selected = policy or config.get("high_level", config.get("policy", "harness"))
@@ -34,8 +32,7 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
     if not isinstance(options, dict):
         raise ValueError("policy_options must be a JSON object")
     options = dict(options)
-    for key, value in (("checkpoint", checkpoint), ("url", url), ("id", policy_id),
-                       ("action_semantics", action_semantics)):
+    for key, value in (("checkpoint", checkpoint), ("url", url), ("id", policy_id)):
         if value is not None:
             options[key] = value
     for key in ("checkpoint", "url", "id"):
@@ -57,17 +54,14 @@ def resolve(config, config_directory, *, policy=None, checkpoint=None, url=None,
     if "url" in options and selected not in ("openpi", "airvla_vla"):
         raise ValueError("--policy-url is for openpi and airvla_vla")
     semantics = options.get("action_semantics")
-    if semantics is not None:
-        if selected != "openpi" or config["benchmark"] != "air-vla":
-            raise ValueError("--policy-action-semantics currently selects the AIR-VLA OpenPI adapter")
-        if semantics not in (AIRVLA_EE_ACTIONS, DROID_ACTIONS, AIRVLA_HYBRID_ACTIONS):
-            raise ValueError(f"Unsupported AIR-VLA action semantics {semantics!r}")
-        if semantics == DROID_ACTIONS and config["platform"] != "quad_panda":
-            raise ValueError("DROID joint-velocity inference requires --platform quad_panda")
-        if semantics == AIRVLA_HYBRID_ACTIONS:
-            if config["platform"] != "quad_panda":
-                raise ValueError("AIR-VLA hybrid action inference requires --platform quad_panda")
-            config["policy_hz"] = 20
+    airvla_openpi = selected == "openpi" and config["benchmark"] == "air-vla"
+    if semantics is not None and (not airvla_openpi or semantics != AIRVLA_HYBRID_ACTIONS):
+        raise ValueError(f"Unsupported action semantics {semantics!r}")
+    if airvla_openpi:
+        if config["platform"] != "quad_panda":
+            raise ValueError("AIR-VLA OpenPI requires --platform quad_panda")
+        options["action_semantics"] = AIRVLA_HYBRID_ACTIONS
+        config["policy_hz"] = 20
     if config["benchmark"] == "air-vla":
         if selected == "airvla_vla" and config.get("controller") is not None:
             raise ValueError("The AIR-VLA native 12-value route supplies its original controller")

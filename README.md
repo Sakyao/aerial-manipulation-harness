@@ -1,6 +1,6 @@
 # Aerial Manipulation Harness
 
-[中文仓库结构与参数](docs/REPOSITORY_STRUCTURE.md) · [策略对照与阶段评测](docs/POLICY_EVALUATION.md) · [Word 评测指南](docs/EVALUATION_GUIDE.zh-CN.docx)
+[中文仓库结构与参数](docs/REPOSITORY_STRUCTURE.md) · [策略对照与阶段评测](docs/POLICY_EVALUATION.md) · [VLA 训练与服务](docs/VLA_TRAINING.md) · [Word 评测指南](docs/EVALUATION_GUIDE.zh-CN.docx)
 
 This repository evaluates aerial manipulation in AM-Bench and AIR-VLA on
 Isaac Sim 6.1 and Isaac Lab 3.0. Both benchmarks can run the shared Harness
@@ -8,12 +8,24 @@ with a VLM planner, Markdown Skills, and pluggable Tools. Each also exposes
 its supported upstream policies and evaluation routes.
 
 ```text
-benchmarks/ambench/    AM-Bench Lab 3 environment, robot profiles, metrics, and assets
-benchmarks/air_vla/    AIR-VLA runtime, task catalogue, and physical judge
-platforms/amg/        AMG platform, AM-Bench adapter, and robot asset
-src/ambench_harness/ Shared VLM, Skills, Tools, backend adapters, and reporting
-configs/             Evaluation presets
-scripts/evaluate.sh  Common launcher
+scripts/                     Evaluation, paired grasp trials, VLA training and serving
+src/ambench_harness/
+├── skills/                  Skill descriptions and workflows
+├── tools/                   Tool contracts, registration, and shared actions
+│   └── backends/            Perception, depth, and grasp algorithm implementations
+├── adapters/                Benchmark observations and OpenPI action conversion
+├── cli.py                   Episode scheduling and evaluation
+├── grasp_eval.py            Paired grasp evaluation
+├── table2.py                AM-Bench Table II comparisons
+├── report.py                Overall evaluation reports
+└── stage_report.py          Stage-level metrics
+benchmarks/                  AM-Bench and AIR-VLA tasks and simulation runtimes
+platforms/amg/               AMG robot, control, and benchmark integration
+training/vla/                OpenPI workflows and AIR-VLA normalization statistics
+integrations/gpd/            GPD exporter build and integration
+configs/                     Evaluation presets and grasp case specifications
+docs/                        Repository, evaluation, and VLA training guides
+tests/                       Harness regression tests
 ```
 
 ## Launch evaluations

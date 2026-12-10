@@ -1,0 +1,36 @@
+{
+  "seeds": [
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119,
+    120
+  ],
+  "xy_range_m": 0.14,
+  "yaw_range_deg": 180,
+  "tool_xy_range_m": 0.09,
+  "tool_height_range_m": [
+    0.27,
+    0.42
+  ],
+  "targets": [
+    {
+      "task": "manipulation_room__place_the_meat_can_on_the_plate"
+    }
+  ]
+}

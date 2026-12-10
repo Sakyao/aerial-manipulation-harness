@@ -76,8 +76,8 @@ def _run(request_path, request):
     # The launcher sets this before this Python interpreter starts.
     from run_amg import main as run_native
 
-    factory = ("ambench_harness.airvla_ee_policy:make_policy" if request["config"].get("policy") == "openpi"
-               else "ambench_harness.airvla_policy:make_policy")
+    factory = ("ambench_harness.adapters.airvla_ee_policy:make_policy" if request["config"].get("policy") == "openpi"
+               else "ambench_harness.adapters.airvla_policy:make_policy")
     # The bundled AIR-VLA runner names its Panda platform airvla.
     native_robot = "airvla" if request["config"]["platform"] == "quad_panda" else "amg"
     command = ["--robot", native_robot, "--scene", request["scene"],

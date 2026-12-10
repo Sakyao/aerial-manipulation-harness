@@ -96,7 +96,7 @@ def evaluate(request, args, app, client, started):
     metric_depth = None
     observations = config["observations"]
     if observations["depth_source"] == "estimated":
-        from .backends.metric_depth import MetricDepth
+        from .tools.backends.metric_depth import MetricDepth
 
         metric_depth = MetricDepth(config["depth_model"], config["device"])
     remaps = prepare_scene_config(cfg, request)

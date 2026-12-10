@@ -11,7 +11,7 @@
 | `scripts/amg_expert_tasks_30.json` | 30 项任务配置，统一初始姿态与同场景起点 |
 | `scripts/amg_tasks.json` | 三场景基础验证配置 |
 | `scripts/vla_evaluator_final.py` | 当前 AMG 调用的评分器，以及本地推理接口 |
-| `scripts/vla_evaluator.py` | GitHub 原版评分标准的参考文件 |
+| `scripts/vla_evaluator.py` | 原版 AIR-VLA 策略评测入口 |
 | `environments/` | 三个原始场景，相对路径引用本地资产 |
 | `isaac_assets/` | 场景依赖的本地模型、材质和纹理 |
 | `amg_generated/` | 本地化场景、AMG 上下挂资产及原生四旋翼 + Panda 资产 |

@@ -3,7 +3,7 @@
 from pathlib import Path
 import os
 
-from .baselines import AIRVLA_HYBRID_ACTIONS, DROID_ACTIONS
+from .baselines import AIRVLA_HYBRID_ACTIONS
 
 CAMERAS = ("wrist", "front")
 DEPTH_SOURCES = ("none", "sensor", "estimated")
@@ -18,6 +18,8 @@ METHOD_INPUTS = {
     "gpd": ["metric_point_cloud", "parallel_jaw_geometry"],
     "ggcnn": ["metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
     "geometry": ["metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
+    "grconvnet_v2": ["rgb", "metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
+    "graspgen": ["metric_point_cloud", "target_mask", "parallel_jaw_geometry"],
     "native": ["robot_state", "task_geometry"],
     "none": [],
 }
@@ -58,8 +60,6 @@ def resolve_observations(config, root, *, cameras=None, depth_source=None, depth
         raise ValueError(f"{policy} on {config['platform']} supports only the wrist camera")
     if wrist_required and "wrist" not in selected:
         raise ValueError(f"{policy} requires the wrist camera")
-    if config.get("policy_options", {}).get("action_semantics") == DROID_ACTIONS and set(selected) != set(CAMERAS):
-        raise ValueError("DROID inference requires both front and wrist RGB cameras")
     if policy == "harness" and config.get("methods", {}).get("search", "none") != "none" and "wrist" not in selected:
         raise ValueError("Active search requires the wrist camera")
     default_depth = ("estimated" if wrist_only else "sensor") if policy == "harness" else "none"

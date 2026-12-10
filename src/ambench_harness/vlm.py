@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import http.client
 import json
 import math
@@ -17,7 +15,6 @@ from urllib.parse import urlsplit
 
 _MAX_REQUEST_BYTES = 24_000_000
 _MAX_RESPONSE_BYTES = 2_000_000
-_JPEG_SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 
 class VlmError(RuntimeError):
@@ -344,27 +341,3 @@ def _token_count(usage: dict[str, Any], *fields: str) -> int | None:
         if type(value) is int and value >= 0:
             return value
     return None
-
-
-def _image_size(image: str) -> tuple[int, int]:
-    data = base64.b64decode(image, validate=True)
-    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24 and data[12:16] == b"IHDR":
-        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-    if data.startswith(b"\xff\xd8"):
-        index = 2
-        while index + 4 <= len(data) and data[index] == 0xFF:
-            index += 1
-            while index < len(data) and data[index] == 0xFF:
-                index += 1
-            if index + 3 > len(data):
-                break
-            marker = data[index]
-            if marker in {0xD9, 0xDA}:
-                break
-            length = int.from_bytes(data[index + 1:index + 3], "big")
-            if length < 2 or index + 1 + length > len(data):
-                break
-            if marker in _JPEG_SOF and length >= 8:
-                return int.from_bytes(data[index + 6:index + 8], "big"), int.from_bytes(data[index + 4:index + 6], "big")
-            index += 1 + length
-    raise ValueError("expected PNG or JPEG dimensions")
