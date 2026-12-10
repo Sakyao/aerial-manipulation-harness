@@ -13,6 +13,8 @@ from ..perception_trace import PerceptionTrace
 from ..policy import HarnessPolicy
 from ..tools import make_episode_registry
 from ..tools.contracts import GripperGeometry, Observation
+from ..tools.gripper import panda_gripper
+from ..tools.backends import GRASP_POSE_BACKENDS
 from ..vlm import VlmClient
 
 
@@ -44,6 +46,8 @@ class AirVlaPolicy:
             # The Panda tool frame closes along Z. The shared gripper frame closes along Y.
             self.policy_to_native = Rotation.from_euler("x", -90., degrees=True)
             self.gripper = GripperGeometry(np.array([0.047, 0., 0.]), 0., 0.08)
+            if self.config.get("methods", {}).get("grasp_pose") in GRASP_POSE_BACKENDS:
+                self.gripper = panda_gripper(self.config["air_vla"]["root"], self.gripper)
         else:
             from amg.core.model.gripper import GripperConfig
 

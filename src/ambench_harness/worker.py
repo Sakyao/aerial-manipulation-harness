@@ -76,6 +76,7 @@ def evaluate(request, args, app, client, started):
     from .ambench_runtime import environment_record, parse_task_config, prepare_scene_config
     from .policy import HarnessPolicy
     from .tools import make_episode_registry
+    from .tools.gripper import CALIBRATED_METHODS, ambench_gripper
 
     env_id = request["env_id"]
     config = request["config"]
@@ -132,13 +133,12 @@ def evaluate(request, args, app, client, started):
         if video is not None:
             video.capture(0)
         initial = resolve_current_absolute_action(base).detach().cpu().numpy()
-        widths = base.robot_io.compute_gripper_targets(
+        limits = base.robot_io.compute_gripper_targets(
             torch.tensor([-1.0, 1.0], device=base.device, dtype=torch.float32)
-        ).sum(dim=-1)
-        geometry = GripperGeometry(
-            np.asarray(profile.robot.end_effector.tool_tip_offset_local, dtype=float),
-            float(widths[0]), float(widths[1]),
-        )
+        ).detach().cpu().numpy()
+        geometry = (ambench_gripper(profile.robot, limits)
+                    if config.get("methods", {}).get("grasp_pose") in CALIBRATED_METHODS else
+                    GripperGeometry(np.asarray(profile.robot.end_effector.tool_tip_offset_local), *limits.sum(axis=-1)))
         episode_start = monotonic()
         perception_trace = None
         if config.get("perception_trace"):

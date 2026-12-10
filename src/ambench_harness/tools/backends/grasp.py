@@ -5,8 +5,14 @@ from collections import Counter
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..contracts import Step, ToolUnavailable
+from ..contracts import GraspStep, ToolUnavailable
+from ..gripper import CalibratedGripper
 from .._native import has_target
+
+
+PREGRASP_M = .065
+FAR_APPROACH_M = .175
+FAR_APPROACH_THRESHOLD_M = .27
 
 
 def cloud_from_view(view):
@@ -28,7 +34,7 @@ def require_target_depth(scene_points, foreground, context):
 
 
 def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
-                       predicts_width=True, adjust_tip=None):
+                       predicts_width=True, adjust_tip=None, preshape=False):
     """Apply the same score ordering, gripper check and motion to each pose backend."""
     context.diagnostics.update(candidate_count=len(raw), candidate_generation_wall_s=elapsed)
     rejected = Counter()
@@ -41,6 +47,11 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
         if not np.allclose(frame.T @ frame, np.eye(3), atol=0.02) or np.linalg.det(frame) <= 0:
             rejected["invalid_rotation"] += 1
             continue
+        if preshape and not isinstance(context.gripper, CalibratedGripper):
+            raise ToolUnavailable("ggcnn_requires_calibrated_gripper")
+        if preshape and not np.isfinite(grasp[13]):
+            rejected["nonfinite_width"] += 1
+            continue
         if predicts_width:
             width = grasp[13]
             if not np.isfinite(width):
@@ -52,7 +63,10 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
                 continue
         surface = grasp[:3]
         tip = adjust_tip(surface, frame, grasp[13]) if adjust_tip is not None else surface
-        steps = grasp_steps(tip, frame, view, context)
+        jaw = context.gripper.command_for_aperture(float(grasp[13])) if preshape else 1.
+        joint_sum = (context.gripper.closed_width
+                     + (jaw + 1.) / 2 * (context.gripper.open_width - context.gripper.closed_width))
+        steps = grasp_steps(tip, frame, view, context, jaw=jaw, preshape_joint_sum=joint_sum if preshape else None)
         grasp_info = {
             "detector_rank": rank,
             "score": float(grasp[12]),
@@ -61,6 +75,11 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
             "tip_camera_m": tip.tolist(),
             "rotation_camera": frame.tolist(),
             "ee_goal_local": steps[-1].goal.tolist(),
+            "pregrasp_jaw_command": jaw,
+            "pregrasp_joint_sum_target_m": float(joint_sum),
+            "pregrasp_aperture_target_m": (context.gripper.aperture(jaw)
+                                          if isinstance(context.gripper, CalibratedGripper) else float(joint_sum)),
+            "close_jaw_command": -1.,
         }
         if adjust_tip is not None:
             grasp_info["surface_depth_m"] = float(surface[2])
@@ -78,19 +97,22 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
     raise ToolUnavailable(f"no_compatible_{backend}_grasp")
 
 
-def grasp_steps(tip, frame, view, context):
+def grasp_steps(tip, frame, view, context, *, jaw=1., preshape_joint_sum=None):
     rotation = Rotation.from_matrix(view.optical_to_local @ frame)
     position = view.origin + view.optical_to_local @ tip - rotation.apply(context.gripper.tip_offset)
     quat = np.roll(rotation.as_quat(), 1)
     forward = rotation.apply([1., 0., 0.])
-    pregrasp = position - 0.065 * forward
+    pregrasp = position - PREGRASP_M * forward
     steps = []
-    if np.linalg.norm(context.observation.pose[:3] - pregrasp) > 0.27:
-        steps.append(Step(np.r_[pregrasp - 0.175 * forward, quat, 1.], 0.48, tolerance=0.045))
+    if preshape_joint_sum is not None:
+        pose = context.observation.pose[:7]
+        steps.append(GraspStep(np.r_[pose, jaw], .25, phase="preshape", jaw_joint_sum_m=preshape_joint_sum))
+    if np.linalg.norm(context.observation.pose[:3] - pregrasp) > FAR_APPROACH_THRESHOLD_M:
+        steps.append(GraspStep(np.r_[pregrasp - FAR_APPROACH_M * forward, quat, jaw], .48, tolerance=.045))
     steps.extend((
-        Step(np.r_[pregrasp, quat, 1.], 0.25),
-        Step(np.r_[position, quat, 1.], 0.13, tolerance=0.016),
-        Step(np.r_[position, quat, -1.], 0.13, tolerance=0.022, hold_seconds=0.38),
+        GraspStep(np.r_[pregrasp, quat, jaw], .25),
+        GraspStep(np.r_[position, quat, jaw], .13, tolerance=.016),
+        GraspStep(np.r_[position, quat, -1.], .13, tolerance=.022, hold_seconds=.38, phase="close"),
     ))
     return steps
 

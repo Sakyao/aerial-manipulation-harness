@@ -1,0 +1,91 @@
+"""Regression checks for physical aperture and observed-only insertion search."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from ambench_harness.tools.backends.geometry_search import SEARCH_STEP_M, search_insertion
+from ambench_harness.tools.backends.grasp import cloud_from_view, plan_ranked_grasps
+from ambench_harness.tools.contracts import Observation, ToolUnavailable
+from ambench_harness.tools.gripper import CalibratedGripper
+
+
+FRAME = np.array([[0., 1., 0.], [0., 0., 1.], [1., 0., 0.]])
+SURFACE = np.array([0., 0., .30])
+
+
+def gripper():
+    closed = np.array([
+        [[-.050, -.010, -.010], [0., -.001, .010]],
+        [[-.050, .001, -.010], [0., .010, .010]],
+    ])
+    opened = closed + np.array([[[0., -.039, 0.]], [[0., .039, 0.]]])
+    return CalibratedGripper(np.zeros(3), .002, .08,
+                             np.array([[-.065, -.05, -.015], [-.045, .05, .015]]),
+                             closed, opened, "test gripper")
+
+
+def scene():
+    depth = np.full((101, 101), .46)
+    mask = np.zeros(depth.shape, dtype=bool)
+    mask[46:55, 38:63] = True
+    depth[mask] = .30
+    view = SimpleNamespace(depth=depth, intrinsic=np.array([[200., 0., 50.], [0., 200., 50.], [0., 0., 1.]]),
+                           origin=np.zeros(3), optical_to_local=np.eye(3))
+    return view, mask
+
+
+def test_width_maps_to_measurable_preshape_before_close():
+    model = gripper()
+    assert model.command_for_aperture(.041) == pytest.approx(0.)
+    assert model.aperture_from_measurement(.041) == pytest.approx(.041)
+    assert model.command_for_aperture(.11) == 1.
+    assert model.command_for_aperture(0.) == -1.
+    view, _ = scene()
+    context = SimpleNamespace(gripper=model, observation=Observation(np.array([0, 0, 0, 1, 0, 0, 0, 1]), .08),
+                              diagnostics={})
+    candidate = np.r_[SURFACE, FRAME.flatten(), 1., .03]
+    steps = plan_ranked_grasps([candidate], view, context, "wrist", "ggcnn", .0,
+                              preshape=True, predicts_width=False)
+    action = model.command_for_aperture(.03)
+    assert action < 0.
+    assert steps[0].phase == "preshape"
+    assert not steps[0].aperture_reached(.08)
+    assert steps[0].aperture_reached(.03)
+    assert all(step.goal[-1] == pytest.approx(action) and step.phase != "close" for step in steps[:-1])
+    assert steps[-1].phase == "close" and steps[-1].goal[-1] == -1.
+    assert context.diagnostics["selected_grasp"]["pregrasp_aperture_target_m"] == pytest.approx(.03)
+
+
+@pytest.mark.parametrize("mode", ["clear", "occluded", "obstacle", "single_side"])
+def test_geometry_search_rejects_unknown_collisions_and_unilateral_support(mode):
+    view, mask = scene()
+    if mode == "occluded":
+        # Both distal finger lanes lack depth returns. This cannot certify clearance.
+        view.depth[:, :38] = np.nan
+        view.depth[:, 63:] = np.nan
+    elif mode == "obstacle":
+        # A wall panel in the approach corridor outside the target mask.
+        view.depth[45:55, 20:28] = .25
+        view.depth[45:55, 73:81] = .25
+    elif mode == "single_side":
+        mask[:, 50:] = False
+    points, rows, cols = cloud_from_view(view)
+    diagnostics = {}
+    args = (points, mask[rows, cols], view, SURFACE, FRAME, gripper(), np.array([-.065, 0, 0]), diagnostics)
+    if mode == "clear":
+        chosen = search_insertion(*args)
+        assert chosen >= 0 and chosen / SEARCH_STEP_M == pytest.approx(round(chosen / SEARCH_STEP_M))
+        candidates = diagnostics["geometry_search"]["candidates"]
+        assert any("bilateral_pairs" in row for row in candidates)
+        assert chosen < diagnostics["geometry_search"]["maximum_insertion_m"]
+    else:
+        with pytest.raises(ToolUnavailable, match="geometry_search_no_grasp"):
+            search_insertion(*args)
+        expected = {
+            "occluded": "unobserved_insertion_volume",
+            "obstacle": "approach_collision",
+            "single_side": "insufficient_bilateral_support",
+        }[mode]
+        assert expected in diagnostics["candidate_rejections"]

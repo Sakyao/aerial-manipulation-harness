@@ -69,4 +69,5 @@ def register(registry, name, options, device, seed):
     network.eval()
 
     generate = partial(official_candidates, network=network, device=device)
-    register_depth_backend(registry, name, "Author GG-CNN Kinova open-loop grasp inference.", generate)
+    register_depth_backend(registry, name, "Author GG-CNN Kinova open-loop grasp inference.", generate,
+                           predicts_width=False, preshape=True)

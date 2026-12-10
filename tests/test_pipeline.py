@@ -135,8 +135,8 @@ class CleanPipelineTest(unittest.TestCase):
         mask[10:22, 13:18] = True
         context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
                               1., False, {"object": TargetObservation(self.view, mask)})
-        registry = make_episode_registry({"methods": {"grasp_pose": "geometry"}, "device": "cpu"}, None, 0)
-        steps = registry.plan("grasp_pose", "geometry", {"target": "object"}, context)
+        registry = make_episode_registry({"methods": {"grasp_pose": "geometry_depth_difference"}, "device": "cpu"}, None, 0)
+        steps = registry.plan("grasp_pose", "geometry_depth_difference", {"target": "object"}, context)
         grasp = context.diagnostics["selected_grasp"]
         self.assertLess(grasp["predicted_width_m"], 0.06)
         self.assertEqual(context.diagnostics["target_depth_samples"], mask.sum())

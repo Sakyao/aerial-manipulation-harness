@@ -17,7 +17,7 @@ from .airvla_grasp import (
     SEGMENTATION, GraspTrial, instance_mask, matches_reset,
 )
 from .adapters.airvla_policy import _quat, _rotation
-from .tools.contracts import Step
+from .tools.contracts import GraspStep, Step
 
 TASK = "LemonHarvesting"
 TARGET = "/World/envs/env_0/lemon"
@@ -103,10 +103,12 @@ class LemonTrial(GraspTrial):
             return self.command
         step = self.steps[0]
         self.command = self._interpolate(step, t)
-        self.close_commanded |= bool(self.command[-1] < 0)
+        self._observe_gripper_step(step, measured.jaw_width)
         reached = (t >= self.started_step + self.step_duration
                    and np.linalg.norm(measured.pose[:3] - step.goal[:3]) <= step.tolerance
                    and orientation_error(measured.pose[3:7], step.goal[3:7]) <= .20)
+        if isinstance(step, GraspStep):
+            reached = reached and step.aperture_reached(measured.jaw_width)
         if reached:
             if self.at_goal_since is None:
                 self.at_goal_since = t
@@ -169,6 +171,8 @@ def evaluate(trial, app):
     from ambench_learn.policies.vlm_tools.skills import GripperGeometry, motion_action, orientation_error
 
     from .ambench_runtime import prepare_scene_config
+    from .tools.backends import GRASP_POSE_BACKENDS
+    from .tools.gripper import ambench_gripper
     from .lab3_observation import read_robot, read_views, to_numpy
     from .video import EpisodeVideo
 
@@ -196,11 +200,11 @@ def evaluate(trial, app):
                                  {name: env.scene.sensors[name] for name in config["video_cameras"]},
                                  round(1 / dt))
         raw, _ = env.reset(seed=seed)
-        widths = env.robot_io.compute_gripper_targets(
-            torch.tensor([-1., 1.], device=env.device)).sum(dim=-1)
-        geometry = GripperGeometry(
-            np.asarray(cfg.robot_profile.robot.end_effector.tool_tip_offset_local),
-            float(widths[0]), float(widths[1]))
+        limits = to_numpy(env.robot_io.compute_gripper_targets(
+            torch.tensor([-1., 1.], device=env.device)))
+        spec = cfg.robot_profile.robot
+        geometry = (ambench_gripper(spec, limits) if trial.method in GRASP_POSE_BACKENDS else
+                    GripperGeometry(np.asarray(spec.end_effector.tool_tip_offset_local), *limits.sum(axis=-1)))
         trial.adapter = SimpleNamespace(gripper=geometry)
         command = to_numpy(resolve_current_absolute_action(env)).reshape(8)
         settled = 0

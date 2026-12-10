@@ -128,7 +128,8 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 
 | 方法 | 实现文件 | 输入与外部依赖 |
 | --- | --- | --- |
-| `geometry` | [grasp_geometry.py](../src/ambench_harness/tools/backends/grasp_geometry.py) | 目标区域、米制深度与相机内参。用目标轮廓的主轴生成平面抓姿。 |
+| `geometry` | [geometry_search.py](../src/ambench_harness/tools/backends/geometry_search.py) | 保留原中心和 PCA 闭合方向，使用目标掩码、腕视深度和实际夹爪几何搜索深入量。 |
+| `geometry_depth_difference` | [grasp_geometry.py](../src/ambench_harness/tools/backends/grasp_geometry.py) | 独立消融。保留上一版基于两侧可见深度差的实现。 |
 | `gpd` | [gpd.py](../src/ambench_harness/tools/backends/gpd.py) | 全场景 XYZ 点云和目标采样点。使用 GPD 原版特征、分类器与配置。 |
 | `ggcnn` | [ggcnn.py](../src/ambench_harness/tools/backends/ggcnn.py) | 居中裁剪的深度图、Kinova 单帧开环选点、作者 Cornell PyTorch 检查点。 |
 | `grconvnet_v2` | [grconvnet_v2.py](../src/ambench_harness/tools/backends/grconvnet_v2.py) | 中央 224×224 RGB-D、作者预处理与首选抓姿、Cornell RGB-D 检查点。 |
@@ -141,14 +142,46 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 
 ### 作者实现与控制接口
 
-| 方法 | 作者实现 | 基准适配 |
+| 方法 | 作者公开实现 | Harness 的本体适配和差异 |
 | --- | --- | --- |
-| GG-CNN | [Kinova 推理节点](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/run_ggcnn.py)，中心裁剪后缩放到 300×300，OpenCV 补洞，选质量最高的像素，用该像素原始米制深度反投影。 | 低于原始 480 像素短边的输入保留相同裁剪覆盖比例。使用作者发布的 PyTorch 版 Cornell 权重。预测开口按当前相机内参用作夹爪限位检查，原版 Kinova 的开口控制、力反馈和闭环跟踪由基准执行接口取代。 |
-| GR-ConvNet v2 | [Baxter 推理节点](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py)，直接调用原版图像归一化、后处理和 `detect_grasps`。取首位候选，按原公开脚本在反投影前减 40 mm。 | 仿真对齐深度已是米，额外的相机标定倍率取 1。将相机方向的平面抓姿转换到基准末端坐标。Baxter 的分步下降和力反馈属于其执行器。 |
-| GPD | [GPD](https://github.com/atenpas/gpd) 的 `preprocessPointCloud`、`detectGrasps` 与原配置。保留生成、评分和排序。 | 通过作者支持的 [CloudSamples](https://github.com/atenpas/gpd_ros/blob/master/msg/CloudSamples.msg) 形式传入目标采样点和完整场景。无界面导出器将 hand-base 位姿换成指尖参考，按实际夹爪开口筛除不可执行候选。 |
-| GraspGen | [目标点云 demo 的 diffusion 分支](https://github.com/NVlabs/GraspGen/blob/2dd8852/scripts/demo_object_pc.py)，目标点云居中，调用作者去离群点接口。每批 200 个候选，置信度阈值 0.8，重采样遵循作者默认值。 | AIR-VLA 使用原版 Panda 权重并将 hand-base 转为基准 TCP。FA-Hexa 使用 Panda 抓姿重定向，以作者 Panda TCP 深度为参考。原版未发布 FA-Hexa 夹爪权重，不能将该分支作为原生夹爪复现。执行由基准 MPC 完成。 |
+| GG-CNN | [论文第 V-D 节](https://arxiv.org/abs/1804.05172)、[Kinova 开环源码](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L32-L145)。作者读取预测宽度并在接近前调节手指，然后下降、闭爪和抬升。候选取作者推理节点的首选像素并直接读取深度。 | 用当前图像内参将网络宽度转换为米，以碰撞网格和滑动关节上下限换算开度。在当前姿态预调开度，并用关节反馈确认到达，再按原 MPC 接近。超过物理范围时按本体限位饱和。保留作者的先调宽再接近顺序，执行器采用基准 MPC，未移植 Kinova 电机参数、力停靠或视觉闭环。 |
+| GR-ConvNet v2 | [论文](https://www.mdpi.com/1424-8220/22/16/6208)、[Baxter 推理](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py)、[Baxter 执行](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L73-L89)。公开执行脚本收到的是 XYZ 和旋转角，先主动开爪，接近后闭爪。 | 开度指令为完全张开、接近、闭合。记录网络宽度供分析，宽度不参与预调或候选筛选。仍使用作者公开推理脚本的相机深度换算，以及基准末端坐标适配。MPC 接近取代 Baxter 的分步下降和力停靠。 |
+| GPD | [论文](https://arxiv.org/abs/1706.09911)、[候选开口筛选](https://github.com/atenpas/gpd/blob/master/src/gpd/grasp_detector.cpp#L308-L365)、[ROS 输出字段](https://github.com/atenpas/gpd_ros/blob/master/msg/GraspConfig.msg)。GPD 会输出开口宽度，且原版探测器用开口范围筛选候选。公开检测接口未给出将该值转换成关节预调命令的执行算法。 | 保留作者生成、评分、排序和显式目标采样接口。候选还需符合本体的开口限位。选定后沿用完全张开、接近、闭合，预测宽度只参与可执行筛选和诊断。 |
+| GraspGen | [论文](https://arxiv.org/abs/2507.13097)、[光学点云 demo](https://github.com/NVlabs/GraspGen/blob/2dd8852/scripts/demo_object_pc.py)、[公开仿真闭爪脚本](https://github.com/NVlabs/GraspGen/blob/main/scripts/run_grasp_sim_omniverse.py#L28-L62)。推理输出抓姿和置信度。公开仿真 demo 在目标位姿使用关节闭合限位。 | 在基准中完全张开、接近、闭合。AIR-VLA 使用 Panda 权重与 TCP 换算，FA-Hexa 用 Panda 抓姿重定向。未引入宽度预测或估算，FA-Hexa 结果按重定向口径记录。 |
 
-GG-CNN 和 GR-ConvNet v2 先按各自作者规则选一张画面的首选抓姿，再核对像素是否属于指定目标。落在其他物体上记为无可用抓姿。需要 GR-ConvNet v2 时，在评测 Python 环境安装其上游依赖 `scikit-image`（及该库依赖）。
+GG-CNN 和 GR-ConvNet v2 先按各自作者规则选择首选抓姿，再检查目标掩码。首选落在其他物体上时记为无可用抓姿。仿真对齐深度已是米，GR-ConvNet v2 的额外相机标定倍率取 1。运行 GR-ConvNet v2 需要作者依赖 `scikit-image`。
+
+FA-Hexa 的两指关节通过 `RobotIO.compute_gripper_targets` 从 `[-1, 1]` 连续插值，单指范围约 1–45 mm。Quad Panda 的 `NativeMpcPipeline` 将同一个归一化命令映射到单指 0–40 mm。物理开度用两指碰撞包围面的间隙计算，满开分别约 90.0 mm 和 79.8 mm。原 MPC 控制输入、低层执行和观测协议沿用现有实现。
+
+### Geometry-Search
+
+- 输入是固定腕视 RGB-D、相机内参和目标实例掩码。现有中心及 PCA/SVD 方向保持不变；深度图反投影得到完整可见场景点云，再用掩码提取目标点。
+- 夹爪模型从当前仿真实际启用的 [FA-Hexa URDF 配套 USD](../benchmarks/ambench/source/ambench/ambench/assets/robots/hexa_scorpion.usd) 和 Quad Panda 的 `airvla_quad_panda.usda` 读取。用启用碰撞网格在抓姿参考系内的包围盒表示掌部、两指厚度和长度，用 USD 滑动关节及本体控制限位计算满开包围盒。TCP 换算独立于深入量。
+- 参考 [GPD 的几何深入搜索](https://github.com/atenpas/gpd/blob/master/src/gpd/candidate/finger_hand.cpp#L99-L130)，沿相机 Z 以 **5 mm** 步长搜索，范围由有效指长和掌部的位置限定。点云碰撞余量为 **1 mm**。每个候选使用执行时的满开几何，检查固定朝向下从预抓取路点到最终抓姿的轴向扫掠，再检查非目标点是否挡在闭爪扫掠区。
+- 夹持支持由相对两侧的可见轮廓点给出。沿抓取与手指厚度方向配对，两侧各需至少 3 个匹配像素，再按配对数和观测碰撞余量选择，平手选择较浅的位置。这个条件也能评价只看到平面的罐盖，且不补齐隐藏侧面。
+- 新进入目标表面深度后的指尖/掌部空间必须有深度射线证明可通行。被遮挡、超出画面或没有深度返回的采样点均拒绝该候选。靠近相机的部分与轴向扫掠使用可见点云检查，未覆盖进场时整机姿态变化与视野外碰撞。所有候选被拒时返回 `no_grasp`，记录每个深度和拒绝原因。
+- **深入量**从目标中心像素的可见表面沿相机 Z 起算。**TCP 偏移**只用于从指尖参考换成 MPC 所控末端点。**预抓取距离**仍是原执行的 65 mm，必要时保留原来的额外 175 mm 抵近段。旧算法通过 `--methods geometry_depth_difference` 单独评估。
+
+每回合 `grasp.json` 记录预测宽度、物理开度目标、归一化指令、最后一个抵近采样的实测开度、闭爪瞬间开度、最终抓姿及搜索候选。未下发闭爪的回合仅有抵近阶段的观测，未虚构闭爪前的测量值。
+
+### 开度与 Geometry-Search 验证
+
+两套基准各复用固定的 seed 101、102 腕视 RGB-D 与掩码，每种方法使用相同参考输入和物理复位协议。AM-Bench 为 FA-Hexa + MPC 的 LemonHarvesting，判据是摘下后持续夹持。AIR-VLA 为 Quad Panda + MPC 的肉罐抓取，判据是抬升至少 10 cm 并持续 0.5 s。
+
+| 方法 | AM-Bench 柠檬 | AIR-VLA 肉罐 |
+| --- | --- | --- |
+| Geometry-Search | 0/2（`no_grasp` ×2） | 2/2 |
+| Geometry 深度差消融 | 0/2（`not_detached` ×2） | 2/2 |
+| GG-CNN | 0/2（`not_detached` ×2） | 1/2（`lift_not_held` ×1） |
+| GR-ConvNet v2 | 0/2（`not_detached` ×2） | 0/2（`lift_not_held` ×2） |
+| GPD | 2/2 | 2/2 |
+| GraspGen | 0/2（`approach_not_reached` ×1、`not_detached` ×1） | 0/2（`approach_not_reached` ×1、`controller_failed` ×1） |
+
+- GG-CNN 的柠檬两轮预测开度为 52.48、55.05 mm，指令 +0.147、+0.206，闭爪前实测 52.50、55.05 mm。肉罐两轮预测 71.85、65.82 mm，指令 +0.800、+0.650，实测 71.85、65.79 mm。四轮的绝对差都在 0.04 mm 内。
+- Geometry-Search 的肉罐两轮均选择 0 mm，候选直接与可见表面对齐，各有两个更深候选因满开手指或掌部碰撞被拒。柠檬两轮各搜索 20 个位置，满开夹爪均与可见点云相交，返回 `no_grasp`。旧深度差法给出约 7 mm 深入，在这两轮均未摘下。
+- 单元测试为 54 项通过，另有 8 个通过的子测试。初次并行启动的超时已用独立仿真 worker 补跑。以上是两种子的物理验证结果，未据这些回合改变通用参数。
+
+逐回合台账和四组报告保存在服务器仓库的 `runs/gripper-geometry-search-0QEpRL/` 中。台账为 `trial-metrics.tsv`，分组报告为 `lemon-geometry/report.md`、`lemon-serial/report.md`、`can-geometry/report.md` 和 `can-serial/report.md`。
 
 ### VLA 抓取评测方法
 

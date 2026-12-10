@@ -14,7 +14,7 @@ from .grasp import plan_ranked_grasps, register_grasp_backend
 _APPROACH = np.array([0., 0., 1.])
 
 
-def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False, predicts_width=True):
+def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False, predicts_width=True, preshape=False):
     target = args["target"]
     reading = context.target_observations[target]
     landmark = context.landmarks[target]
@@ -37,7 +37,7 @@ def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False,
     adjust_tip = partial(depth_image_tip, reading.view, target_mask) if estimate_insertion else None
     return plan_ranked_grasps(candidates, reading.view, context, landmark.camera,
                               name, monotonic() - started, adjust_tip=adjust_tip,
-                              predicts_width=predicts_width)
+                              predicts_width=predicts_width, preshape=preshape)
 
 
 def load_upstream_module(path, name):
@@ -92,7 +92,7 @@ def depth_image_tip(view, foreground, surface, frame, width):
     return surface + insertion * frame[:, 0]
 
 
-def register_depth_backend(registry, name, description, generate, *, estimate_insertion=False, predicts_width=True):
+def register_depth_backend(registry, name, description, generate, *, estimate_insertion=False, predicts_width=True, preshape=False):
     plan = partial(plan_depth_grasp, name=name, generate=generate,
-                   estimate_insertion=estimate_insertion, predicts_width=predicts_width)
+                   estimate_insertion=estimate_insertion, predicts_width=predicts_width, preshape=preshape)
     register_grasp_backend(registry, name, description, plan)

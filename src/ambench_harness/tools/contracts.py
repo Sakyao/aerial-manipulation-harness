@@ -10,6 +10,18 @@ from ambench_learn.policies.vlm_tools.vision import Landmark, View
 
 __all__ = ["ToolContext", "Step", "ToolUnavailable"]
 
+
+@dataclass(frozen=True)
+class GraspStep(Step):
+    """A grasp waypoint with an optional preshape measured in joint travel."""
+
+    phase: str = "approach"
+    jaw_joint_sum_m: float | None = None
+
+    def aperture_reached(self, measured_joint_sum_m):
+        return self.jaw_joint_sum_m is None or abs(measured_joint_sum_m - self.jaw_joint_sum_m) <= .002
+
+
 @dataclass(frozen=True)
 class Detection:
     box: list[float]

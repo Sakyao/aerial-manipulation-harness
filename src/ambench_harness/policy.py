@@ -12,6 +12,7 @@ from .images import encode_jpeg
 from .skills import SKILL_DESCRIPTIONS, bind_skill
 from .skills.contracts import Stage
 from .tools import ToolContext, ToolUnavailable
+from .tools.contracts import GraspStep
 from .tools.locate import locate
 from .tools.search import ViewpointSearch
 from .vlm import VlmError
@@ -217,6 +218,8 @@ class HarnessPolicy:
         angle = orientation_error(observation.pose[3:7], step.goal[3:7])
         angle_tolerance = 0.08 if motion.recovery_stage else 0.20
         reached = np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= angle_tolerance
+        if isinstance(step, GraspStep):
+            reached = reached and step.aperture_reached(observation.jaw_width)
         motion.settled = motion.settled + self.dt if reached else 0.
         motion.elapsed += self.dt
         if not reached or motion.settled < step.hold_seconds:

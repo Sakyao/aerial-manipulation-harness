@@ -457,6 +457,8 @@ def main(argv=None):
                         graspgen="Panda checkpoint; source TCP retargeted to FA-Hexa",
                         unavailable_methods={name: "checkpoint requires seven Panda joints" for name in VLA_METHODS})
     pose_protocols = {
+        "geometry": "observed_cloud_gripper_insertion_search",
+        "geometry_depth_difference": "previous_depth_difference_heuristic",
         "ggcnn": "author_kinova_open_loop_perception",
         "grconvnet_v2": "author_baxter_grasp_generator",
         "gpd": "author_cloud_samples",

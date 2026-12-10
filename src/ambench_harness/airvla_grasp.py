@@ -14,7 +14,8 @@ from .adapters.airvla_policy import AirVlaPolicy, _quat, _rotation, _view
 from .adapters.airvla_ee_policy import policy_from_request
 from .adapters.ambench_ee_policy import METHODS as LEMON_VLA_METHODS
 from .tools import ToolContext, ToolUnavailable, make_episode_registry
-from .tools.contracts import Observation, Step, TargetObservation
+from .tools.contracts import GraspStep, Observation, Step, TargetObservation
+from .tools.gripper import CalibratedGripper
 
 CAMERA = "wrist"
 SEGMENTATION = "instance_id_segmentation_fast"
@@ -372,11 +373,13 @@ class GraspTrial:
         if self.steps and not self.done:
             step = self.steps[0]
             self.command = self._interpolate(step, t)
-            if self.command[-1] < 0:
-                self.close_commanded = True
+            joint_sum = robot["gripper_finger_m"] * 2
+            self._observe_gripper_step(step, joint_sum)
             reached = (t >= self.started_step + self.step_duration
                        and np.linalg.norm(measured[:3] - step.goal[:3]) <= step.tolerance
                        and orientation_error(measured[3:7], step.goal[3:7]) <= .20)
+            if isinstance(step, GraspStep):
+                reached = reached and step.aperture_reached(joint_sum)
             if reached:
                 if self.at_goal_since is None:
                     self.at_goal_since = t
@@ -401,6 +404,22 @@ class GraspTrial:
         action = self.command.copy()
         action[3:7] = _quat(_rotation(action[3:7]) * self.adapter.policy_to_native)
         return action
+
+    def _observe_gripper_step(self, step, joint_sum):
+        if not isinstance(step, GraspStep):
+            return
+        gripper = self.adapter.gripper
+        aperture = (gripper.aperture_from_measurement(joint_sum)
+                    if isinstance(gripper, CalibratedGripper) else float(joint_sum))
+        if step.phase != "close":
+            self.diagnostics.update(last_approach_aperture_m=aperture,
+                                    last_approach_joint_sum_m=float(joint_sum),
+                                    commanded_pregrasp_action=float(step.goal[-1]))
+        elif not self.close_commanded:
+            self.diagnostics.update(measured_pregrasp_joint_sum_m=float(joint_sum),
+                                    measured_pregrasp_aperture_m=aperture,
+                                    commanded_close_action=float(step.goal[-1]))
+            self.close_commanded = True
 
     def _shared_quat(self, native_quat):
         return _quat(_rotation(native_quat) * self.adapter.policy_to_native.inv())
