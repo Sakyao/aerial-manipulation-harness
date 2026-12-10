@@ -6,21 +6,23 @@ import sys
 
 import numpy as np
 
-from .depth_grasp import candidate, load_upstream_module, register_depth_backend
+from .depth_grasp import load_upstream_module, planar_candidate, register_depth_backend
+from .planar_crop import CropWindow, crop_mode as resolve_crop_mode, record_prediction
 
 _INPUT_SIZE = 224
 _BAXTER_DEMO_Z_OFFSET_M = 0.04
 
 
-def official_candidates(view, foreground, valid, *, network, device, image_type, post_process, detect_grasps):
+def official_candidates(view, target, valid, *, network, device, image_type, post_process, detect_grasps,
+                        crop_mode, diagnostics, trace_dir=None):
     import torch
 
     height, width = view.depth.shape
     if min(height, width) < _INPUT_SIZE:
         return []
-    row0, col0 = (height - _INPUT_SIZE) // 2, (width - _INPUT_SIZE) // 2
-    end = (row0 + _INPUT_SIZE, col0 + _INPUT_SIZE)
-    start = (row0, col0)
+    window = CropWindow.create(target, _INPUT_SIZE, _INPUT_SIZE, crop_mode)
+    start = (window.row, window.col)
+    end = (window.row + window.size, window.col + window.size)
     # The author's RealSense driver has already scaled depth to metres.
     depth_m = np.where(valid, view.depth, 0).astype(np.float32)
     depth = image_type(depth_m[..., None])
@@ -33,22 +35,14 @@ def official_candidates(view, foreground, valid, *, network, device, image_type,
         prediction = network.predict(torch.from_numpy(channels[None]).to(device))
         quality, angle, widths = post_process(*(prediction[key] for key in ("pos", "cos", "sin", "width")))
     grasps = detect_grasps(quality, angle, widths)
-    if not grasps:
+    first = tuple(grasps[0].center) if grasps else None
+    record_prediction(view, target, window, diagnostics, trace_dir, channels, quality, angle, widths, first)
+    if first is None:
+        diagnostics["rejected"] = "no_first_candidate"
         return []
-    grasp = grasps[0]
-    row, col = grasp.center
-    # The author's demo picks the top candidate; do not substitute another
-    # candidate if it belongs to a different benchmark target.
-    if not foreground[row0 + row, col0 + col]:
-        return []
-    surface = float(view.depth[row0 + row, col0 + col])
-    z = surface - _BAXTER_DEMO_Z_OFFSET_M
-    if z <= 0:
-        return []
-    fx, fy = view.intrinsic[0, 0], view.intrinsic[1, 1]
-    width_m = widths[row, col] * surface * np.hypot(np.cos(grasp.angle) / fx, np.sin(grasp.angle) / fy)
-    return [candidate(view, row0 + row, col0 + col, grasp.angle, width_m, quality[row, col],
-                      projection_depth=z)]
+    # Keep the author's selected candidate, without trying non-first grasps.
+    return planar_candidate(view, target, valid, window, first, grasps[0].angle, widths[first],
+                            quality[first], diagnostics, depth_offset=_BAXTER_DEMO_Z_OFFSET_M)
 
 
 def register(registry, name, options, device, seed):
@@ -74,4 +68,5 @@ def register(registry, name, options, device, seed):
                        post_process=post.post_process_output, detect_grasps=grasp.detect_grasps)
     # The Baxter demo passes XYZ and yaw to its executor and does not gate on predicted width.
     register_depth_backend(registry, name, "Author GR-ConvNet v2 Baxter grasp inference.", generate,
-                           predicts_width=False)
+                           predicts_width=False, crop_mode=resolve_crop_mode(options),
+                           trace_dir=options.get("_crop_trace_dir"))

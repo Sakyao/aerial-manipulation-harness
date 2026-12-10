@@ -6,12 +6,13 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from .depth_grasp import candidate, load_upstream_module, register_depth_backend
+from .depth_grasp import load_upstream_module, planar_candidate, register_depth_backend
+from .planar_crop import CropWindow, crop_mode as resolve_crop_mode, record_prediction
 
 _INPUT_SIZE = 300
 
 
-def official_candidates(view, foreground, valid, *, network, device):
+def official_candidates(view, target, valid, *, network, device, crop_mode, diagnostics, trace_dir=None):
     import cv2
     import torch
 
@@ -19,8 +20,9 @@ def official_candidates(view, foreground, valid, *, network, device):
     # that coverage with a different RGB-D resolution and map back to its K.
     height, width = view.depth.shape
     crop_size = round(min(height, width) * (400 / 480))
-    row0, col0 = (height - crop_size) // 2, (width - crop_size) // 2
-    region = np.s_[row0:row0 + crop_size, col0:col0 + crop_size]
+    window = CropWindow.create(target, crop_size, _INPUT_SIZE, crop_mode)
+    region = window.region
+    diagnostics.update(window.metadata())
     if not valid[region].any():
         return []
     depth = np.where(valid[region], view.depth[region], np.nan).astype(np.float32)
@@ -43,16 +45,12 @@ def official_candidates(view, foreground, valid, *, network, device):
     angle = gaussian_filter(np.arctan2(sin, cos) / 2, 2.)
     row, col = np.unravel_index(quality.argmax(), quality.shape)
     # ALWAYS_MAX=True is the author's open-loop selection.
-    image_scale = crop_size / _INPUT_SIZE
-    pixel_row = row0 + round(row * image_scale)
-    pixel_col = col0 + round(col * image_scale)
-    if not foreground[pixel_row, pixel_col]:
-        return []
-    z = view.depth[pixel_row, pixel_col]
-    fx, fy = view.intrinsic[0, 0], view.intrinsic[1, 1]
-    yaw = angle[row, col]
-    width_m = widths[row, col] * 150. * image_scale * z * np.hypot(np.cos(yaw) / fx, np.sin(yaw) / fy)
-    return [candidate(view, pixel_row, pixel_col, yaw, width_m, quality[row, col])]
+    first = row, col
+    widths_px = widths * 150.
+    record_prediction(view, target, window, diagnostics, trace_dir,
+                      network_depth[None], quality, angle, widths_px, first)
+    return planar_candidate(view, target, valid, window, first, angle[first],
+                            widths_px[first], quality[first], diagnostics)
 
 
 def register(registry, name, options, device, seed):
@@ -70,4 +68,5 @@ def register(registry, name, options, device, seed):
 
     generate = partial(official_candidates, network=network, device=device)
     register_depth_backend(registry, name, "Author GG-CNN Kinova open-loop grasp inference.", generate,
-                           predicts_width=False, preshape=True)
+                           predicts_width=False, preshape=True,
+                           crop_mode=resolve_crop_mode(options), trace_dir=options.get("_crop_trace_dir"))

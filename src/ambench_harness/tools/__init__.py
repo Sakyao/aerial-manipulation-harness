@@ -2,6 +2,7 @@
 from importlib import import_module
 
 from .backends import register_backends
+from .backends.planar_crop import PLANAR_BACKENDS
 from . import contact, extract, place, push_along, retreat, search
 from .contracts import Step, ToolContext, ToolUnavailable
 from .registry import ToolRegistry
@@ -23,6 +24,9 @@ def make_episode_registry(config, output, seed):
             raise ValueError("The GraspGen Panda checkpoint requires Quad Panda or explicit TCP retargeting")
     if options.get("gpd", {}).get("trace"):
         options["gpd"]["_trace_dir"] = str(output / "grasp_trace")
+    active_grasp = config["methods"].get("grasp_pose")
+    if active_grasp in PLANAR_BACKENDS and options.get(active_grasp, {}).get("save_crop_artifacts"):
+        options[active_grasp]["_crop_trace_dir"] = str(output)
     register_backends(registry, options, config["methods"], config["device"], seed)
     for plugin in config.get("plugins", []):
         module, function = plugin.split(":", 1)

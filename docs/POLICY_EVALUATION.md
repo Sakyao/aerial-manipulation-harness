@@ -131,8 +131,8 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 | `geometry` | [geometry_search.py](../src/ambench_harness/tools/backends/geometry_search.py) | 保留原中心和 PCA 闭合方向，使用目标掩码、腕视深度和实际夹爪几何搜索深入量。 |
 | `geometry_depth_difference` | [grasp_geometry.py](../src/ambench_harness/tools/backends/grasp_geometry.py) | 独立消融。保留上一版基于两侧可见深度差的实现。 |
 | `gpd` | [gpd.py](../src/ambench_harness/tools/backends/gpd.py) | 全场景 XYZ 点云和目标采样点。使用 GPD 原版特征、分类器与配置。 |
-| `ggcnn` | [ggcnn.py](../src/ambench_harness/tools/backends/ggcnn.py) | 居中裁剪的深度图、Kinova 单帧开环选点、作者 Cornell PyTorch 检查点。 |
-| `grconvnet_v2` | [grconvnet_v2.py](../src/ambench_harness/tools/backends/grconvnet_v2.py) | 中央 224×224 RGB-D、作者预处理与首选抓姿、Cornell RGB-D 检查点。 |
+| `ggcnn` | [ggcnn.py](../src/ambench_harness/tools/backends/ggcnn.py) | 可选裁剪中心的深度图、Kinova 单帧开环选点、作者 Cornell PyTorch 检查点。 |
+| `grconvnet_v2` | [grconvnet_v2.py](../src/ambench_harness/tools/backends/grconvnet_v2.py) | 固定 224×224 RGB-D、作者预处理与首选抓姿、Cornell RGB-D 检查点。 |
 | `graspgen` | [graspgen.py](../src/ambench_harness/tools/backends/graspgen.py) | 用掩码反投影的目标点云、作者去离群点和 diffusion 采样、Panda 配置。 |
 
 [depth_grasp.py](../src/ambench_harness/tools/backends/depth_grasp.py) 提供相机反投影。
@@ -149,9 +149,59 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 | GPD | [论文](https://arxiv.org/abs/1706.09911)、[候选开口筛选](https://github.com/atenpas/gpd/blob/master/src/gpd/grasp_detector.cpp#L308-L365)、[ROS 输出字段](https://github.com/atenpas/gpd_ros/blob/master/msg/GraspConfig.msg)。GPD 会输出开口宽度，且原版探测器用开口范围筛选候选。公开检测接口未给出将该值转换成关节预调命令的执行算法。 | 保留作者生成、评分、排序和显式目标采样接口。候选还需符合本体的开口限位。选定后沿用完全张开、接近、闭合，预测宽度只参与可执行筛选和诊断。 |
 | GraspGen | [论文](https://arxiv.org/abs/2507.13097)、[光学点云 demo](https://github.com/NVlabs/GraspGen/blob/2dd8852/scripts/demo_object_pc.py)、[公开仿真闭爪脚本](https://github.com/NVlabs/GraspGen/blob/main/scripts/run_grasp_sim_omniverse.py#L28-L62)。推理输出抓姿和置信度。公开仿真 demo 在目标位姿使用关节闭合限位。 | 在基准中完全张开、接近、闭合。AIR-VLA 使用 Panda 权重与 TCP 换算，FA-Hexa 用 Panda 抓姿重定向。未引入宽度预测或估算，FA-Hexa 结果按重定向口径记录。 |
 
-GG-CNN 和 GR-ConvNet v2 先按各自作者规则选择首选抓姿，再检查目标掩码。首选落在其他物体上时记为无可用抓姿。仿真对齐深度已是米，GR-ConvNet v2 的额外相机标定倍率取 1。运行 GR-ConvNet v2 需要作者依赖 `scikit-image`。
+运行 GR-ConvNet v2 需要作者依赖 `scikit-image`。仿真对齐深度已是米，GR-ConvNet v2 的额外相机标定倍率取 1。
 
 FA-Hexa 的两指关节通过 `RobotIO.compute_gripper_targets` 从 `[-1, 1]` 连续插值，单指范围约 1–45 mm。Quad Panda 的 `NativeMpcPipeline` 将同一个归一化命令映射到单指 0–40 mm。物理开度用两指碰撞包围面的间隙计算，满开分别约 90.0 mm 和 79.8 mm。原 MPC 控制输入、低层执行和观测协议沿用现有实现。
+
+### 平面抓姿的指定目标裁剪
+
+GG-CNN 和 GR-ConvNet v2 默认使用 `target_center`。Harness 用第二阶段提供的目标实例掩码的像素质心定位裁剪窗口，
+保留窗口内原始背景、非目标物体及深度信息。目标靠近边缘时把窗口平移至画面内。`image_center`
+按原作者规则把窗口放在整图中心，用于原流程对照。缺少实例掩码时，`target_center` 返回
+`target_center_requires_instance_mask`，两种模式都要求首选中心落在目标区域且有有效深度。
+想用仅检测框的流程时，可显式选择 `image_center`，它沿用原有的检测框检查。
+
+| 方法 | 固定裁剪与网络输入 | 宽度和三维位置 |
+| --- | --- | --- |
+| GG-CNN | 保持裁剪边长等于整图短边的 400/480，随后重采样为 300×300 单通道深度。 | 宽度按裁剪到网络的比例换回原图像素。中心按 OpenCV 的像素中心映射采样原图深度。统一回映射替代旧实现的索引近似，历史输出可能因取整相差一个像素。 |
+| GR-ConvNet v2 | 保持 224×224 的原始 RGB-D 窗口，沿用作者的通道顺序及归一化。 | 中心只加裁剪偏移。预测夹宽使用原始表面深度换算，三维反投影仍使用原作者的 −40 mm 深度补偿。 |
+
+这项适配发生在网络输入端。两种模式都使用相同的预训练权重、网络结构、预处理、输出后处理和作者首选规则。
+首选不属于目标时记为 `no_grasp`，不选后续候选。矩形、光学点、角度和宽度都基于同一个裁剪变换与原图内参。
+可视化中的黄色边框是窗口，青色点是目标质心，绿／红矩形分别表示首选中心属于／不属于目标。
+
+普通 Harness 评测分别设置 `backends.ggcnn.crop_mode` 和 `backends.grconvnet_v2.crop_mode`。
+`save_crop_artifacts` 在各后端配置中可选，普通评测默认关闭，配对抓取评测默认开启。
+普通评测的 `manifest.json` 在 `grasp_crop_modes` 记录实际采用的模式，配对评测则在 `planar_grasp_crops`
+记录模式和图片开关。运行两组配对抓取评测时，复用同一份参考输入和初态，并分别指定裁剪模式。
+
+```bash
+for mode in image_center target_center; do
+  ./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
+    --methods ggcnn grconvnet_v2 --case-limit 2 --crop-mode "$mode" \
+    --references-from runs/lemon-paired-20-2026-12-09 --output-dir "runs/lemon-$mode"
+done
+```
+
+AIR-VLA 对照改用 `--config configs/air-vla.json --cases configs/grasp-meat-can-seeded.json`，以及对应的参考目录。
+评测报告给出首选生成数、目标归属数、`no_grasp` 数和物理成功数。归属既可按有效配对初态计数，也可除以实际生成的首选数。
+逐回合的 `grasp_crops/` 含原始 RGB、目标掩码、裁剪后的 RGB／深度／掩码、归一化输入预览、质量图和首选矩形。
+`network_arrays.npz` 保存原始米制深度、内参、裁剪深度、对齐的网络掩码、精确输入张量和网络后处理图。
+`grasp.json` 的 `diagnostics.planar_grasp` 记录窗口偏移、缩放、原图像素、目标归属及拒绝原因。
+
+#### 裁剪对照验证
+
+64 项单元测试及 8 个子测试通过。两套基准各用 seed 101、102，按相同参考观测和物理初态对照两种裁剪，共 16 个仿真回合。
+
+| 场景 | 方法 | 首选归属（每种模式） | 无抓姿（每种模式） | 物理成功（每种模式） |
+| --- | --- | ---: | ---: | ---: |
+| AM-Bench 柠檬 | GG-CNN | 2/2 | 0/2 | 0/2 |
+| AM-Bench 柠檬 | GR-ConvNet v2 | 2/2 | 0/2 | 0/2 |
+| AIR-VLA 肉罐 | GG-CNN | 2/2 | 0/2 | 1/2 |
+| AIR-VLA 肉罐 | GR-ConvNet v2 | 2/2 | 0/2 | 0/2 |
+
+每个场景另离线重放 20 张固定参考帧。两种裁剪的目标归属计数相同，柠檬的 GG-CNN／GR-ConvNet v2 分别为 20/20、18/20，肉罐分别为 18/20、20/20。
+原图、质量图、首选抓姿和逐回合结果在服务器目录 `runs/planar-crop-paired-5FWtnx/`，总览为 `comparison.md`。
 
 ### Geometry-Search
 

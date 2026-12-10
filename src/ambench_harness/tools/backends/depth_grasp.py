@@ -14,7 +14,8 @@ from .grasp import plan_ranked_grasps, register_grasp_backend
 _APPROACH = np.array([0., 0., 1.])
 
 
-def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False, predicts_width=True, preshape=False):
+def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False, predicts_width=True,
+                     preshape=False, crop_mode=None, trace_dir=None):
     target = args["target"]
     reading = context.target_observations[target]
     landmark = context.landmarks[target]
@@ -27,17 +28,45 @@ def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False,
     else:
         foreground = reading.mask.astype(bool)
     valid = np.isfinite(depth) & (depth > 0)
-    foreground &= valid
+    target_mask = foreground
+    foreground = target_mask & valid
     context.diagnostics.update(operation_point_mode="direct_grasp_pose",
                                scene_points=int(valid.sum()), target_depth_samples=int(foreground.sum()))
+    if crop_mode is not None:
+        diagnostics = context.diagnostics["planar_grasp"] = {
+            "crop_mode": crop_mode, "target_source": "mask" if reading.mask is not None else "landmark_box",
+            "first_candidate": False, "first_target_owned": False,
+        }
+        if crop_mode == "target_center" and reading.mask is None:
+            raise ToolUnavailable("target_center_requires_instance_mask")
     if not foreground.any():
         raise ToolUnavailable("no_target_depth")
-    candidates = generate(reading.view, foreground, valid)
+    if crop_mode is None:
+        candidates = generate(reading.view, foreground, valid)
+    else:
+        candidates = generate(reading.view, target_mask, valid, crop_mode=crop_mode,
+                              diagnostics=diagnostics, trace_dir=trace_dir)
     target_mask = foreground if reading.mask is not None else None
     adjust_tip = partial(depth_image_tip, reading.view, target_mask) if estimate_insertion else None
     return plan_ranked_grasps(candidates, reading.view, context, landmark.camera,
                               name, monotonic() - started, adjust_tip=adjust_tip,
                               predicts_width=predicts_width, preshape=preshape)
+
+
+def planar_candidate(view, target, valid, window, first, yaw, width_px, score, diagnostics, *, depth_offset=0.):
+    row, col = window.source_pixel(*first)
+    if not target[row, col]:
+        diagnostics["rejected"] = "first_candidate_off_target"
+        return []
+    if not valid[row, col] or view.depth[row, col] <= depth_offset:
+        diagnostics["rejected"] = "invalid_first_candidate_depth"
+        return []
+    surface = float(view.depth[row, col])
+    z = surface - depth_offset
+    fx, fy = view.intrinsic[0, 0], view.intrinsic[1, 1]
+    width = width_px * window.scale * surface * np.hypot(np.cos(yaw) / fx, np.sin(yaw) / fy)
+    diagnostics.update(surface_depth_m=surface, projection_depth_m=z)
+    return [candidate(view, row, col, yaw, width, score, projection_depth=z)]
 
 
 def load_upstream_module(path, name):
@@ -92,7 +121,9 @@ def depth_image_tip(view, foreground, surface, frame, width):
     return surface + insertion * frame[:, 0]
 
 
-def register_depth_backend(registry, name, description, generate, *, estimate_insertion=False, predicts_width=True, preshape=False):
+def register_depth_backend(registry, name, description, generate, *, estimate_insertion=False,
+                           predicts_width=True, preshape=False, crop_mode=None, trace_dir=None):
     plan = partial(plan_depth_grasp, name=name, generate=generate,
-                   estimate_insertion=estimate_insertion, predicts_width=predicts_width, preshape=preshape)
+                   estimate_insertion=estimate_insertion, predicts_width=predicts_width, preshape=preshape,
+                   crop_mode=crop_mode, trace_dir=trace_dir)
     register_grasp_backend(registry, name, description, plan)

@@ -30,8 +30,14 @@
       "local_model": "../../../models/ambench/sam2.1-hiera-tiny"
     },
     "ggcnn": {
+      "crop_mode": "target_center",
       "cwd": "../external/ggcnn",
       "checkpoint": "../external/ggcnn/ggcnn_weights_cornell/ggcnn_epoch_23_cornell_statedict.pt"
+    },
+    "grconvnet_v2": {
+      "crop_mode": "target_center",
+      "cwd": "../external/grconvnet-upstream",
+      "checkpoint": "../external/grconvnet-upstream/grconvnet_v2_cornell_state_dict.pt"
     },
     "gpd": {
       "executable": "../external/gpd-build/ambench-gpd",

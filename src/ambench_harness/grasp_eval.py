@@ -22,6 +22,7 @@ from .airvla_grasp import (
 from .adapters.ambench_ee_policy import CONFIG as AMBENCH_OPENPI_CONFIG
 from .adapters.ambench_ee_policy import FINETUNED as LEMON_FINETUNED, ZERO_SHOT as LEMON_ZERO_SHOT
 from .tools.backends import GRASP_POSE_BACKENDS
+from .tools.backends.planar_crop import CROP_MODES, PLANAR_BACKENDS, crop_mode
 
 DEFAULT_METHODS = ("geometry", "gpd", "ggcnn")
 METHODS = GRASP_POSE_BACKENDS
@@ -302,6 +303,13 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
             "candidate_generation_median_s": median(times) if times else None,
             "outcomes": dict(Counter(row["outcome"] for row in paired)),
         }
+        if method in PLANAR_BACKENDS:
+            predictions = [row.get("diagnostics", {}).get("planar_grasp", {}) for row in paired]
+            summary[method].update(
+                first_candidates=sum(p.get("first_candidate", False) for p in predictions),
+                first_target_owned=sum(p.get("first_target_owned", False) for p in predictions),
+                no_grasp=sum(row["outcome"] == "no_grasp" for row in paired),
+            )
     groups = {}
     if cases and methods:
         for dimension in ("object_position", "robot_start"):
@@ -332,6 +340,14 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
         candidate_count = row["with_candidates"] if row["with_candidates"] is not None else "—"
         lines.append(f'| {method} | {row["successes"]}/{row["paired_cases"]} | '
                      f'{candidate_count} | {row["close_commanded"]} | {row[motion_key]} | {latency_text} |')
+    if any(method in PLANAR_BACKENDS for method in summary):
+        lines.extend(("", "| 平面方法 | 首选属于目标 / 配对案例 | 产生首选 / 配对案例 | 无抓姿 / 配对案例 |",
+                      "| --- | ---: | ---: | ---: |"))
+        for method in summary.keys() & set(PLANAR_BACKENDS):
+            row = summary[method]
+            n = row["paired_cases"]
+            lines.append(f'| {method} | {row["first_target_owned"]}/{n} | '
+                         f'{row["first_candidates"]}/{n} | {row["no_grasp"]}/{n} |')
     for dimension, title in (("object_position", "罐体位置"), ("robot_start", "机器人起始位置")):
         if not groups.get(dimension):
             continue
@@ -353,6 +369,9 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
         duration = row.get("sim_seconds")
         duration_text = f"{duration:.2f}" if duration is not None else "—"
         diagnostics = row.get("diagnostics", {})
+        artifacts = diagnostics.get("planar_grasp", {}).get("artifacts")
+        if artifacts:
+            video += f' · [裁剪与首选姿态]({link.parent / artifacts / "crop_and_first_grasp.png"})'
         rejection = ""
         if row["outcome"] == "no_grasp" and diagnostics.get("rejected_width_range_m"):
             smallest, largest = (1_000 * width for width in diagnostics["rejected_width_range_m"])
@@ -373,6 +392,10 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
     parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS))
+    parser.add_argument("--crop-mode", choices=CROP_MODES,
+                        help="Override the crop mode of each selected planar grasp backend")
+    parser.add_argument("--crop-artifacts", action=argparse.BooleanOptionalAction, default=None,
+                        help="Save crop and first-candidate visualizations (enabled by default for paired grasps)")
     parser.add_argument("--policy-url", help="OpenPI WebSocket endpoint for the official pi05_base")
     parser.add_argument("--finetuned-policy-url", help="OpenPI WebSocket endpoint for the benchmark fine-tuned checkpoint")
     parser.add_argument("--finetuned-checkpoint-id", help="Expected fine-tuned checkpoint identity")
@@ -404,6 +427,14 @@ def main(argv=None):
     from .cli import _load_config
 
     config = _load_config(args.config.resolve(), None, None, controller="mpc")
+    crop_modes = {}
+    for method in args.methods:
+        if method in PLANAR_BACKENDS:
+            options = config["backends"].setdefault(method, {})
+            options["crop_mode"] = args.crop_mode or crop_mode(options)
+            enabled = options.get("save_crop_artifacts", True) if args.crop_artifacts is None else args.crop_artifacts
+            options["save_crop_artifacts"] = enabled
+            crop_modes[method] = {key: options[key] for key in ("crop_mode", "save_crop_artifacts")}
     benchmark = config["benchmark"]
     lemon = benchmark == "ambench"
     default_cases = "configs/grasp-cases.json"
@@ -467,6 +498,8 @@ def main(argv=None):
     selected_protocols = {method: pose_protocols[method] for method in args.methods if method in pose_protocols}
     if selected_protocols:
         manifest["grasp_pose_protocols"] = selected_protocols
+    if crop_modes:
+        manifest["planar_grasp_crops"] = crop_modes
     manifest["references_only"] = args.references_only
     if chosen.intersection(VLA_METHODS) and any(case["target"] != "/World/meat_can" for case in cases):
         parser.error("Paired AIR-VLA policies currently support the meat-can task")
