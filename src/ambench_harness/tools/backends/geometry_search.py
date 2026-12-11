@@ -6,6 +6,7 @@ from time import monotonic
 
 import numpy as np
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 from ..contracts import ToolUnavailable
 from ..gripper import CalibratedGripper
@@ -18,9 +19,17 @@ SEARCH_STEP_M = .005
 CLEARANCE_M = .001
 # Bilateral evidence must agree within one sampling step along the finger.
 MIN_SIDE_PIXELS = 3
+INSERTION_RANKINGS = ("deepest", "support")
 
 
-def plan_geometry(args, context, *, generate):
+def insertion_ranking(options):
+    mode = options.get("insertion_ranking", "deepest")
+    if mode not in INSERTION_RANKINGS:
+        raise ValueError("geometry.insertion_ranking must be deepest or support")
+    return mode
+
+
+def plan_geometry(args, context, *, generate, ranking="deepest"):
     target = args["target"]
     reading = context.target_observations[target]
     view = reading.view
@@ -40,12 +49,15 @@ def plan_geometry(args, context, *, generate):
     frame = grasp[3:12].reshape(3, 3)
     scene, rows, cols = cloud_from_view(view)
     target_mask = foreground[rows, cols]
+    keep = without_current_gripper(scene, target_mask, view, context.observation, context.gripper)
+    context.diagnostics["self_gripper_points_removed"] = int(np.count_nonzero(~keep))
+    scene, target_mask = scene[keep], target_mask[keep]
     surface = grasp[:3]
     tool_frame = view.optical_to_local @ frame
     initial_tip = (context.observation.pose[:3] - view.origin) @ tool_frame + context.gripper.tip_offset
     initial_tip -= surface @ frame
     insertion = search_insertion(scene, target_mask, view, surface, frame, context.gripper,
-                                 initial_tip, context.diagnostics)
+                                 initial_tip, context.diagnostics, ranking=ranking)
     grasp = grasp.copy()
     grasp[:3] += insertion * frame[:, 0]
     steps = plan_ranked_grasps([grasp], view, context, context.landmarks[target].camera,
@@ -55,8 +67,26 @@ def plan_geometry(args, context, *, generate):
     return steps
 
 
-def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_tip, diagnostics):
-    """Return the best observed bilateral fit with verified distal clearance."""
+def without_current_gripper(scene, target_mask, view, observation, gripper):
+    # The wrist depth includes the currently visible fingers and palm. They
+    # move with the commanded grasp and are not fixed scene obstacles. Keep
+    # the depth image intact so self-occluded rays still provide no evidence
+    # of free space behind the measured surface.
+    rotation = Rotation.from_quat(np.roll(observation.pose[3:7], -1)).as_matrix()
+    tip = observation.pose[:3] + rotation @ gripper.tip_offset
+    in_gripper = (scene @ view.optical_to_local.T + view.origin - tip) @ rotation
+    fraction = (observation.jaw_width - gripper.closed_width) / (gripper.open_width - gripper.closed_width)
+    fingers = gripper.fingers(2 * fraction - 1.)
+    boxes = np.concatenate((fingers, gripper.palm[None]))
+    self_points = np.zeros(len(scene), dtype=bool)
+    for box in boxes:
+        self_points |= _inside(in_gripper, box + np.array([[-CLEARANCE_M], [CLEARANCE_M]]))
+    return ~self_points | target_mask
+
+
+def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_tip, diagnostics,
+                     *, ranking="deepest"):
+    """Rank only feasible insertions, with bilateral support required in either mode."""
     fingers = gripper.fingers(1.)
     palm = gripper.palm
     boxes = np.concatenate((fingers, palm[None]))
@@ -77,7 +107,7 @@ def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_
     obstacles = points[local & ~target_mask]
     rejection = Counter()
     examined = []
-    best = None
+    best_key, best_depth = None, None
     for depth in offsets:
         shift = np.array([depth, 0., 0.])
         full = boxes + shift
@@ -109,25 +139,26 @@ def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_
             rejection[reason] += 1
             examined.append({"depth_m": float(depth), "rejected": reason})
             continue
-        # Measure the open links' clearance to observed material. Rank on the
-        # weaker contact support first, then clearance; use shallower ties.
         margin = _clearance(scene_local, full)
-        candidate = (pair_count, margin, -float(depth))
+        if ranking == "support":
+            key = (pair_count, margin, -float(depth))
+        else:
+            key = (float(depth), margin)
         examined.append({"depth_m": float(depth), "bilateral_pairs": pair_count,
                          "clearance_m": margin, "contact_span_m": contact_width,
                          "approach_distance_m": approach})
-        if best is None or candidate > best:
-            best = candidate
+        if best_key is None or key > best_key:
+            best_key, best_depth = key, float(depth)
     diagnostics.update(
         geometry_search={"asset": gripper.source, "step_m": SEARCH_STEP_M, "clearance_m": CLEARANCE_M,
-                         "maximum_insertion_m": max_depth,
+                         "maximum_insertion_m": max_depth, "insertion_ranking": ranking,
                          "open_aperture_m": gripper.aperture(1.), "candidates": examined,
                          "open_finger_bounds_m": fingers.tolist(), "palm_bounds_m": palm.tolist(),
                          "rejections": dict(rejection)},
         candidate_rejections=dict(rejection), scene_points=len(scene), target_depth_samples=len(target))
-    if best is None:
+    if best_depth is None:
         raise ToolUnavailable("geometry_search_no_grasp")
-    return -best[2]
+    return best_depth
 
 
 def _inside(points, box):

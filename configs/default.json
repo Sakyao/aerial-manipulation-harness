@@ -35,6 +35,7 @@
       "checkpoint": "../external/ggcnn/ggcnn_weights_cornell/ggcnn_epoch_23_cornell_statedict.pt"
     },
     "grconvnet_v2": {
+      "projection_depth": "surface",
       "crop_mode": "target_center",
       "cwd": "../external/grconvnet-upstream",
       "checkpoint": "../external/grconvnet-upstream/grconvnet_v2_cornell_state_dict.pt"

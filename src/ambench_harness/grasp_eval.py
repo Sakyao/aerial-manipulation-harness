@@ -22,6 +22,7 @@ from .airvla_grasp import (
 from .adapters.ambench_ee_policy import CONFIG as AMBENCH_OPENPI_CONFIG
 from .adapters.ambench_ee_policy import FINETUNED as LEMON_FINETUNED, ZERO_SHOT as LEMON_ZERO_SHOT
 from .tools.backends import GRASP_POSE_BACKENDS
+from .tools.backends.geometry_search import INSERTION_RANKINGS
 from .tools.backends.planar_crop import CROP_MODES, PLANAR_BACKENDS, crop_mode
 
 DEFAULT_METHODS = ("geometry", "gpd", "ggcnn")
@@ -392,6 +393,8 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
     parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS))
+    parser.add_argument("--geometry-ranking", choices=INSERTION_RANKINGS,
+                        help="Override Geometry-Search insertion ranking")
     parser.add_argument("--crop-mode", choices=CROP_MODES,
                         help="Override the crop mode of each selected planar grasp backend")
     parser.add_argument("--crop-artifacts", action=argparse.BooleanOptionalAction, default=None,
@@ -427,6 +430,10 @@ def main(argv=None):
     from .cli import _load_config
 
     config = _load_config(args.config.resolve(), None, None, controller="mpc")
+    if args.geometry_ranking is not None:
+        if "geometry" not in chosen:
+            parser.error("--geometry-ranking requires the geometry backend")
+        config["backends"]["geometry"]["insertion_ranking"] = args.geometry_ranking
     crop_modes = {}
     for method in args.methods:
         if method in PLANAR_BACKENDS:
@@ -500,6 +507,10 @@ def main(argv=None):
         manifest["grasp_pose_protocols"] = selected_protocols
     if crop_modes:
         manifest["planar_grasp_crops"] = crop_modes
+    if "geometry" in chosen:
+        manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
+    if "grconvnet_v2" in chosen:
+        manifest["grconvnet_v2_projection_depth"] = config["backends"]["grconvnet_v2"]["projection_depth"]
     manifest["references_only"] = args.references_only
     if chosen.intersection(VLA_METHODS) and any(case["target"] != "/World/meat_can" for case in cases):
         parser.error("Paired AIR-VLA policies currently support the meat-can task")

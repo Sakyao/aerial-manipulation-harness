@@ -12,6 +12,7 @@ from ambench_harness.grasp_eval import ROOT, main
 from ambench_harness.tools.backends.depth_grasp import plan_depth_grasp
 from ambench_harness.tools.backends.ggcnn import official_candidates as ggcnn_candidates
 from ambench_harness.tools.backends.grconvnet_v2 import official_candidates as grconv_candidates
+from ambench_harness.tools.backends.grasp import nearest_antipodal_frame
 from ambench_harness.tools.backends.planar_crop import CropWindow
 from ambench_harness.tools.contracts import ToolUnavailable
 
@@ -94,7 +95,8 @@ class ArrayImage:
 
 
 @pytest.mark.parametrize("off_target", [False, True])
-def test_grconvnet_keeps_aligned_rgbd_first_candidate_and_40_mm_projection(off_target):
+@pytest.mark.parametrize("depth_offset", [0., .04])
+def test_grconvnet_keeps_aligned_rgbd_and_first_candidate_for_either_projection(off_target, depth_offset):
     shape = 310, 400
     view = make_view(shape)
     mask = np.zeros(shape, dtype=bool)
@@ -120,6 +122,7 @@ def test_grconvnet_keeps_aligned_rgbd_first_candidate_and_40_mm_projection(off_t
         view, mask, np.ones(shape, dtype=bool), network=SimpleNamespace(predict=predict), device="cpu",
         image_type=ArrayImage, post_process=lambda q, a, _, w: (q, a, w),
         detect_grasps=detect, crop_mode="target_center", diagnostics=diagnostics,
+        projection_depth_offset=depth_offset,
     )
     depth, rgb = view.depth[window.region].astype(np.float32) / 255, view.rgb[window.region].astype(np.float32) / 255
     np.testing.assert_array_equal(captured[0][0], depth - depth.mean())
@@ -129,7 +132,7 @@ def test_grconvnet_keeps_aligned_rgbd_first_candidate_and_40_mm_projection(off_t
         assert candidates == []  # Do not promote the second, on-target grasp.
         assert diagnostics["rejected"] == "first_candidate_off_target"
     else:
-        assert_projection(candidates[0], view, (275, 310), yaw, 45., .04)
+        assert_projection(candidates[0], view, (275, 310), yaw, 45., depth_offset)
 
 
 def make_view(shape):
@@ -171,3 +174,19 @@ def test_grasp_manifest_records_effective_crop_modes(mode, capsys):
     manifest = json.loads(capsys.readouterr().out)
     expected = {"crop_mode": mode or "target_center", "save_crop_artifacts": True}
     assert manifest["planar_grasp_crops"] == {"ggcnn": expected, "grconvnet_v2": expected}
+
+
+def test_nearest_antipodal_roll_keeps_approach_and_grasp_axis():
+    view = SimpleNamespace(optical_to_local=np.eye(3))
+    source = np.diag([1., -1., -1.])
+    current = np.array([1., 0., 0., 0.])
+    frame, diagnostics = nearest_antipodal_frame(source, view, current)
+    np.testing.assert_allclose(frame, np.eye(3))
+    np.testing.assert_array_equal(frame[:, 0], source[:, 0])
+    np.testing.assert_array_equal(frame[:, 1], -source[:, 1])
+    assert diagnostics["original_rotation_from_current_rad"] == pytest.approx(np.pi)
+    assert diagnostics["selected_rotation_from_current_rad"] == pytest.approx(0.)
+    assert diagnostics["antipodal_roll_flipped"]
+    unchanged, same = nearest_antipodal_frame(frame, view, current)
+    np.testing.assert_array_equal(unchanged, frame)
+    assert not same["antipodal_roll_flipped"]

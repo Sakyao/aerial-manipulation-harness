@@ -34,7 +34,7 @@ def require_target_depth(scene_points, foreground, context):
 
 
 def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
-                       predicts_width=True, adjust_tip=None, preshape=False):
+                       predicts_width=True, adjust_tip=None, preshape=False, antipodal_roll=False):
     """Apply the same score ordering, gripper check and motion to each pose backend."""
     context.diagnostics.update(candidate_count=len(raw), candidate_generation_wall_s=elapsed)
     rejected = Counter()
@@ -61,6 +61,9 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
                 rejected["width_outside_gripper_limits"] += 1
                 rejected_widths.append(float(width))
                 continue
+        roll = {}
+        if antipodal_roll:
+            frame, roll = nearest_antipodal_frame(frame, view, context.observation.pose[3:7])
         surface = grasp[:3]
         tip = adjust_tip(surface, frame, grasp[13]) if adjust_tip is not None else surface
         jaw = context.gripper.command_for_aperture(float(grasp[13])) if preshape else 1.
@@ -80,6 +83,7 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
             "pregrasp_aperture_target_m": (context.gripper.aperture(jaw)
                                           if isinstance(context.gripper, CalibratedGripper) else float(joint_sum)),
             "close_jaw_command": -1.,
+            **roll,
         }
         if adjust_tip is not None:
             grasp_info["surface_depth_m"] = float(surface[2])
@@ -95,6 +99,22 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
             float(context.gripper.closed_width), float(context.gripper.open_width)
         ]
     raise ToolUnavailable(f"no_compatible_{backend}_grasp")
+
+
+def nearest_antipodal_frame(frame, view, current_quat):
+    """Choose the shortest rotation among two equivalent parallel-jaw axes."""
+    current = Rotation.from_quat(np.roll(current_quat, -1))
+    relative = current.inv() * Rotation.from_matrix(view.optical_to_local @ frame)
+    alternative = relative * Rotation.from_rotvec([np.pi, 0., 0.])
+    original_angle = float(relative.magnitude())
+    flipped_angle = float(alternative.magnitude())
+    flip = flipped_angle < original_angle
+    chosen = frame * [1., -1., -1.] if flip else frame
+    return chosen, {
+        "antipodal_roll_flipped": flip,
+        "original_rotation_from_current_rad": original_angle,
+        "selected_rotation_from_current_rad": min(original_angle, flipped_angle),
+    }
 
 
 def grasp_steps(tip, frame, view, context, *, jaw=1., preshape_joint_sum=None):

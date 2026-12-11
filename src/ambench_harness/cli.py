@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
 from .tools.backends import BACKENDS
+from .tools.backends.geometry_search import insertion_ranking
+from .tools.backends.grconvnet_v2 import projection_depth_mode
 from .tools.backends.planar_crop import PLANAR_BACKENDS, crop_mode
 from .experiment import CONTROLLERS, PLATFORMS, PROFILE_CHOICES, ambench_profile
 from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
@@ -232,6 +234,8 @@ def _load_config(
     if not all(isinstance(method, str) and method.strip() for method in config["methods"].values()):
         raise ValueError("Each method must name a registered backend")
 
+    config["backends"] = dict(config["backends"])
+    config["backends"].setdefault("geometry", {})
     for name, options in config["backends"].items():
         if name not in BACKENDS or not isinstance(options, dict):
             raise ValueError(f"Unknown backend or invalid options for {name}")
@@ -239,6 +243,10 @@ def _load_config(
             options["crop_mode"] = crop_mode(options)
             if type(options.get("save_crop_artifacts", False)) is not bool:
                 raise ValueError(f"backends.{name}.save_crop_artifacts must be true or false")
+        if name == "geometry":
+            options["insertion_ranking"] = insertion_ranking(options)
+        if name == "grconvnet_v2":
+            options["projection_depth"] = projection_depth_mode(options)
         for key in ("checkpoint", "config", "executable", "cwd", "local_model", "python_path"):
             if key in options:
                 if not isinstance(options[key], str) or not options[key].strip():
@@ -566,6 +574,8 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
     active_grasp = config["methods"].get("grasp_pose")
     if config.get("policy", "harness") == "harness" and active_grasp in PLANAR_BACKENDS:
         manifest["grasp_crop_modes"] = {active_grasp: crop_mode(config["backends"].get(active_grasp, {}))}
+    if config.get("policy", "harness") == "harness" and active_grasp == "geometry":
+        manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
     for filename in ("episodes.jsonl", "tool_events.jsonl"):
         (output_dir / filename).touch()
     episodes = []

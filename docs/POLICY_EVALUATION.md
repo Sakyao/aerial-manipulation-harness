@@ -145,7 +145,7 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 | 方法 | 作者公开实现 | Harness 的本体适配和差异 |
 | --- | --- | --- |
 | GG-CNN | [论文第 V-D 节](https://arxiv.org/abs/1804.05172)、[Kinova 开环源码](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L32-L145)。作者读取预测宽度并在接近前调节手指，然后下降、闭爪和抬升。候选取作者推理节点的首选像素并直接读取深度。 | 用当前图像内参将网络宽度转换为米，以碰撞网格和滑动关节上下限换算开度。在当前姿态预调开度，并用关节反馈确认到达，再按原 MPC 接近。超过物理范围时按本体限位饱和。保留作者的先调宽再接近顺序，执行器采用基准 MPC，未移植 Kinova 电机参数、力停靠或视觉闭环。 |
-| GR-ConvNet v2 | [论文](https://www.mdpi.com/1424-8220/22/16/6208)、[Baxter 推理](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py)、[Baxter 执行](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L73-L89)。公开执行脚本收到的是 XYZ 和旋转角，先主动开爪，接近后闭爪。 | 开度指令为完全张开、接近、闭合。记录网络宽度供分析，宽度不参与预调或候选筛选。仍使用作者公开推理脚本的相机深度换算，以及基准末端坐标适配。MPC 接近取代 Baxter 的分步下降和力停靠。 |
+| GR-ConvNet v2 | [论文](https://www.mdpi.com/1424-8220/22/16/6208)、[Baxter 推理](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py)、[Baxter 执行](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L73-L89)。公开执行脚本收到的是 XYZ 和旋转角，先主动开爪，接近后闭爪。 | 开度指令为完全张开、接近、闭合。记录网络宽度供分析，宽度不参与预调或候选筛选。在航空本体上用实测表面和已标定的 TCP 生成闭爪目标，Baxter 深度模式可单独启用。MPC 接近取代 Baxter 的分步下降和力停靠。 |
 | GPD | [论文](https://arxiv.org/abs/1706.09911)、[候选开口筛选](https://github.com/atenpas/gpd/blob/master/src/gpd/grasp_detector.cpp#L308-L365)、[ROS 输出字段](https://github.com/atenpas/gpd_ros/blob/master/msg/GraspConfig.msg)。GPD 会输出开口宽度，且原版探测器用开口范围筛选候选。公开检测接口未给出将该值转换成关节预调命令的执行算法。 | 保留作者生成、评分、排序和显式目标采样接口。候选还需符合本体的开口限位。选定后沿用完全张开、接近、闭合，预测宽度只参与可执行筛选和诊断。 |
 | GraspGen | [论文](https://arxiv.org/abs/2507.13097)、[光学点云 demo](https://github.com/NVlabs/GraspGen/blob/2dd8852/scripts/demo_object_pc.py)、[公开仿真闭爪脚本](https://github.com/NVlabs/GraspGen/blob/main/scripts/run_grasp_sim_omniverse.py#L28-L62)。推理输出抓姿和置信度。公开仿真 demo 在目标位姿使用关节闭合限位。 | 在基准中完全张开、接近、闭合。AIR-VLA 使用 Panda 权重与 TCP 换算，FA-Hexa 用 Panda 抓姿重定向。未引入宽度预测或估算，FA-Hexa 结果按重定向口径记录。 |
 
@@ -164,7 +164,7 @@ GG-CNN 和 GR-ConvNet v2 默认使用 `target_center`。Harness 用第二阶段�
 | 方法 | 固定裁剪与网络输入 | 宽度和三维位置 |
 | --- | --- | --- |
 | GG-CNN | 保持裁剪边长等于整图短边的 400/480，随后重采样为 300×300 单通道深度。 | 宽度按裁剪到网络的比例换回原图像素。中心按 OpenCV 的像素中心映射采样原图深度。统一回映射替代旧实现的索引近似，历史输出可能因取整相差一个像素。 |
-| GR-ConvNet v2 | 保持 224×224 的原始 RGB-D 窗口，沿用作者的通道顺序及归一化。 | 中心只加裁剪偏移。预测夹宽使用原始表面深度换算，三维反投影仍使用原作者的 −40 mm 深度补偿。 |
+| GR-ConvNet v2 | 保持 224×224 的原始 RGB-D 窗口，沿用作者的通道顺序及归一化。 | 中心只加裁剪偏移。预测夹宽使用原始表面深度换算，默认反投影到实测表面。`projection_depth: baxter` 复现原作者的 −40 mm 输入深度偏移。 |
 
 这项适配发生在网络输入端。两种模式都使用相同的预训练权重、网络结构、预处理、输出后处理和作者首选规则。
 首选不属于目标时记为 `no_grasp`，不选后续候选。矩形、光学点、角度和宽度都基于同一个裁剪变换与原图内参。
@@ -189,6 +189,14 @@ AIR-VLA 对照改用 `--config configs/air-vla.json --cases configs/grasp-meat-c
 `network_arrays.npz` 保存原始米制深度、内参、裁剪深度、对齐的网络掩码、精确输入张量和网络后处理图。
 `grasp.json` 的 `diagnostics.planar_grasp` 记录窗口偏移、缩放、原图像素、目标归属及拒绝原因。
 
+#### 本体执行适配复核
+
+- GG-CNN 和 GR-ConvNet v2 仍按作者规则输出同一个首选抓姿。夹爪闭合轴没有正反，执行时在沿靠近轴相差 180° 的两个姿态中选择离实测末端更近的一个。接触点、闭合轴和预测宽度保持相同。GraspGen 的 Panda 配置也声明了这种反向对称，接入层使用同一换算。GPD 与 Geometry 不经过这一调整。
+- GR-ConvNet v2 给 Baxter 的 −40 mm 目标与其 50 mm 分步下降和力停靠一起使用。直接把该偏移当作航空夹爪的闭爪位置，会让目标位于可见表面之前。`backends.grconvnet_v2.projection_depth` 默认 `surface`，只把原始深度转换为当前本体的 TCP 目标。`baxter` 保留旧移植方式用于对照。
+- GraspGen 的公开 Panda 模型网格沿自身 X 轴放置两指，Z 轴为靠近方向，当前轴映射和 Panda 手掌基准换算已核对。模型排序和候选集合保持作者协议。MPC 的可达性和抵近结果仍记录在逐回合报告。
+- 原 200 轮中，GG-CNN 主要在闭爪后失败。宽度饱和和首选中心出目标都按模型输出与机械限位记账。GR-ConvNet v2 在肉罐上 20 轮均闭爪，全部未抬升至 10 cm。GraspGen 两场景各 20 轮均有候选，各仅 2 轮下发闭爪。
+- 原评测的 GR-ConvNet v2 使用旧 Baxter 深度。新评测的 `manifest.json` 记录 `grconvnet_v2_projection_depth`，`grasp.json` 记录等价姿态选择和调整前后的目标转角。
+
 #### 裁剪对照验证
 
 64 项单元测试及 8 个子测试通过。两套基准各用 seed 101、102，按相同参考观测和物理初态对照两种裁剪，共 16 个仿真回合。
@@ -208,9 +216,12 @@ AIR-VLA 对照改用 `--config configs/air-vla.json --cases configs/grasp-meat-c
 - 输入是固定腕视 RGB-D、相机内参和目标实例掩码。现有中心及 PCA/SVD 方向保持不变；深度图反投影得到完整可见场景点云，再用掩码提取目标点。
 - 夹爪模型从当前仿真实际启用的 [FA-Hexa URDF 配套 USD](../benchmarks/ambench/source/ambench/ambench/assets/robots/hexa_scorpion.usd) 和 Quad Panda 的 `airvla_quad_panda.usda` 读取。用启用碰撞网格在抓姿参考系内的包围盒表示掌部、两指厚度和长度，用 USD 滑动关节及本体控制限位计算满开包围盒。TCP 换算独立于深入量。
 - 参考 [GPD 的几何深入搜索](https://github.com/atenpas/gpd/blob/master/src/gpd/candidate/finger_hand.cpp#L99-L130)，沿相机 Z 以 **5 mm** 步长搜索，范围由有效指长和掌部的位置限定。点云碰撞余量为 **1 mm**。每个候选使用执行时的满开几何，检查固定朝向下从预抓取路点到最终抓姿的轴向扫掠，再检查非目标点是否挡在闭爪扫掠区。
-- 夹持支持由相对两侧的可见轮廓点给出。沿抓取与手指厚度方向配对，两侧各需至少 3 个匹配像素，再按配对数和观测碰撞余量选择，平手选择较浅的位置。这个条件也能评价只看到平面的罐盖，且不补齐隐藏侧面。
+- 夹持支持由相对两侧的可见轮廓点给出。沿抓取与手指厚度方向配对，两侧各需至少 3 个匹配像素，双侧支持仅用作可行性条件。默认 `deepest` 在全部通过的候选中优先选最深的位置，碰撞余量仍为 1 mm。`support` 消融沿用配对数、余量、较浅深度的旧排序。这个条件也能评价只看到平面的罐盖，且不补齐隐藏侧面。
+- 场景点云先按实测末端位姿、指关节开度和夹爪碰撞包围盒剔除当前夹爪自身点，目标掩码内的点始终保留。深度图仍保留原始读数，自身遮挡后的区域继续按未观测处理。
 - 新进入目标表面深度后的指尖/掌部空间必须有深度射线证明可通行。被遮挡、超出画面或没有深度返回的采样点均拒绝该候选。靠近相机的部分与轴向扫掠使用可见点云检查，未覆盖进场时整机姿态变化与视野外碰撞。所有候选被拒时返回 `no_grasp`，记录每个深度和拒绝原因。
 - **深入量**从目标中心像素的可见表面沿相机 Z 起算。**TCP 偏移**只用于从指尖参考换成 MPC 所控末端点。**预抓取距离**仍是原执行的 65 mm，必要时保留原来的额外 175 mm 抵近段。旧算法通过 `--methods geometry_depth_difference` 单独评估。
+
+普通评测用 `backends.geometry.insertion_ranking` 配置排序。同初态抓取评测可用 `--geometry-ranking support` 启用旧排序。`manifest.json` 写入 `geometry_insertion_ranking`，逐回合的 `geometry_search` 保存实际模式。未指定排序的请求统一使用 `deepest`。复跑旧实验时请显式指定 `support`。
 
 每回合 `grasp.json` 记录预测宽度、物理开度目标、归一化指令、最后一个抵近采样的实测开度、闭爪瞬间开度、最终抓姿及搜索候选。未下发闭爪的回合仅有抵近阶段的观测，未虚构闭爪前的测量值。
 

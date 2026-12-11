@@ -69,6 +69,7 @@ class GraspGen:
                 contact_offset = (float(raw["panda_tcp_offset_m"]) if self.retarget_panda_tcp
                                   else PANDA_TOOL_OFFSET_M + context.gripper.tip_offset[0])
                 poses = pack_grasps(raw["transforms"], raw["scores"], contact_offset)
+                antipodal = bool(raw["symmetric_antipodal"].item())
                 context.diagnostics.update(
                     graspgen_model_inference_s=float(raw["inference_s"]),
                     graspgen_filtered_target_points=int(raw["filtered_target_points"]),
@@ -76,7 +77,7 @@ class GraspGen:
                     graspgen_retargeted=self.retarget_panda_tcp,
                 )
         return plan_ranked_grasps(poses, view, context, landmark.camera, "graspgen",
-                                  monotonic() - started, predicts_width=False)
+                                  monotonic() - started, predicts_width=False, antipodal_roll=antipodal)
 
 
 def register(registry, name, options, device, seed):
@@ -117,7 +118,8 @@ def infer(source, output, checkpoint, seed):
     elapsed = monotonic() - started
     panda = load_default_gripper_config(cfg.data.gripper_name)
     np.savez(output, transforms=poses, scores=scores, inference_s=elapsed,
-             filtered_target_points=len(filtered), panda_tcp_offset_m=abs(panda["depth"]))
+             filtered_target_points=len(filtered), panda_tcp_offset_m=abs(panda["depth"]),
+             symmetric_antipodal=panda.get("symmetric_antipodal", False))
 
 
 if __name__ == "__main__":

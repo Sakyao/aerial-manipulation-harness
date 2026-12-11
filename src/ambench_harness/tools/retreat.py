@@ -1,7 +1,5 @@
 """Withdraw after release when the environment's task contract calls for it."""
 
-import numpy as np
-
 from .contracts import Step
 
 

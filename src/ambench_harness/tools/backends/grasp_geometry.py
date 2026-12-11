@@ -5,7 +5,7 @@ from functools import partial
 import numpy as np
 
 from .depth_grasp import candidate, register_depth_backend
-from .geometry_search import plan_geometry
+from .geometry_search import insertion_ranking, plan_geometry
 from .grasp import register_grasp_backend
 
 
@@ -29,8 +29,9 @@ def geometry_candidates(view, foreground, _valid):
 
 def register(registry, name, options, device, seed):
     if name == "geometry":
+        ranking = insertion_ranking(options)
         register_grasp_backend(registry, name, "Point-cloud and calibrated-gripper insertion search.",
-                               partial(plan_geometry, generate=geometry_candidates))
+                               partial(plan_geometry, generate=geometry_candidates, ranking=ranking))
     else:
         register_depth_backend(registry, name, "Geometry with the previous depth-difference insertion.",
                                geometry_candidates, estimate_insertion=True)
