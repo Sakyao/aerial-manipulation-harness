@@ -1,0 +1,160 @@
+{
+  "benchmark": "ambench",
+  "cases": [
+    {
+      "id": "LemonHarvesting--101",
+      "seed": 101,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--102",
+      "seed": 102,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--103",
+      "seed": 103,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--104",
+      "seed": 104,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--105",
+      "seed": 105,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--106",
+      "seed": 106,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--107",
+      "seed": 107,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--108",
+      "seed": 108,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--109",
+      "seed": 109,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--110",
+      "seed": 110,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--111",
+      "seed": 111,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--112",
+      "seed": 112,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--113",
+      "seed": 113,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--114",
+      "seed": 114,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--115",
+      "seed": 115,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--116",
+      "seed": 116,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--117",
+      "seed": 117,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--118",
+      "seed": 118,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--119",
+      "seed": 119,
+      "target": "/World/envs/env_0/lemon"
+    },
+    {
+      "id": "LemonHarvesting--120",
+      "seed": 120,
+      "target": "/World/envs/env_0/lemon"
+    }
+  ],
+  "methods": [
+    "geometry",
+    "ggcnn",
+    "grconvnet_v2",
+    "gpd",
+    "graspgen"
+  ],
+  "camera": "wrist",
+  "depth": "sensor",
+  "target": "simulator_instance_mask",
+  "duration_s": 18.0,
+  "video": true,
+  "platform": "fa_hexa",
+  "controller": "mpc",
+  "success_protocol": "official_lemon_grasp_detach_then_hold_0.5s",
+  "motion_profile": "control_tick_quintic",
+  "task_catalogue": "57b09a5f7306034c61f28502a7dc40d80f844ef22b2159145b46b7a7f11f8747",
+  "task": "LemonHarvesting",
+  "wrist_start_wall_offset_m": 0.3,
+  "withdrawal_m": 0.14,
+  "graspgen": "Panda checkpoint; source TCP retargeted to FA-Hexa",
+  "unavailable_methods": {
+    "pi05_zero_shot_airvla": "checkpoint requires seven Panda joints",
+    "pi05_airvla_meat": "checkpoint requires seven Panda joints"
+  },
+  "grasp_pose_protocols": {
+    "geometry": "observed_cloud_gripper_insertion_search",
+    "ggcnn": "author_kinova_open_loop_perception",
+    "grconvnet_v2": "author_baxter_grasp_generator",
+    "gpd": "author_cloud_samples",
+    "graspgen": "author_object_demo_diffusion"
+  },
+  "planar_grasp_crops": {
+    "ggcnn": {
+      "crop_mode": "target_center",
+      "save_crop_artifacts": true
+    },
+    "grconvnet_v2": {
+      "crop_mode": "target_center",
+      "save_crop_artifacts": true
+    }
+  },
+  "gpd_hand_geometry": "robot",
+  "graspgen_filter_collisions": true,
+  "geometry_insertion_ranking": "deepest",
+  "grconvnet_v2_projection_depth": "surface",
+  "grasp_execution": {
+    "planar_reference": "contact_center",
+    "closure_check": "legacy",
+    "orientation": "legacy",
+    "self_filter": "legacy",
+    "approach": "position"
+  },
+  "references_only": false,
+  "references_from": "/home/datasets/sjs-grasp-final-200-mNx2Ws/refs/lemon"
+}

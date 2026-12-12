@@ -21,13 +21,14 @@ def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False,
     landmark = context.landmarks[target]
     started = monotonic()
     depth = reading.view.depth
-    foreground = np.zeros(depth.shape, dtype=bool)
     if reading.mask is None:
+        foreground = np.zeros(depth.shape, dtype=bool)
         x0, y0, x1, y1 = landmark.box
         foreground[y0:y1, x0:x1] = True
     else:
         foreground = reading.mask.astype(bool)
     valid = np.isfinite(depth) & (depth > 0)
+    # The crop uses the full instance; only valid depth contributes 3D points.
     target_mask = foreground
     foreground = target_mask & valid
     context.diagnostics.update(operation_point_mode="direct_grasp_pose",

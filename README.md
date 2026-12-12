@@ -48,7 +48,7 @@ Omit it when the simulator and selected policy or model service are ready.
 | `--platform` | The robot. AM-Bench offers `fa_hexa`, `ua_hexa`, `ua_quad`, `omni_hexa`, `ee_only`, and `amg`. AIR-VLA offers `quad_panda` and `amg`. |
 | `--controller` | The controller for the selected platform. Standard defaults are `fa_hexa + mpc` and `quad_panda + mpc`. |
 | `--high-level` | Defaults to `harness`. AM-Bench also offers `act`, `diffusion_policy`, and `openpi`. AIR-VLA also offers `openpi` and `airvla_vla`. |
-| `--tasks`, `--repeats`, `--seeds` | Select tasks and runs. By default, the launcher uses the full catalogue and runs three trials per AM-Bench task or one per AIR-VLA task. AIR-VLA uses seed values as repeat IDs for fixed scenes. |
+| `--tasks`, `--repeats`, `--seeds` | Select tasks and runs. By default, the launcher uses the full catalogue and runs three trials per AM-Bench task or one per AIR-VLA task. AIR-VLA whole-task runs use seeds as repeat IDs for fixed scenes. The separate paired grasp evaluator can sample initial states from a seed list. |
 | `--cameras`, `--depth-source` | Choose the observations where the policy supports overrides. Harness supports wrist and front RGB plus sensor or estimated metric depth. |
 | `--method` | Select one tool backend per flag. Common keys are `search`, `detection`, `segmentation`, and `grasp_pose`. Use the same keys under `methods` in a JSON preset. |
 
@@ -127,6 +127,22 @@ and `stage_dashboard.md` and `stage_results.json` for tool-stage evidence such a
 detection, segmentation, 3D localization, grasp-pose generation, and execution.
 Logs and enabled recordings are saved alongside these files under `runs/` or
 the supplied `--output-dir`.
+
+## Paired first-grasp evaluation
+
+Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. Preview the first Lemon case with all five backends using
+
+```bash
+./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
+  --cases configs/grasp-lemon-cases.json --case-limit 1 \
+  --methods geometry ggcnn grconvnet_v2 gpd graspgen \
+  --crop-mode target_center --planar-reference contact_center --dry-run
+```
+
+For Meat-can, use `configs/air-vla.json` with `configs/grasp-meat-can-seeded.json`.
+See [individual seeds and full runs](docs/POLICY_EVALUATION.md#抓姿后端与依赖),
+[method sources, weights and adaptations](docs/GRASP_METHODS.md) and
+[the 200-trial archive](docs/GRASP_200.md). The archive measures grasp execution with a known target. Whole-task results include the upstream policy and task-specific completion criteria.
 
 ## Paired AM-Bench Table II evaluation
 

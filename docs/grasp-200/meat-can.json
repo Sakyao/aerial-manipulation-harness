@@ -1,0 +1,412 @@
+{
+  "benchmark": "air-vla",
+  "cases": [
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-101",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 101,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.022722597101278108,
+        -0.08546874125044174,
+        167.49039854200004
+      ],
+      "tool_offset_m": [
+        0.09903834940310108,
+        -0.09138377917498643,
+        0.3695205966795091
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-102",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 102,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.0985120622116166,
+        0.03247028038134259,
+        -118.9131039411598
+      ],
+      "tool_offset_m": [
+        -0.060260811684079235,
+        0.05188012907768742,
+        0.3276506208175456
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-103",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 103,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.13413403362037685,
+        -0.012236482638282475,
+        78.7849322760851
+      ],
+      "tool_offset_m": [
+        0.17641355728573796,
+        -0.06355418230881107,
+        0.28170569536726864
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-104",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 104,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.12878906045458755,
+        0.10412183236632039,
+        83.4859061052062
+      ],
+      "tool_offset_m": [
+        0.07976109382401889,
+        0.07363745135529487,
+        0.37707159354364067
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-105",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 105,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.1058678177414179,
+        -0.042246778886002936,
+        104.66051756615906
+      ],
+      "tool_offset_m": [
+        0.18715356607681752,
+        -0.07604740219616196,
+        0.3852482936946389
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-106",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 106,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.05899144525749797,
+        0.11231011699278903,
+        -173.96507650656523
+      ],
+      "tool_offset_m": [
+        0.13856282687735771,
+        0.17009074300441726,
+        0.2785027433409879
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-107",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 107,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.07098505129257972,
+        0.022761180509418305,
+        170.02116249323439
+      ],
+      "tool_offset_m": [
+        -0.042582389786118155,
+        0.01961482295355005,
+        0.31634757595914276
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-108",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 108,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.10345433562781234,
+        0.0883776216491044,
+        136.9586312639716
+      ],
+      "tool_offset_m": [
+        -0.1241377308117223,
+        0.048158915876228774,
+        0.2993822530321969
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-109",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 109,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.06171674919035701,
+        -0.011401887193230847,
+        17.003067588768943
+      ],
+      "tool_offset_m": [
+        -0.1334466434634997,
+        -0.011003217729482276,
+        0.41345551539074876
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-110",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 110,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.12159334955711243,
+        -0.03135027570648792,
+        115.79083067220193
+      ],
+      "tool_offset_m": [
+        0.07619077199345516,
+        -0.034579246707751865,
+        0.31104362909281646
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-111",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 111,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.09160775829584794,
+        -0.08042632775067167,
+        159.30699969642467
+      ],
+      "tool_offset_m": [
+        0.0905133073076565,
+        -0.09886064013111337,
+        0.3625747016202685
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-112",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 112,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.005250942459473662,
+        0.04650451602298253,
+        43.140130248580675
+      ],
+      "tool_offset_m": [
+        0.030648833937391123,
+        0.11891178293611818,
+        0.3827720236743489
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-113",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 113,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.13144451034753526,
+        0.10293305059769484,
+        79.94736298079613
+      ],
+      "tool_offset_m": [
+        -0.21822720803924073,
+        0.11192159347194976,
+        0.30580149498187115
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-114",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 114,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.07253805967002151,
+        -0.11259157617257429,
+        59.7333927949243
+      ],
+      "tool_offset_m": [
+        -0.11871271617492199,
+        -0.09022386936270846,
+        0.29303090004473636
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-115",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 115,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.11085266500196461,
+        -0.08485820101449246,
+        -139.1836920869195
+      ],
+      "tool_offset_m": [
+        0.0410559837484491,
+        -0.03908348668528283,
+        0.3987004458333087
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-116",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 116,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.08998010880308499,
+        0.027945450491775714,
+        79.96825476983537
+      ],
+      "tool_offset_m": [
+        0.0015515034217766233,
+        0.05427335586116312,
+        0.38064365111162674
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-117",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 117,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        -0.07277115158144827,
+        -0.09396731422290125,
+        -36.05460805063956
+      ],
+      "tool_offset_m": [
+        -0.13421321547528203,
+        -0.11076913457324282,
+        0.287601868937835
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-118",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 118,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.05907503498295966,
+        -0.08888920420849489,
+        -144.35434421194256
+      ],
+      "tool_offset_m": [
+        0.03428419820845349,
+        -0.04063902131731831,
+        0.3155638930186291
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-119",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 119,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.11936760038196392,
+        -0.08965069437931147,
+        102.27207165474499
+      ],
+      "tool_offset_m": [
+        0.12632379501938873,
+        -0.0035749555933284882,
+        0.35298558751754194
+      ]
+    },
+    {
+      "id": "manipulation_room__place_the_meat_can_on_the_plate--seed-120",
+      "task": "manipulation_room__place_the_meat_can_on_the_plate",
+      "seed": 120,
+      "scene": "manipulation_room",
+      "task_index": 6,
+      "target": "/World/meat_can",
+      "offset": [
+        0.004182627122169741,
+        -0.08717851203169477,
+        163.05102975861968
+      ],
+      "tool_offset_m": [
+        0.028531061720130813,
+        -0.07103937785733204,
+        0.4110636422736113
+      ]
+    }
+  ],
+  "methods": [
+    "geometry",
+    "ggcnn",
+    "grconvnet_v2",
+    "gpd",
+    "graspgen"
+  ],
+  "camera": "wrist",
+  "depth": "sensor",
+  "target": "simulator_instance_mask",
+  "duration_s": 18.0,
+  "video": true,
+  "platform": "quad_panda",
+  "controller": "mpc",
+  "success_protocol": "grasp_lift_hold_v1",
+  "motion_profile": "control_tick_quintic",
+  "task_catalogue": "e2ace5be8584e3daa1fa0142ab5075ebcf932a2bb091a8fa8f56b70a818a9329",
+  "grasp_pose_protocols": {
+    "geometry": "observed_cloud_gripper_insertion_search",
+    "ggcnn": "author_kinova_open_loop_perception",
+    "grconvnet_v2": "author_baxter_grasp_generator",
+    "gpd": "author_cloud_samples",
+    "graspgen": "author_object_demo_diffusion"
+  },
+  "planar_grasp_crops": {
+    "ggcnn": {
+      "crop_mode": "target_center",
+      "save_crop_artifacts": true
+    },
+    "grconvnet_v2": {
+      "crop_mode": "target_center",
+      "save_crop_artifacts": true
+    }
+  },
+  "gpd_hand_geometry": "robot",
+  "graspgen_filter_collisions": true,
+  "geometry_insertion_ranking": "deepest",
+  "grconvnet_v2_projection_depth": "surface",
+  "grasp_execution": {
+    "planar_reference": "contact_center",
+    "closure_check": "legacy",
+    "orientation": "legacy",
+    "self_filter": "legacy",
+    "approach": "position"
+  },
+  "references_only": false,
+  "references_from": "/home/datasets/sjs-grasp-final-200-mNx2Ws/refs/meat-can"
+}

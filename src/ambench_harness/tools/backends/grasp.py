@@ -54,7 +54,11 @@ def check_compensated_pose(view, mask, hand, tip, frame, diagnostics):
 def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
                        predicts_width=True, adjust_tip=None, preshape=False, antipodal_roll=False,
                        target_mask=None, allow_flip=None):
-    """Apply the same score ordering, gripper check and motion to each pose backend."""
+    """Validate score-ordered camera-frame rows before building one physical attempt.
+
+    Columns are XYZ in metres, a row-major 3x3 rotation, score and width in
+    metres (NaN when absent). Width gating and jaw preshaping are independent.
+    """
     context.diagnostics.update(candidate_count=len(raw), candidate_generation_wall_s=elapsed)
     rejected = Counter()
     rejected_widths = []

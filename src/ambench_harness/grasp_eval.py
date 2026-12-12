@@ -388,11 +388,12 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", type=Path)
+    parser.add_argument("--cases", type=Path, help="Case JSON. Use a seeds list to select seeded starts.")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/air-vla.json")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
-    parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS))
+    parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS),
+                        help="Ordered backends per case (default: %(default)s)")
     from .tools.execution import MODES, settings
     for key, choices in MODES.items():
         parser.add_argument("--" + key.replace("_", "-"), choices=choices)
@@ -406,7 +407,7 @@ def main(argv=None):
     parser.add_argument("--finetuned-policy-url", help="OpenPI WebSocket endpoint for the benchmark fine-tuned checkpoint")
     parser.add_argument("--finetuned-checkpoint-id", help="Expected fine-tuned checkpoint identity")
     parser.add_argument("--references-only", action="store_true", help="Capture and validate starts before evaluating methods")
-    parser.add_argument("--case-limit", type=int)
+    parser.add_argument("--case-limit", type=int, help="Use the first N cases in specification order")
     parser.add_argument("--duration", type=float, default=18.)
     parser.add_argument("--worker-timeout", type=float, default=900.)
     parser.add_argument("--video", action="store_true")

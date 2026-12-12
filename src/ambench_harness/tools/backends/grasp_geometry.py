@@ -28,6 +28,8 @@ def geometry_candidates(view, foreground, _valid):
 
 
 def register(registry, name, options, device, seed):
+    # Both geometry modes share the centre and closing axis. Only the depth
+    # difference ablation uses depth_image_tip through register_depth_backend.
     if name == "geometry":
         ranking = insertion_ranking(options)
         register_grasp_backend(registry, name, "Point-cloud and calibrated-gripper insertion search.",

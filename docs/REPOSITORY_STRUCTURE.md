@@ -54,6 +54,19 @@ scripts/evaluate.sh
 | [report.py](../src/ambench_harness/report.py)、[stage_report.py](../src/ambench_harness/stage_report.py) | 整理任务结果、耗时、失败原因及各阶段工具事件。 |
 | [integrations/gpd/](../integrations/gpd/) 与 [tests/](../tests/) | GPD 导出器构建代码，以及 Harness 的回归测试。 |
 
+## 单次抓取评测的文件分工
+
+[单次抓取入口](../scripts/evaluate-grasps.sh)以案例文件选择场景与种子。[完整说明](POLICY_EVALUATION.md#抓姿后端与依赖)包含指定种子和双场景命令。五种算法的接口与适配见[方法记录](GRASP_METHODS.md)，冻结实验见[结果归档](GRASP_200.md)。
+
+| 位置 | 职责 |
+| --- | --- |
+| `src/ambench_harness/grasp_eval.py` | 生成计划、采集或复用参考帧、逐方法启动独立进程，输出 `manifest.json`、`results.json` 和 `report.md` |
+| `ambench_grasp.py`、`airvla_grasp.py` | 柠檬准备与摘取判分、桌面初态与抬升判分，复用抓取回合的数据记录和执行接口 |
+| `tools/backends/__init__.py` | 注册五个抓姿后端和独立的旧深度差对照。Geometry 由 `grasp_geometry.py` 注册，`geometry_search.py` 搜索深入位置 |
+| `tools/backends/planar_crop.py`、`depth_grasp.py`、`grasp.py` | 平面裁剪与证据、反投影、公共候选校验与末端路点 |
+| `tools/gripper.py`、`execution.py`、`self_filter.py`、`backends/orientation.py`、`contact_guard.py` | 本体标定、参考点与闭爪判定、点云自滤、朝向检查与接触保护，具体开关由实验配置决定 |
+| `scripts/calibrate-grasp-contact.py` | 独立接触传感器标定工具。常规评测不调用 |
+
 ## 共享框架里的入口和依赖
 
 | 目录或模块 | 职责 |
@@ -199,9 +212,9 @@ AM-Bench 的 `environment` 支持 `wind_force_world_n`、
 | AIR-VLA + Harness 或 OpenPI EE8 | `airvla_worker.py` | 启动 AIR-VLA 场景，接 Harness 或 8 维 OpenPI 策略，用对应本体的 MPC 和物理判分。 |
 | AIR-VLA + 原版 12 维 VLA | `airvla_baseline.py` | 调 AIR-VLA 的原版动作链和评分器，再把结果接回统一看板。 |
 
-## 到哪里看结果
+## 整任务评测输出
 
-每次运行会创建一个 `runs/` 子目录，也可以用 `--output-dir` 指定路径。
+以下文件由整任务入口生成，默认位于 `runs/` 下，也可通过 `--output-dir` 指定目录。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -213,8 +226,4 @@ AM-Bench 的 `environment` 支持 `wind_force_world_n`、
 
 ## 当前兼容状态
 
-早期迁移验证覆盖了 FA-Hexa 和 AMG 的 24 个 AM-Bench MPC 配置加载及绝对末端动作接口。上面的控制器表列的是可调度组合，各组合的仿真成绩仍以实际回合为准。
-
-FAHexa 的 6.1 迁移使用统一的输入转换处理惯量、质量矩阵和重力补偿力。Isaac Lab 的代理张量和 PhysX 的 Warp 数组转换为 Torch 张量后，再用于原有控制计算。按按钮、框架装配和取柠檬三个场景均完成了复位和 120 步物理冒烟测试。柠檬场景复测使用服务器的本地 USD 资产缓存。
-
-FAHexa 用 Qwen3-VL-8B-Instruct 完成了 PressButton 的完整回合（种子 101，官方通过，仿真用时 4.98 秒），同时保存前视和腕视录像。任务完成率以各基准的完整回合判分为准。
+FA-Hexa 的 Isaac Sim 6.1 适配将 PhysX 的 Warp 数组转换为 Torch 张量，用于惯量、质量矩阵与重力补偿。控制器表列出可调度组合，仿真结果以具体任务的运行记录为准。

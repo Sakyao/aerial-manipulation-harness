@@ -13,3 +13,26 @@ tmp/
 /benchmarks/air_vla/environments
 /benchmarks/air_vla/isaac_assets
 ._*
+
+# Local credentials and workstation files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.DS_Store
+
+# Simulator output, trained weights and local archives
+*.log
+*.mp4
+*.mkv
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.tar
+*.tar.gz
+*.bundle
+/checkpoints/
+/recordings/
