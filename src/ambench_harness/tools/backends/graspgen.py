@@ -41,7 +41,7 @@ class GraspGen:
         self.checkpoint = Path(options["checkpoint"])
         self.dependencies = Path(options["python_path"])
         self.seed = seed
-        self.filter_collisions = options.get("filter_collisions", True)
+        self.filter_collisions = options.get("filter_collisions", False)
         if type(self.filter_collisions) is not bool:
             raise ValueError("graspgen.filter_collisions must be boolean")
         self.retarget_panda_tcp = options.get("retarget_panda_tcp", False)

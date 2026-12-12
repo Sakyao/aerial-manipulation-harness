@@ -103,7 +103,8 @@ class HarnessPolicy:
         if stage.tool == "grasp" and "selected_grasp" in context.diagnostics:
             from .tools.execution import ClosureGate
             from .tools.contact_guard import ContactGuard
-            self.guard = ContactGuard() if self.execution.get("approach") == "force_guarded" else None
+            planar = backend in ("ggcnn", "grconvnet_v2") and self.execution.get("closure_check") == "position_or_contact"
+            self.guard = ContactGuard(planar=planar) if self.execution.get("approach") == "force_guarded" else None
             self.gate = (ClosureGate() if self.guard or
                          self.execution.get("closure_check") == "measured_contact_region" else None)
             self.closing = False
@@ -238,7 +239,7 @@ class HarnessPolicy:
                     step = motion.steps[0]
             if not self.failure and not self.closing:
                 block = self.gate.check(now, self.gripper, observation.pose, self.finger_positions,
-                                        log["selected_grasp"], log)
+                                        log["selected_grasp"], log, guard=self.guard)
                 ready = block is None
                 if step.phase == "close":
                     if block:

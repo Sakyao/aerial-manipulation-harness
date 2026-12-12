@@ -68,7 +68,8 @@ class GraspTrial:
         self.gate = ClosureGate()
         self.execution = request.get("config", {}).get("grasp_execution", {})
         from .tools.contact_guard import ContactGuard
-        self.guard = ContactGuard() if self.execution.get("approach") == "force_guarded" else None
+        planar = self.method in ("ggcnn", "grconvnet_v2") and self.execution.get("closure_check") == "position_or_contact"
+        self.guard = ContactGuard(planar=planar) if self.execution.get("approach") == "force_guarded" else None
         self.force_samples = None
         self.initial = None
         self.outcome = None
@@ -220,6 +221,8 @@ class GraspTrial:
         self.at_goal_since = None
 
     def _interpolate(self, step, t):
+        if self.step_duration == 0.:
+            return step.goal.copy()
         fraction = min(1., (t - self.started_step) / self.step_duration)
         blend = fraction**3 * (10. - 15. * fraction + 6. * fraction**2)
         position = self.start_command[:3] + blend * (step.goal[:3] - self.start_command[:3])
@@ -441,10 +444,14 @@ class GraspTrial:
             if previous is None and self.guard.frozen is not None:
                 self.command[:7] = self.guard.frozen
                 self._start_step(t)
+                if self.guard.planar and step.phase == "dock":
+                    # The latched hold has zero travel. End the dock now and
+                    # issue close on the next tick, still monitoring overload.
+                    self.step_duration = 0.
         if self.close_commanded or (not self.guard and self.execution.get("closure_check") != "measured_contact_region"):
             return True
         reason = self.gate.check(t, self.adapter.gripper, measured, self.finger_positions,
-                                 self.diagnostics["selected_grasp"], self.diagnostics)
+                                 self.diagnostics["selected_grasp"], self.diagnostics, guard=self.guard)
         if reason and step.phase == "close":
             self.outcome = "closure_blocked_" + reason
         return not reason

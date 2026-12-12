@@ -39,7 +39,7 @@
       "checkpoint": "../external/grconvnet-upstream/grconvnet_v2_cornell_state_dict.pt"
     },
     "graspgen": {
-      "filter_collisions": true,
+      "filter_collisions": false,
       "cwd": "../external/graspgen-upstream",
       "checkpoint": "../external/graspgen-models/graspgen_franka_panda.yml",
       "python_path": "../external/graspgen-python"

@@ -35,7 +35,8 @@ def forces(scene):
 
 
 class ContactGuard:
-    def __init__(self):
+    def __init__(self, *, planar=False):
+        self.planar = planar
         self.frozen = None
         self.overload_start = None
 
@@ -59,7 +60,9 @@ class ContactGuard:
                 state[key] = max(value, state.get(key, 0.))
         if max(palm, wrist) >= TOUCH:
             return "wrist_contact" if wrist > palm else "palm_contact"
-        if not closing and side >= TOUCH:
+        # A light oblique touch can have a tangential component. Use the
+        # calibrated load bound for abnormal lateral impact on planar picks.
+        if not closing and side >= (OVERLOAD if self.planar else TOUCH):
             return "lateral_collision"
         if resistance >= OVERLOAD:
             if self.overload_start is None:

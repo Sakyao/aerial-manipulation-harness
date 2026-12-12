@@ -107,7 +107,8 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
         if backend == "grconvnet_v2" and options.get("planar_reference") == "contact_center":
             context.diagnostics["compensated_pose"] = dict(tip_camera_m=tip.tolist(),
                                                          rotation_camera=frame.tolist())
-            check_compensated_pose(view, target_mask, context.gripper, tip, frame, context.diagnostics)
+            if options.get("grconvnet_collision") == "reject":
+                check_compensated_pose(view, target_mask, context.gripper, tip, frame, context.diagnostics)
         steps = grasp_steps(tip, frame, view, context, jaw=jaw, preshape_joint_sum=joint_sum if preshape else None)
         grasp_info = {
             "detector_rank": rank,

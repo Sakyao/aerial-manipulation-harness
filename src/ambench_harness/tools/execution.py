@@ -6,7 +6,8 @@ from .contracts import ToolUnavailable
 
 MODES = {
     "planar_reference": ("reference_surface", "contact_center"),
-    "closure_check": ("legacy", "measured_contact_region"),
+    "closure_check": ("legacy", "measured_contact_region", "position_or_contact"),
+    "grconvnet_collision": ("off", "reject"),
     "orientation": ("legacy", "symmetric_feasible"),
     "self_filter": ("legacy", "raw", "robot_geometry"),
     "approach": ("position", "force_guarded"),
@@ -22,6 +23,8 @@ def settings(data):
         if value not in choices:
             raise ValueError(f"Invalid {key}: {value!r}")
         result[key] = value
+    if result["closure_check"] == "position_or_contact" and result["approach"] != "force_guarded":
+        raise ValueError("position_or_contact requires force_guarded")
     return result
 
 
@@ -96,7 +99,7 @@ class ClosureGate:
     def __init__(self):
         self.previous = None
 
-    def check(self, t, hand, pose, joints, selected, log):
+    def check(self, t, hand, pose, joints, selected, log, *, guard=None):
         if getattr(hand, "band", None) is None or joints is None:
             return "missing_measured_hand"
         if not np.all(np.isfinite(pose)) or not np.all(np.isfinite(joints)):
@@ -112,6 +115,12 @@ class ClosureGate:
         limits = closure_limits(hand)
         state.update(speed_m_s=speed, time_s=float(t))
         reason = None
+        planar = guard is not None and guard.planar
+        # The measured stop replaces the planned depth only on axial contact.
+        # Guard.update has already checked lateral, palm, wrist and overload faults.
+        if planar and guard.frozen is not None:
+            log.update(last_gate=state, closure_block=None, dock_stop="contact")
+            return None
         if abs(state["axial_error_m"]) > limits["axial_m"]:
             reason = "axial_error"
         elif state["lateral_error_m"] > limits["lateral_m"]:
@@ -122,6 +131,10 @@ class ClosureGate:
                 state["actual_tip_insertion_m"] <= 0 or
                 state["actual_tip_insertion_m"] < selected["planned_tip_insertion_m"] - limits["axial_m"]):
             reason = "insufficient_insertion"
+        elif planar:
+            # Preshape is already verified before moving. Avoid a second width
+            # or speed veto on the two open-loop planar approaches.
+            log["dock_stop"] = "position"
         elif abs(state["aperture_m"] - selected["pregrasp_aperture_target_m"]) > .002:
             reason = "aperture_error"
         elif speed is None or speed > limits["speed_m_s"]:

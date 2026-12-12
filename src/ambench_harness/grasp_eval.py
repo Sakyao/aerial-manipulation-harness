@@ -435,6 +435,9 @@ def main(argv=None):
 
     config = _load_config(args.config.resolve(), None, None, controller="mpc")
     config["grasp_execution"].update({k: getattr(args, k) for k in MODES if getattr(args, k) is not None})
+    if config["grasp_execution"]["closure_check"] == "position_or_contact":
+        if not chosen <= set(PLANAR_BACKENDS) or config["grasp_execution"]["approach"] != "force_guarded":
+            parser.error("position_or_contact requires planar backends and --approach force_guarded")
     if config["grasp_execution"] != settings({}) and (chosen - set(GRASP_POSE_BACKENDS)):
         parser.error("Execution-layer options require pose backends only")
     if (config["grasp_execution"]["planar_reference"] == "contact_center" and "grconvnet_v2" in chosen
@@ -520,7 +523,7 @@ def main(argv=None):
     if "gpd" in chosen:
         manifest["gpd_hand_geometry"] = config["backends"].get("gpd", {}).get("hand_geometry", "robot")
     if "graspgen" in chosen:
-        manifest["graspgen_filter_collisions"] = config["backends"].get("graspgen", {}).get("filter_collisions", True)
+        manifest["graspgen_filter_collisions"] = config["backends"].get("graspgen", {}).get("filter_collisions", False)
     if "geometry" in chosen:
         manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
     if "grconvnet_v2" in chosen:

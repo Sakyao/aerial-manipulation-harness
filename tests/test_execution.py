@@ -229,3 +229,63 @@ def test_predicted_aperture_round_trip(panda):
         q = hand.command_for_aperture(width)
         joint_sum = hand.closed_width + (q+1.)/2 * (hand.open_width-hand.closed_width)
         assert hand.aperture_from_measurement(joint_sum) == pytest.approx(min(width,hand.aperture(1.)))
+
+
+@pytest.mark.parametrize("panda", [False, True])
+def test_planar_closure_stops_on_contact_or_measured_position(panda):
+    from collections import deque
+    from ambench_harness.airvla_grasp import GraspTrial
+    from ambench_harness.tools.contracts import GraspStep
+    from ambench_harness.tools.execution import ClosureGate
+    from ambench_harness.tools.contact_guard import ContactGuard
+
+    hand = load_hand(panda)
+    target = np.array([0., 0., 0., 1., 0., 0., 0., 1.])
+    trial = object.__new__(GraspTrial)
+    trial.adapter = SimpleNamespace(gripper=hand)
+    trial.steps = deque([GraspStep(target.copy(), .02, phase="dock"),
+                         GraspStep(np.r_[target[:7], -1.], .13, phase="close")])
+    trial.command = target.copy()
+    trial.finger_positions = np.array(hand.joint_stops)[:, 1]
+    trial.gate, trial.guard = ClosureGate(), ContactGuard(planar=True)
+    trial.force_samples = np.zeros((1, 4, 3))
+    trial.execution = dict(closure_check="position_or_contact", approach="force_guarded")
+    trial.close_commanded = False
+    trial.diagnostics = dict(selected_grasp=dict(ee_goal_local=target.tolist(),
+        surface_local_m=[hand.center, 0., 0.], planned_tip_insertion_m=hand.front-hand.center))
+    dock = trial.steps[0]
+    before = target.copy()
+    before[0] -= .012
+    assert not trial._check_dock(dock, 0., before)
+    assert trial.diagnostics["closure_block"] == "axial_error"
+    assert trial._check_dock(dock, .02, target)
+    assert trial.diagnostics["dock_stop"] == "position"
+    assert trial.guard.frozen is None
+    assert not trial._check_dock(dock, .04, before)
+    trial.force_samples[0, 0] = [-.25, .15, 0.]
+    assert trial._check_dock(dock, .06, before)
+    assert trial.diagnostics["dock_stop"] == "contact"
+    assert trial.diagnostics["closure_block"] is None
+    np.testing.assert_allclose(trial._interpolate(trial.steps[0], .06), before)
+    trial.steps.popleft()
+    trial._start_step(.06)
+    trial.force_samples[:] = 0.
+    assert trial._check_dock(trial.steps[0], .08, before)
+    np.testing.assert_allclose(trial._interpolate(trial.steps[0], .08), np.r_[before[:7], -1.])
+    trial._record_closure(before)
+    assert trial.diagnostics["at_close"]["axial_error_m"] == pytest.approx(-.012)
+
+
+def test_planar_abnormal_contacts_still_stop():
+    from ambench_harness.tools.contact_guard import ContactGuard, OVERLOAD, PERSISTENCE
+    pose = np.r_[0., 0., 0., 1., 0., 0., 0.]
+    for link, fault in [(0, "lateral_collision"), (2, "palm_contact"), (3, "wrist_contact")]:
+        forces = np.zeros((1, 4, 3))
+        forces[0, link, 1] = OVERLOAD * 2
+        assert ContactGuard(planar=True).update(forces, pose, [], 0., {}) == fault
+    guard = ContactGuard(planar=True)
+    forces = np.zeros((1, 4, 3))
+    forces[0, 0, 0] = -2 * OVERLOAD
+    assert guard.update(forces, pose, [], 0., {}) is None
+    assert guard.update(forces, pose, [], PERSISTENCE, {}, closing=True) == "axial_overload"
+    assert guard.update(None, pose, [], .1, {}) == "invalid_contact_sensor"
