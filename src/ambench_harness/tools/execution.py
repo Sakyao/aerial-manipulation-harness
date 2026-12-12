@@ -115,11 +115,9 @@ class ClosureGate:
         limits = closure_limits(hand)
         state.update(speed_m_s=speed, time_s=float(t))
         reason = None
-        planar = guard is not None and guard.planar
-        # The measured stop replaces the planned depth only on axial contact.
-        # Guard.update has already checked lateral, palm, wrist and overload faults.
-        if planar and guard.frozen is not None:
-            log.update(last_gate=state, closure_block=None, dock_stop="contact")
+        if guard is not None and guard.planar:
+            # Pad geometry is diagnostic here. The executor checks normal arrival.
+            log.update(last_gate=state, closure_block=None)
             return None
         if abs(state["axial_error_m"]) > limits["axial_m"]:
             reason = "axial_error"
@@ -131,10 +129,6 @@ class ClosureGate:
                 state["actual_tip_insertion_m"] <= 0 or
                 state["actual_tip_insertion_m"] < selected["planned_tip_insertion_m"] - limits["axial_m"]):
             reason = "insufficient_insertion"
-        elif planar:
-            # Preshape is already verified before moving. Avoid a second width
-            # or speed veto on the two open-loop planar approaches.
-            log["dock_stop"] = "position"
         elif abs(state["aperture_m"] - selected["pregrasp_aperture_target_m"]) > .002:
             reason = "aperture_error"
         elif speed is None or speed > limits["speed_m_s"]:

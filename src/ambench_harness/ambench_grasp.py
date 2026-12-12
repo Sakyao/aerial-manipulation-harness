@@ -103,7 +103,7 @@ class LemonTrial(GraspTrial):
             return self.command
         step = self.steps[0]
         dock_ready = self._check_dock(step, t, measured.pose)
-        if self.done:
+        if self.done or (not dock_ready and getattr(step, "phase", None) == "close"):
             return self.command
         step = self.steps[0]  # may have been latched at measured contact
         self.command = self._interpolate(step, t)
@@ -116,10 +116,11 @@ class LemonTrial(GraspTrial):
                    and orientation_error(measured.pose[3:7], step.goal[3:7]) <= .20)
         if isinstance(step, GraspStep):
             reached = reached and step.aperture_reached(measured.jaw_width)
+        reached, hold = self._arrival(step, t, reached)
         if reached:
             if self.at_goal_since is None:
                 self.at_goal_since = t
-            if t - self.at_goal_since + 1e-9 >= step.hold_seconds:
+            if t - self.at_goal_since + 1e-9 >= hold:
                 self.steps.popleft()
                 if not self.lifting:
                     self.completed += 1

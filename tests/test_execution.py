@@ -232,48 +232,94 @@ def test_predicted_aperture_round_trip(panda):
 
 
 @pytest.mark.parametrize("panda", [False, True])
-def test_planar_closure_stops_on_contact_or_measured_position(panda):
-    from collections import deque
+@pytest.mark.parametrize("method", ["ggcnn", "grconvnet_v2"])
+@pytest.mark.parametrize("contact", [False, True])
+def test_planar_trial_through_lift(panda, method, contact):
+    """Drive the production control ticks. Never advance the waypoint queue in the test."""
+    from scipy.spatial.transform import Rotation
     from ambench_harness.airvla_grasp import GraspTrial
-    from ambench_harness.tools.contracts import GraspStep
-    from ambench_harness.tools.execution import ClosureGate
-    from ambench_harness.tools.contact_guard import ContactGuard
+    from ambench_harness.ambench_grasp import LemonTrial
+    from ambench_harness.tools.backends.grasp import grasp_steps
 
     hand = load_hand(panda)
-    target = np.array([0., 0., 0., 1., 0., 0., 0., 1.])
-    trial = object.__new__(GraspTrial)
-    trial.adapter = SimpleNamespace(gripper=hand)
-    trial.steps = deque([GraspStep(target.copy(), .02, phase="dock"),
-                         GraspStep(np.r_[target[:7], -1.], .13, phase="close")])
-    trial.command = target.copy()
+    dt = .02 if panda else 1 / 120
+    execution = dict(closure_check="position_or_contact", approach="force_guarded")
+    trial = (GraspTrial if panda else LemonTrial)(dict(
+        case=dict(target="object"), method=method, output=".", reference=".",
+        config=dict(grasp_execution=execution)))
+    trial.adapter = SimpleNamespace(gripper=hand, policy_to_native=Rotation.identity())
+    trial.initial = {"poses": {"object": [0., 0., 0.]}}
+    trial.max_withdrawal = 0.
+    trial.command = np.array([-.10, 0., 0., 1., 0., 0., 0., 1.])
+    trial.force_samples = np.zeros((5 if panda else 1, 4, 3))
     trial.finger_positions = np.array(hand.joint_stops)[:, 1]
-    trial.gate, trial.guard = ClosureGate(), ContactGuard(planar=True)
-    trial.force_samples = np.zeros((1, 4, 3))
-    trial.execution = dict(closure_check="position_or_contact", approach="force_guarded")
-    trial.close_commanded = False
-    trial.diagnostics = dict(selected_grasp=dict(ee_goal_local=target.tolist(),
-        surface_local_m=[hand.center, 0., 0.], planned_tip_insertion_m=hand.front-hand.center))
-    dock = trial.steps[0]
-    before = target.copy()
-    before[0] -= .012
-    assert not trial._check_dock(dock, 0., before)
-    assert trial.diagnostics["closure_block"] == "axial_error"
-    assert trial._check_dock(dock, .02, target)
-    assert trial.diagnostics["dock_stop"] == "position"
-    assert trial.guard.frozen is None
-    assert not trial._check_dock(dock, .04, before)
-    trial.force_samples[0, 0] = [-.25, .15, 0.]
-    assert trial._check_dock(dock, .06, before)
-    assert trial.diagnostics["dock_stop"] == "contact"
-    assert trial.diagnostics["closure_block"] is None
-    np.testing.assert_allclose(trial._interpolate(trial.steps[0], .06), before)
-    trial.steps.popleft()
-    trial._start_step(.06)
-    trial.force_samples[:] = 0.
-    assert trial._check_dock(trial.steps[0], .08, before)
-    np.testing.assert_allclose(trial._interpolate(trial.steps[0], .08), np.r_[before[:7], -1.])
-    trial._record_closure(before)
-    assert trial.diagnostics["at_close"]["axial_error_m"] == pytest.approx(-.012)
+    ctx = SimpleNamespace(gripper=hand, observation=SimpleNamespace(pose=trial.command), execution=execution)
+    view = SimpleNamespace(origin=np.zeros(3), optical_to_local=np.eye(3))
+    trial.steps.extend(grasp_steps(hand.tip_offset, np.eye(3), view, ctx,
+                                  preshape_joint_sum=hand.open_width if method == "ggcnn" else None))
+    trial.diagnostics["selected_grasp"] = dict(ee_goal_local=trial.steps[-1].goal.tolist(),
+        surface_local_m=[hand.center, 0., 0.], planned_tip_insertion_m=hand.front-hand.center)
+    trial._start_step(0.)
+    stop = None
+    for tick in range(round(12 / dt)):
+        t = tick * dt
+        measured = trial.command.copy()
+        trial.force_samples.fill(0.)
+        phase = getattr(trial.steps[0], "phase", None)
+        if phase == "dock" or (phase == "close" and not contact):
+            if contact and measured[0] > -.04:
+                trial.force_samples[0, 0, 0] = -.25
+                stop = measured[:7].copy()
+            elif not contact:
+                # Within the public tolerance, beyond the former geometric veto.
+                measured[0] = min(measured[0], -.012)
+                measured[1] = .007
+        if phase == "close" and not trial.close_commanded and contact:
+            measured[0] -= .023  # tracking drift must not restart approach
+        if trial.close_commanded:
+            trial.force_samples[:, 0, 0] = -2.
+        if panda:
+            obs = {"time_s": t, "robot": {"gripper_finger_m": hand.open_width/2}}
+            action = trial.update(obs, None, None, trial.command, measured[:3], measured[3:7])
+        else:
+            obs = SimpleNamespace(pose=measured, jaw_width=hand.open_width)
+            action = trial.advance(t, obs, np.zeros(3), False)
+        assert not trial.done, trial.outcome
+        if stop is not None:
+            np.testing.assert_allclose(action[:7], stop, atol=1e-8)
+        assert action[-1] == (-1. if trial.close_commanded else 1.)
+        if trial.lifting:
+            break
+    assert trial.lifting and trial.close_commanded
+    log = trial.diagnostics
+    assert log["dock_stop"] == ("contact" if contact else "position")
+    delay = log["first_close_s"] - log["dock_end_s"]
+    assert delay == pytest.approx(.1 if method == "ggcnn" else dt)
+    if contact:
+        assert log["dock_end_s"] == log["contact_guard"]["stop_s"]
+    else:
+        assert "stop_s" not in log["contact_guard"]
+        assert log["at_close"]["axial_error_m"] == pytest.approx(-.012)
+    assert log["contact_guard"]["axial_n"] == pytest.approx(2.)
+
+
+def test_planar_force_projection_and_grip_safety():
+    from ambench_harness.tools.contact_guard import ContactGuard
+    pose = np.r_[0., 0., 0., 1., 0., 0., 0.]
+    guard = ContactGuard(planar=True)
+    forces = np.zeros((2, 4, 3))
+    forces[:, :2, 0] = [[1.395, -1.381], [-.08, .01]]
+    log = {}
+    assert guard.update(forces, pose, [], 0., log) is None
+    assert guard.frozen is None
+    assert log["contact_guard"]["axial_n"] == pytest.approx(.07)
+    forces[:, :2, 0] = [[-.07, -.06], [0., 0.]]
+    assert guard.update(forces, pose, [], .02, log) is None
+    assert guard.frozen is not None
+    for link, fault in [(2, "palm_contact"), (3, "wrist_contact")]:
+        forces[0, link, 2] = .3
+        assert guard.update(forces, pose, [], .1, log, closing=True) == fault
+        forces.fill(0.)
 
 
 def test_planar_abnormal_contacts_still_stop():
@@ -287,5 +333,39 @@ def test_planar_abnormal_contacts_still_stop():
     forces = np.zeros((1, 4, 3))
     forces[0, 0, 0] = -2 * OVERLOAD
     assert guard.update(forces, pose, [], 0., {}) is None
-    assert guard.update(forces, pose, [], PERSISTENCE, {}, closing=True) == "axial_overload"
+    assert guard.update(forces, pose, [], PERSISTENCE, {}) == "axial_overload"
     assert guard.update(None, pose, [], .1, {}) == "invalid_contact_sensor"
+
+
+@pytest.mark.parametrize("method", ["ggcnn", "grconvnet_v2"])
+def test_harness_contact_transition(method):
+    from collections import deque
+    from ambench_harness.policy import HarnessPolicy, Motion
+    from ambench_harness.tools.contact_guard import ContactGuard
+    from ambench_harness.tools.contracts import GraspStep
+    from ambench_harness.tools.execution import ClosureGate
+
+    hand = load_hand(True)
+    actor = object.__new__(HarnessPolicy)
+    actor.gripper = hand
+    actor.gate, actor.guard = ClosureGate(), ContactGuard(planar=True)
+    actor.finger_positions = np.array(hand.joint_stops)[:, 1]
+    actor.stages, actor.index = [SimpleNamespace(tool="grasp")], 0
+    actor.command = np.r_[0., 0., 0., 1., 0., 0., 0., 1.]
+    goal = actor.command.copy()
+    goal[0] += .04
+    steps = deque([GraspStep(goal.copy(), .02, phase="dock"),
+                   GraspStep(np.r_[goal[:7], -1.], .13, phase="close", hold_seconds=.38)])
+    log = dict(selected_grasp=dict(ee_goal_local=goal.tolist()))
+    actor.motion = Motion(method, steps, 0., 0., log, [])
+    actor.closing, actor.failure, actor.dt = False, None, .02
+    actor.force_samples = np.zeros((1, 4, 3))
+    actor.force_samples[0, 0, 0] = -.25
+    actor._begin_step()
+    for tick in range(7):
+        actor.tick = tick
+        actor._execute(SimpleNamespace(pose=actor.command.copy(), jaw_width=.08))
+        assert not actor.failure
+        assert actor.command[0] == pytest.approx(0.)
+        assert actor.command[-1] == (-1. if tick >= (5 if method == "ggcnn" else 1) else 1.)
+        actor.force_samples.fill(0.)

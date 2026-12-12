@@ -40,6 +40,12 @@ class ContactGuard:
         self.frozen = None
         self.overload_start = None
 
+    def finish_dock(self, t, method, log):
+        """End approach once, without a second continuous pose-settling test."""
+        log.update(dock_stop="contact" if self.frozen is not None else "position",
+                   dock_end_s=float(t))
+        self.close_after = t + (.1 if method == "ggcnn" else 0.)
+
     def update(self, samples, pose, steps, t, log, closing=False):
         if (samples is None or samples.ndim != 3 or samples.shape[1:] != (4, 3) or not len(samples)
                 or not np.isfinite(samples).all() or not np.isfinite(pose).all()):
@@ -47,7 +53,11 @@ class ContactGuard:
         axis = Rotation.from_quat(np.roll(pose[3:7], -1)).as_matrix()[:, 0]
         finger = samples[:, :2]
         projection = finger @ axis
-        resistance = float(np.maximum(-projection, 0.).sum(axis=1).max())
+        if self.planar:
+            # Combine simultaneous forces before taking the interval peak.
+            resistance = float(np.maximum(-(finger.sum(axis=1) @ axis), 0.).max())
+        else:
+            resistance = float(np.maximum(-projection, 0.).sum(axis=1).max())
         side = float(np.linalg.norm(finger - projection[..., None]*axis, axis=-1).max())
         palm, wrist = np.linalg.norm(samples[:, 2:], axis=-1).max(axis=0).tolist()
         state = log.setdefault("contact_guard", dict(speed_m_s=DOCK_SPEED, touch_n=TOUCH,
@@ -62,6 +72,10 @@ class ContactGuard:
             return "wrist_contact" if wrist > palm else "palm_contact"
         # A light oblique touch can have a tangential component. Use the
         # calibrated load bound for abnormal lateral impact on planar picks.
+        if self.planar and closing:
+            # Palm/wrist and sensor faults above remain active during grip.
+            self.overload_start = None
+            return None
         if not closing and side >= (OVERLOAD if self.planar else TOUCH):
             return "lateral_collision"
         if resistance >= OVERLOAD:

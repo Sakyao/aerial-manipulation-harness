@@ -391,6 +391,8 @@ class GraspTrial:
             dock_ready = self._check_dock(step, t, measured)
             if self.done:
                 return native_command
+            if not dock_ready and getattr(step, "phase", None) == "close":
+                return self._native_command()
             step = self.steps[0]  # may have been latched at measured contact
             self.command = self._interpolate(step, t)
             joint_sum = robot["gripper_finger_m"] * 2
@@ -403,10 +405,11 @@ class GraspTrial:
                        and orientation_error(measured[3:7], step.goal[3:7]) <= .20)
             if isinstance(step, GraspStep):
                 reached = reached and step.aperture_reached(joint_sum)
+            reached, hold = self._arrival(step, t, reached)
             if reached:
                 if self.at_goal_since is None:
                     self.at_goal_since = t
-                if t - self.at_goal_since + 1e-9 >= step.hold_seconds:
+                if t - self.at_goal_since + 1e-9 >= hold:
                     self.steps.popleft()
                     if not self.lifting:
                         self.completed += 1
@@ -427,9 +430,19 @@ class GraspTrial:
                     return native_command
                 self.outcome = "lift_not_reached" if self.lifting else (
                     "close_pose_not_reached" if self.close_commanded else "approach_not_reached")
+        return self._native_command()
+
+    def _native_command(self):
         action = self.command.copy()
         action[3:7] = _quat(_rotation(action[3:7]) * self.adapter.policy_to_native)
         return action
+
+    def _arrival(self, step, t, reached):
+        if (self.guard and self.guard.planar and getattr(step, "phase", None) == "dock"
+                and (reached or self.guard.frozen is not None)):
+            self.guard.finish_dock(t, self.method, self.diagnostics)
+            return True, 0.
+        return reached, step.hold_seconds
 
     def _check_dock(self, step, t, measured):
         if getattr(step, "phase", None) not in ("dock", "close"):
@@ -445,13 +458,17 @@ class GraspTrial:
                 self.command[:7] = self.guard.frozen
                 self._start_step(t)
                 if self.guard.planar and step.phase == "dock":
-                    # The latched hold has zero travel. End the dock now and
-                    # issue close on the next tick, still monitoring overload.
+                    # Stop interpolation immediately, keeping the preshaped jaw.
                     self.step_duration = 0.
         if self.close_commanded or (not self.guard and self.execution.get("closure_check") != "measured_contact_region"):
             return True
         reason = self.gate.check(t, self.adapter.gripper, measured, self.finger_positions,
                                  self.diagnostics["selected_grasp"], self.diagnostics, guard=self.guard)
+        if not reason and step.phase == "close" and self.guard and self.guard.planar:
+            if t + 1e-9 < self.guard.close_after:
+                return False
+            if self.method == "ggcnn":
+                self._start_step(t)  # Waiting time does not count towards grip hold.
         if reason and step.phase == "close":
             self.outcome = "closure_blocked_" + reason
         return not reason

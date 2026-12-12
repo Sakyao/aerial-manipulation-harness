@@ -244,6 +244,8 @@ class HarnessPolicy:
                 if step.phase == "close":
                     if block:
                         self.failure = "closure_blocked_" + block
+                    elif self.guard and self.guard.planar and now + 1e-9 < self.guard.close_after:
+                        return
                     else:
                         self.closing = True
                         log["at_close"] = log["last_gate"].copy()
@@ -259,9 +261,14 @@ class HarnessPolicy:
         reached = ready and np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= angle_tolerance
         if isinstance(step, GraspStep):
             reached = reached and step.aperture_reached(observation.jaw_width)
+        hold = step.hold_seconds
+        if (self.guard and self.guard.planar and getattr(step, "phase", None) == "dock"
+                and (reached or self.guard.frozen is not None)):
+            self.guard.finish_dock(now, motion.backend, log)
+            reached, hold = True, 0.
         motion.settled = motion.settled + self.dt if reached else 0.
         motion.elapsed += self.dt
-        if not reached or motion.settled < step.hold_seconds:
+        if not reached or motion.settled < hold:
             if motion.elapsed > motion.deadline:
                 if not motion.recovery_stage:
                     block = motion.diagnostics.get("closure_block")
