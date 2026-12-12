@@ -63,6 +63,13 @@ class GraspTrial:
         self.reference = Path(request["reference"])
         self.target = self.case["target"]
         self.diagnostics = {}
+        self.finger_positions = None
+        from .tools.execution import ClosureGate
+        self.gate = ClosureGate()
+        self.execution = request.get("config", {}).get("grasp_execution", {})
+        from .tools.contact_guard import ContactGuard
+        self.guard = ContactGuard() if self.execution.get("approach") == "force_guarded" else None
+        self.force_samples = None
         self.initial = None
         self.outcome = None
         self.success = False
@@ -178,9 +185,15 @@ class GraspTrial:
                             axes[:, 0], axes[:, 1], CAMERA, box)
         config = self.request["config"]
         registry = make_episode_registry(config, self.output, self.case["seed"])
+        captured = reference["initial_state"]
+        # AIR references store native wrist orientation while the shared planner uses +X/+Y.
+        native = captured["poses"]["tool"][3:7]
+        snapshot = Observation(np.r_[captured["poses"]["tool"][:3],
+            self._shared_quat(native) if hasattr(self.adapter, "policy_to_native") else native, 1.],
+            captured["gripper_m"])
         context = ToolContext(Observation(measured, robot["gripper_finger_m"] * 2),
                               {"target": landmark}, {CAMERA: view}, self.adapter.gripper, 1., False,
-                              {"target": TargetObservation(view, mask)}, self.diagnostics)
+                              {"target": TargetObservation(view, mask, captured_robot=snapshot)}, self.diagnostics)
         try:
             steps = registry.plan("grasp_pose", self.method, {"target": "target"}, context)
         except ToolUnavailable as error:
@@ -372,10 +385,17 @@ class GraspTrial:
             self._score(t, pose(self.target)[0], measured, robot["gripper_finger_m"] * 2)
         if self.steps and not self.done:
             step = self.steps[0]
+            dock_ready = self._check_dock(step, t, measured)
+            if self.done:
+                return native_command
+            step = self.steps[0]  # may have been latched at measured contact
             self.command = self._interpolate(step, t)
             joint_sum = robot["gripper_finger_m"] * 2
+            if getattr(step, "phase", None) == "close" and not self.close_commanded:
+                self.diagnostics["first_close_s"] = float(t)
+                self._record_closure(measured)
             self._observe_gripper_step(step, joint_sum)
-            reached = (t >= self.started_step + self.step_duration
+            reached = (dock_ready and t >= self.started_step + self.step_duration
                        and np.linalg.norm(measured[:3] - step.goal[:3]) <= step.tolerance
                        and orientation_error(measured[3:7], step.goal[3:7]) <= .20)
             if isinstance(step, GraspStep):
@@ -399,11 +419,42 @@ class GraspTrial:
             else:
                 self.at_goal_since = None
             if not self.done and t > self.deadline:
+                if self.diagnostics.get("closure_block"):
+                    self.outcome = "closure_blocked_" + self.diagnostics["closure_block"]
+                    return native_command
                 self.outcome = "lift_not_reached" if self.lifting else (
                     "close_pose_not_reached" if self.close_commanded else "approach_not_reached")
         action = self.command.copy()
         action[3:7] = _quat(_rotation(action[3:7]) * self.adapter.policy_to_native)
         return action
+
+    def _check_dock(self, step, t, measured):
+        if getattr(step, "phase", None) not in ("dock", "close"):
+            return True
+        if self.guard:
+            previous = self.guard.frozen
+            failure = self.guard.update(self.force_samples, measured, self.steps, t,
+                                        self.diagnostics, self.close_commanded)
+            if failure:
+                self.outcome = failure
+                return False
+            if previous is None and self.guard.frozen is not None:
+                self.command[:7] = self.guard.frozen
+                self._start_step(t)
+        if self.close_commanded or (not self.guard and self.execution.get("closure_check") != "measured_contact_region"):
+            return True
+        reason = self.gate.check(t, self.adapter.gripper, measured, self.finger_positions,
+                                 self.diagnostics["selected_grasp"], self.diagnostics)
+        if reason and step.phase == "close":
+            self.outcome = "closure_blocked_" + reason
+        return not reason
+
+    def _record_closure(self, measured):
+        from .tools.execution import measured_geometry
+        hand = self.adapter.gripper
+        if getattr(hand, "band", None) and self.finger_positions is not None:
+            self.diagnostics["at_close"] = measured_geometry(
+                hand, measured, self.finger_positions, self.diagnostics["selected_grasp"])
 
     def _observe_gripper_step(self, step, joint_sum):
         if not isinstance(step, GraspStep):

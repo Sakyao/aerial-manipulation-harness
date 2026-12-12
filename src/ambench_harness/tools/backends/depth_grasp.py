@@ -50,7 +50,8 @@ def plan_depth_grasp(args, context, name, generate, *, estimate_insertion=False,
     adjust_tip = partial(depth_image_tip, reading.view, target_mask) if estimate_insertion else None
     return plan_ranked_grasps(candidates, reading.view, context, landmark.camera,
                               name, monotonic() - started, adjust_tip=adjust_tip,
-                              predicts_width=predicts_width, preshape=preshape, antipodal_roll=crop_mode is not None)
+                              predicts_width=predicts_width, preshape=preshape, antipodal_roll=crop_mode is not None,
+                              target_mask=target_mask)
 
 
 def planar_candidate(view, target, valid, window, first, yaw, width_px, score, diagnostics, *, depth_offset=0.):

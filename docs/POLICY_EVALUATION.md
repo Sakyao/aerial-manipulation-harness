@@ -153,6 +153,17 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 
 FA-Hexa 的两指关节通过 `RobotIO.compute_gripper_targets` 从 `[-1, 1]` 连续插值，单指范围约 1–45 mm。Quad Panda 的 `NativeMpcPipeline` 将同一个归一化命令映射到单指 0–40 mm。物理开度用两指碰撞包围面的间隙计算，满开分别约 90.0 mm 和 79.8 mm。原 MPC 控制输入、低层执行和观测协议沿用现有实现。
 
+### 本体适配核查（2026-12-11）
+
+以下结果来自旧腕视 RGB-D 与实例掩码回放（每个本体各一帧，seed 101），只验证接口与几何，不计入物理成功率。下文历史实验保留运行时的配置。
+
+- **GG-CNN** 沿用像素宽度按裁剪比例还原，再用相机内参、抓取角和表面深度换算物理开度，最后反解本体关节指令。[Kinova 推理](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/run_ggcnn.py#L117-L144)中的相机距离修正不属于夹爪余量。[开环执行](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L50-L58)限制电机命令，未给预测宽度统一加一个长度。保留本体限位，不移植 Kinova 的电机截断值。
+- **GR-ConvNet v2** 选择 `contact_center` 时，按最终执行姿态检查已观测的非目标深度点是否进入张开双指或掌部的碰撞凸包。若进入，记录 `compensated_environment_hits` 并以 `compensated_pose_environment_collision` 拒绝，不改变深度或重选候选。这是执行适配，无法证明遮挡区或整段路径无碰撞。回放中 FA-Hexa 双指分别命中 250、282 点，Panda 无命中。
+- **GPD** 两份抓取配置使用 `backends.gpd.hand_geometry=robot`。按[原生手爪模型](https://github.com/atenpas/gpd/blob/master/include/gpd/candidate/hand_geometry.h#L53-L72)写入矩形手指厚度、外宽、伸出长度和半高，FA-Hexa 分别约为 21.00、132.00、98.50、13.00 mm，Panda 为 26.43、132.69、46.30、10.50 mm。开度上下限取自本体。按[原生手位定义](https://github.com/atenpas/gpd/blob/master/src/gpd/candidate/hand.cpp#L38-L42)将导出的物理指尖换回执行参考点，不叠加平面深度补偿。原随机采样、初始咬入量、分类与评分保持不变。两次原生回放各生成 5 个候选。设为 `upstream` 可恢复旧配置和参考点。矩形近似无法描述完整指形。
+- **GraspGen** 两份配置开启 `backends.graspgen.filter_collisions`，设为 `false` 恢复原来不做场景过滤的路径。使用[作者场景示例](https://github.com/NVlabs/GraspGen/blob/2dd8852e1be60f5f9d277fafcc621835cdf59110/scripts/demo_scene_pc.py#L334-L353)中的[可选碰撞过滤](https://github.com/NVlabs/GraspGen/blob/2dd8852e1be60f5f9d277fafcc621835cdf59110/grasp_gen/utils/point_cloud_utils.py#L309-L409)，阈值 20 mm，采样 2000 个夹爪表面点，最多 8192 个非目标场景点。Panda 使用作者碰撞网格，FA-Hexa 重定向时使用本体张开双指和掌部凸包。分别检查允许的等价方向，保留原分数，禁止执行被拒方向。回放分别保留 FA-Hexa 7/188、Panda 1/152。采样过滤可能漏检或过于保守，不能保证全身可达。模型 +Z 为抵近轴，+X 为闭合轴，65 mm 预抓取退距沿抵近轴反向设置，属于本项目执行约定。
+
+抓取评测 manifest 用 `gpd_hand_geometry` 和 `graspgen_filter_collisions` 记录启用对应后端时的设置。上述修改未改动 Geometry-Search。
+
 ### 平面抓姿的指定目标裁剪
 
 GG-CNN 和 GR-ConvNet v2 默认使用 `target_center`。Harness 用第二阶段提供的目标实例掩码的像素质心定位裁剪窗口，
@@ -189,7 +200,7 @@ AIR-VLA 对照改用 `--config configs/air-vla.json --cases configs/grasp-meat-c
 `network_arrays.npz` 保存原始米制深度、内参、裁剪深度、对齐的网络掩码、精确输入张量和网络后处理图。
 `grasp.json` 的 `diagnostics.planar_grasp` 记录窗口偏移、缩放、原图像素、目标归属及拒绝原因。
 
-#### 本体执行适配复核
+#### 本体执行适配复核（下列为 legacy 对照）
 
 - GG-CNN 和 GR-ConvNet v2 仍按作者规则输出同一个首选抓姿。夹爪闭合轴没有正反，执行时在沿靠近轴相差 180° 的两个姿态中选择离实测末端更近的一个。接触点、闭合轴和预测宽度保持相同。GraspGen 的 Panda 配置也声明了这种反向对称，接入层使用同一换算。GPD 与 Geometry 不经过这一调整。
 - GR-ConvNet v2 给 Baxter 的 −40 mm 目标与其 50 mm 分步下降和力停靠一起使用。直接把该偏移当作航空夹爪的闭爪位置，会让目标位于可见表面之前。`backends.grconvnet_v2.projection_depth` 默认 `surface`，只把原始深度转换为当前本体的 TCP 目标。`baxter` 保留旧移植方式用于对照。
@@ -253,6 +264,61 @@ AIR-VLA 对照改用 `--config configs/air-vla.json --cases configs/grasp-meat-c
 
 旧肉罐零样本结果使用了 DROID 协议。新评测方法有独立名称，历史结果按原协议解释。
 启用的相机、动作表示、归一化文件和权重身份应随对照结果一起保存。
+
+### 可选的抓取执行层对照（2026-12-11）
+
+基线提交为 `5003034`。默认保持旧执行路径。下列参数可分别写入 JSON 的 `grasp_execution`，或在 `scripts/evaluate-grasps.sh` 使用对应命令行参数。全任务 Harness 从 JSON 读取同一组参数。每次运行的 manifest 和抓姿诊断保存实际开关。
+
+| JSON 键 | 抓取评测参数 | 基线 | 可选值与作用 |
+| --- | --- | --- | --- |
+| `planar_reference` | `--planar-reference` | `reference_surface` | `contact_center` 只移动 GG-CNN、GR-ConvNet v2 两个平面后端的执行参考点 |
+| `closure_check` | `--closure-check` | `legacy` | `measured_contact_region` 使用双指实测位置和速度，保留原来的稳定时间 |
+| `orientation` | `--orientation` | `legacy` | `symmetric_feasible` 在同一抓姿上检查两种朝向 |
+| `self_filter` | `--self-filter` | `legacy` | `raw` 保留原点云，`robot_geometry` 使用保守的本体外壳过滤 |
+| `approach` | `--approach` | `position` | `force_guarded` 最后 65 mm 限速并监测力，强制实测闭爪条件，不能因触碰跳过检查 |
+
+例如，只换平面抓取的参考点时，在已有评测命令后加 `--planar-reference contact_center`。然后保留同一 `--references-from`，再加 `--closure-check measured_contact_region`。选择 GR-ConvNet v2 的旧 Baxter 对照时，保留 `reference_surface`，将 `backends.grconvnet_v2.projection_depth` 设为 `baxter`。它沿观测射线改变反投影深度，不能和夹持面补偿叠加。新执行选项用于抓姿后端，VLA 不参与这组对照。
+
+#### 物理参考点和闭爪条件
+
+正向为夹爪前伸方向。按 USD 中启用的碰撞网格和关节变换，取两指内侧可用夹持面的轴向交集。所有长度以 mm 计。Panda 的控制 TCP 位于手掌原点前方 65 mm，已在换算中扣除。
+
+| 本体 | TCP 至旧参考点 | TCP 至最前端 | 有效夹持区间 | 中心 | 指令前移 | 计划指尖深入量，基线 → 补偿 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FA-Hexa | 180 | 194 | 94–194 | 144 | 36 | 14 → 50 |
+| Quad Panda | 47 | 47.30 | 29.65–47.15 | 38.40 | 8.60 | 0.30 → 8.90 |
+
+指令前移量为旧参考点距离减去夹持面中心距离。补偿后夹持面中心与可见表面对齐，未估算物体中心或背面。预抓取退距仍为 65 mm。GPD 和 GraspGen 只记录执行误差与两指位置，它们不提供对应的可见表面点，不填造表面深入量。Geometry-Search 的搜索深入量基于旧参考点，指尖深入量还包括指尖超出该点的部分。
+
+实测门限采用夹持面长度和厚度各四分之一、上限 5 mm。姿态上限取 0.08 rad 与横向允许误差对应的指尖偏角中较小者。速度上限为轴向容差除以 0.15 s，最高 25 mm/s。开度沿用 2 mm 的预张开容差。每帧由两根手指的实测关节位置独立计算，取较浅一侧的深入量，使用两侧夹持面中心较大的运动速度。原有位置和姿态验收仍保留，再额外检查这些条件，第一次发闭爪命令前复查一次。以上是仿真工程限值，不能视为已完成控制精度统计标定。
+
+#### 朝向与自滤
+
+- 五种后端复用等价姿态枚举。仅在碰撞包围盒满足双指对称检查时比较两个方向，GraspGen 还须声明其模型对称。保持原始候选和分数，检查预张开时的双指、掌部、腕部、末段直线扫掠和非目标闭合扫掠。已选抓姿无可行朝向时停止，不改选次优。Geometry-Search 对每个方向独立执行原几何搜索，默认按最大可行深度优先，同深度选较小转角，执行前不再翻转。检查范围限于观测点和末段路径，不能保证整个机械臂的可达性或遮挡区域安全。
+- `legacy` 保持 Geometry 原有包围盒自滤，GPD 使用全场景。`robot_geometry` 使用拍摄时的本体状态和未膨胀包围盒，进一步要求点位于碰撞凸包内侧 1 mm 薄层。保留目标点，不补写深度或清空射线。GPD 目标采样及上游随机搜索不变。相邻表面仍可能被凸包近似误删。平面网络和 GraspGen 的输入不变，启用朝向检查时可对其执行检查点云单独自滤。
+
+#### 力反馈
+
+`scripts/calibrate-grasp-contact.py OUTPUT --dt 0.004` 和 `--dt 0.008333333333333333` 在独立平面上测试 100 g 探针。两种步长静载均为 0.981 N，未接触读数为 0 N。10、20、40、80 mm/s 的冲击峰值分别为 0.241、0.482、0.997、1.998 N 和 0.114、0.230、0.462、0.925 N。选两组峰值均低于半个参考载荷的最高实测速度 20 mm/s。0.10 N 触发线位于空载和最小冲击之间。轴向过载线取一个参考载荷，持续 40 ms 终止。这些数值用于仿真，尚未验证为实机安全限值。
+
+四个 Isaac Lab ContactSensor 覆盖两指、掌部及相邻腕部。读取 PhysX 的世界系法向合力历史，沿实测前伸轴分解。闭爪前侧向碰撞或掌腕异常立即终止。轴向接触锁存实测位姿，替换抵近和闭爪目标并清除原前进插值，闭爪验收仍相对原计划。闭爪后两指的正常横向夹紧力单独处理。传感器没有提供切向摩擦力或独立六维腕力。以执行器更新周期响应，完整 Harness 调用频率可能低于独立抓取评测。模型、候选分数、GPD 采样与 MPC 参数均未改变。
+
+#### 单初态对照
+
+服务器 `runs/grasp-execution-7svTLf/` 保存两个仿真的 seed 101 原始观测校验值、逐回合结果、视频与标定采样。每个场景各组使用相同的原始观测文件，独立物理重置。下表是实现检查，不估计总体成功率。
+
+| 单项设置 | FA-Hexa 柠檬 | Quad Panda 肉罐 |
+| --- | --- | --- |
+| GG-CNN 旧执行 | 未摘下，闭爪前指尖深入 3.39 mm | 成功，0.63 mm |
+| GG-CNN 仅改夹持中心 | 未摘下，38.49 mm | 成功，9.24 mm |
+| GR-ConvNet v2 仅改夹持中心 | 未摘下，37.69 mm | 成功，9.19 mm |
+| GG-CNN 夹持中心加实测门限 | 轴向不足，未闭爪 | 成功，10.00 mm |
+| Geometry 仅改等价姿态 | 成功，选 50 mm 搜索深度 | 成功，选 35 mm 搜索深度 |
+| GPD 原始点云 | 未抵近 | 成功 |
+| GPD 保守自滤 | 未抵近 | 成功 |
+| GG-CNN 夹持中心、实测门限及力保护 | 侧向 0.126 N，终止 | 成功，9.02 mm，轴向触发晚于首次闭爪 60 ms |
+
+`diagnostics.selected_grasp` 为计划值，`at_close` 为第一次闭爪指令前的实测值。没有闭爪时检查 `last_gate`、`closure_block` 和 `outcome`。`contact_guard.samples` 各列为仿真秒、轴向阻力、手指侧向峰值、掌部和腕部法向合力模长，力单位 N。姿态以弧度、距离以米记录。闭爪前轴向锁存只经单元测试和标准载荷回放验证。这组实际抓取未覆盖该分支。原 `runs/grasp-by-method-20-fq4pPX/summary.md` 保持 Geometry 柠檬 17/20、肉罐 19/20 本来的结果，未重跑完整评测。
 
 ### GPD 导出器
 

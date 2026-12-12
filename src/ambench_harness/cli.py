@@ -234,6 +234,10 @@ def _load_config(
     if not all(isinstance(method, str) and method.strip() for method in config["methods"].values()):
         raise ValueError("Each method must name a registered backend")
 
+    from .tools.execution import settings
+    config["grasp_execution"] = settings(config.get("grasp_execution", {}))
+    if config["grasp_execution"] != settings({}) and config.get("platform") not in ("fa_hexa", "quad_panda"):
+        raise ValueError("Grasp execution ablations require a calibrated FA-Hexa or Quad Panda")
     config["backends"] = dict(config["backends"])
     config["backends"].setdefault("geometry", {})
     for name, options in config["backends"].items():
@@ -571,6 +575,8 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
         "completed_attempts": 0,
         "schedule": plan,
     }
+    if config.get("policy", "harness") == "harness":
+        manifest["grasp_execution"] = config.get("grasp_execution", {})
     active_grasp = config["methods"].get("grasp_pose")
     if config.get("policy", "harness") == "harness" and active_grasp in PLANAR_BACKENDS:
         manifest["grasp_crop_modes"] = {active_grasp: crop_mode(config["backends"].get(active_grasp, {}))}

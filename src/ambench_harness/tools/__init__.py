@@ -17,7 +17,9 @@ def make_builtin_registry():
 
 def make_episode_registry(config, output, seed):
     """Load only selected backends and validate them for either benchmark."""
+    from .execution import settings
     registry = make_builtin_registry()
+    registry.execution = settings(config.get("grasp_execution", {}))
     options = {name: dict(values) for name, values in config.get("backends", {}).items()}
     if config["methods"].get("grasp_pose") == "graspgen" and "graspgen" in options:
         if config.get("platform") != "quad_panda" and not options["graspgen"].get("retarget_panda_tcp"):
@@ -25,6 +27,9 @@ def make_episode_registry(config, output, seed):
     if options.get("gpd", {}).get("trace"):
         options["gpd"]["_trace_dir"] = str(output / "grasp_trace")
     active_grasp = config["methods"].get("grasp_pose")
+    if (active_grasp == "grconvnet_v2" and registry.execution["planar_reference"] == "contact_center"
+            and options.get(active_grasp, {}).get("projection_depth") == "baxter"):
+        raise ValueError("Baxter projection cannot be combined with contact_center")
     if active_grasp in PLANAR_BACKENDS and options.get(active_grasp, {}).get("save_crop_artifacts"):
         options[active_grasp]["_crop_trace_dir"] = str(output)
     register_backends(registry, options, config["methods"], config["device"], seed)

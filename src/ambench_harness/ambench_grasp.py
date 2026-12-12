@@ -102,9 +102,16 @@ class LemonTrial(GraspTrial):
         if self.done:
             return self.command
         step = self.steps[0]
+        dock_ready = self._check_dock(step, t, measured.pose)
+        if self.done:
+            return self.command
+        step = self.steps[0]  # may have been latched at measured contact
         self.command = self._interpolate(step, t)
+        if getattr(step, "phase", None) == "close" and not self.close_commanded:
+            self.diagnostics["first_close_s"] = float(t)
+            self._record_closure(measured.pose)
         self._observe_gripper_step(step, measured.jaw_width)
-        reached = (t >= self.started_step + self.step_duration
+        reached = (dock_ready and t >= self.started_step + self.step_duration
                    and np.linalg.norm(measured.pose[:3] - step.goal[:3]) <= step.tolerance
                    and orientation_error(measured.pose[3:7], step.goal[3:7]) <= .20)
         if isinstance(step, GraspStep):
@@ -128,6 +135,9 @@ class LemonTrial(GraspTrial):
         else:
             self.at_goal_since = None
         if not self.done and t > self.deadline:
+            if self.diagnostics.get("closure_block"):
+                self.outcome = "closure_blocked_" + self.diagnostics["closure_block"]
+                return self.command
             self.outcome = ("withdrawal_not_reached" if self.lifting else
                             "close_pose_not_reached" if self.close_commanded else "approach_not_reached")
         return self.command
@@ -189,6 +199,9 @@ def evaluate(trial, app):
         camera = profile.ee_camera
         cfg.robot_profile = profile.replace(ee_camera=camera.replace(
             data_types=[*camera.data_types, SEGMENTATION], colorize_instance_id_segmentation=False))
+    if trial.guard and trial.method in GRASP_POSE_BACKENDS:
+        from .tools.contact_guard import install, forces
+        install(cfg.scene, cfg.robot_profile.robot.asset, config["platform"], 1)
     os.chdir(trial.output)
     env = gym.make(env_id, cfg=cfg).unwrapped
     video = None
@@ -293,6 +306,9 @@ def evaluate(trial, app):
                             break
                         measured = read_robot(env, raw, trial.command[-1])
                         fruit = to_numpy(asset_data(env.lemon_object, "root_pos_w")[0])
+                        trial.finger_positions = to_numpy(asset_data(env.robot, "joint_pos")[0])[env.robot_io.gripper_joint_ids].copy()
+                        if trial.guard:
+                            trial.force_samples = forces(env.scene)
                         action = trial.advance(index * dt, measured, fruit, detached)
                         if not trial.done and step(action):
                             break

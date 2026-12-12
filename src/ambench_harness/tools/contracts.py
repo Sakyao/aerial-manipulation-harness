@@ -36,6 +36,7 @@ class TargetObservation:
     view: View
     mask: np.ndarray | None
     label: str = ""
+    captured_robot: Observation | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class ToolContext:
     holding: bool
     target_observations: dict[str, TargetObservation] = field(default_factory=dict)
     diagnostics: dict[str, object] = field(default_factory=dict)
+    execution: dict = field(default_factory=dict)
 
 
 Planner = Callable[[dict, ToolContext], Iterable[Step]]

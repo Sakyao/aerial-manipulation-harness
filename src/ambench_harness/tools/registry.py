@@ -1,7 +1,7 @@
 """Register, filter and dispatch tool implementations."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -29,6 +29,7 @@ class ToolRegistry:
         self._tools: dict[str, dict[str, _Implementation]] = {}
         self._grounding: dict[str, _Detector] = {}
         self._segmenters = {}
+        self.execution = {}
 
     def register(
         self,
@@ -114,6 +115,9 @@ class ToolRegistry:
             raise ToolUnavailable(f"Backend {backend!r} is not registered for {tool!r}")
         if entry.available is not None and not entry.available(args, context):
             raise ToolUnavailable(f"Prerequisites are not met for {tool!r} with {backend!r}")
+        if tool == "grasp_pose" and self.execution:
+            context = replace(context, execution=self.execution)
+            context.diagnostics["grasp_execution"] = self.execution.copy()
         steps = list(entry.planner(args, context))
         if not steps:
             raise ToolUnavailable("The tool generated no motion waypoints")

@@ -79,6 +79,8 @@ class AirVlaPolicy:
         pose = np.r_[robot["tool_pos"], _quat(orientation), self.jaw]
         if self.policy is None:
             self._initialize(pose)
+        self.policy.finger_positions = getattr(self, "finger_positions", None)
+        self.policy.force_samples = getattr(self, "force_samples", None)
         action = self.policy.action(Observation(pose, width), lambda: self._views(observation)).copy()
         self.jaw = float(action[-1])
         action[3:7] = _quat(_rotation(action[3:7]) * self.policy_to_native)

@@ -120,6 +120,16 @@ def run(root, args, task, report, *, grasp_trial=None):
         if args.video and args.video_camera=='perspective':
             from .recording import copy_scene_perspective
             video_camera_info=copy_scene_perspective(stage,root/'environments'/f'{args.scene}.usd',cfg.overview.prim_path)
+        guard_trial = grasp_trial is not None and getattr(grasp_trial, 'guard', None) is not None
+        execution = {}
+        if getattr(args, "policy", "") == "ambench_harness.adapters.airvla_policy:make_policy":
+            import os
+            from pathlib import Path as RequestPath
+            execution = json.loads(RequestPath(os.environ["AIRVLA_HARNESS_REQUEST"]).read_text())["config"].get("grasp_execution", {})
+        guard_policy = execution.get("approach") == "force_guarded"
+        if guard_trial or guard_policy:
+            from ambench_harness.tools.contact_guard import install, forces
+            install(cfg, cfg.robot, "quad_panda", decimation if guard_trial else decimation * max(1, round(.1 / control_dt)))
         scene = InteractiveScene(cfg)
         sim.reset()
         scene.reset()
@@ -286,12 +296,21 @@ def run(root, args, task, report, *, grasp_trial=None):
                             observation = (sensor_observation(io,cameras,task['cmd'],t)
                                            if grasp_trial.needs_observation(t)
                                            else {'time_s': t, 'robot': {'gripper_finger_m': io.getGripperPosition()}})
+                            from .robot_io import array as joint_array
+                            grasp_trial.finger_positions = joint_array(io.robot.data.joint_pos)[0, io.gripperJointIndices].copy()
+                            if guard_trial:
+                                grasp_trial.force_samples = forces(scene)
                             command = action8(grasp_trial.update(
                                 observation, cameras, pose, command, measured_ee, measured_quat))
                             if grasp_trial.done:
                                 reason = grasp_trial.outcome
                                 break
                         elif policy and not hybrid_policy and k % policy_stride == 0:
+                            if guard_policy or execution.get("closure_check") == "measured_contact_region":
+                                from .robot_io import array as joint_array
+                                policy.finger_positions = joint_array(io.robot.data.joint_pos)[0, io.gripperJointIndices].copy()
+                                if guard_policy:
+                                    policy.force_samples = forces(scene)
                             command = action8(policy(sensor_observation(io,cameras,task['cmd'],t)))
                         if expert and getattr(pipeline,'uses_expert_posture',True) and hasattr(expert,'arm_preference'):
                             mpc=pipeline.controller.mpc

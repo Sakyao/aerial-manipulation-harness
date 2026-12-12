@@ -6,7 +6,7 @@ from time import monotonic
 
 import numpy as np
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
+from ..self_filter import scene_keep, without_current_gripper  # re-export for previous callers
 
 from ..contracts import ToolUnavailable
 from ..gripper import CalibratedGripper
@@ -49,47 +49,61 @@ def plan_geometry(args, context, *, generate, ranking="deepest"):
     frame = grasp[3:12].reshape(3, 3)
     scene, rows, cols = cloud_from_view(view)
     target_mask = foreground[rows, cols]
-    keep = without_current_gripper(scene, target_mask, view, context.observation, context.gripper)
-    context.diagnostics["self_gripper_points_removed"] = int(np.count_nonzero(~keep))
+    keep = scene_keep(scene, target_mask, view, context, "geometry")
     scene, target_mask = scene[keep], target_mask[keep]
     surface = grasp[:3]
-    tool_frame = view.optical_to_local @ frame
-    initial_tip = (context.observation.pose[:3] - view.origin) @ tool_frame + context.gripper.tip_offset
-    initial_tip -= surface @ frame
-    insertion = search_insertion(scene, target_mask, view, surface, frame, context.gripper,
-                                 initial_tip, context.diagnostics, ranking=ranking)
+    verify = getattr(context, "execution", {}).get("orientation") == "symmetric_feasible"
+    from .orientation import rotations
+    rolls = rotations(frame, view, context) if verify else [(None, False, frame)]
+    checks, best = [], None
+    for angle, flip, axes in rolls:
+        tool_frame = view.optical_to_local @ axes
+        initial_tip = (context.observation.pose[:3] - view.origin) @ tool_frame + context.gripper.tip_offset
+        initial_tip -= surface @ axes
+        detail = {}
+        try:
+            depth = search_insertion(scene, target_mask, view, surface, axes, context.gripper,
+                                     initial_tip, detail, ranking=ranking, include_wrist=verify)
+        except ToolUnavailable:
+            checks.append(dict(flipped=flip, rotation_rad=angle, rejected=detail["candidate_rejections"]))
+            continue
+        checks.append(dict(flipped=flip, rotation_rad=angle, depth_m=depth))
+        # Already sorted by angle, so depth ties keep the shorter rotation.
+        candidate = next(c for c in detail["geometry_search"]["candidates"] if c["depth_m"] == depth)
+        key = depth if ranking == "deepest" else (candidate["bilateral_pairs"], candidate["clearance_m"], -depth)
+        if best is None or key > best[0]:
+            best = (key, depth, axes, detail, angle, flip)
+    if verify:
+        context.diagnostics["roll_checks"] = checks
+    if best is None:
+        context.diagnostics.update(detail)
+        raise ToolUnavailable("geometry_search_no_grasp")
+    _, insertion, frame, detail, angle, flip = best
+    context.diagnostics.update(detail)
     grasp = grasp.copy()
+    grasp[3:12] = frame.ravel()
     grasp[:3] += insertion * frame[:, 0]
     steps = plan_ranked_grasps([grasp], view, context, context.landmarks[target].camera,
                               "geometry", monotonic() - started, predicts_width=False)
+    if verify:
+        context.diagnostics["selected_grasp"].update(
+            antipodal_roll_flipped=flip, selected_rotation_from_current_rad=angle)
+    from ..execution import record_reference
+    record_reference(context.diagnostics["selected_grasp"], "geometry", context.gripper,
+                     view, frame, surface, context.diagnostics)
     context.diagnostics["selected_grasp"].update(
         insertion_depth_m=insertion, surface_depth_m=float(surface[2]))
     return steps
 
 
-def without_current_gripper(scene, target_mask, view, observation, gripper):
-    # The wrist depth includes the currently visible fingers and palm. They
-    # move with the commanded grasp and are not fixed scene obstacles. Keep
-    # the depth image intact so self-occluded rays still provide no evidence
-    # of free space behind the measured surface.
-    rotation = Rotation.from_quat(np.roll(observation.pose[3:7], -1)).as_matrix()
-    tip = observation.pose[:3] + rotation @ gripper.tip_offset
-    in_gripper = (scene @ view.optical_to_local.T + view.origin - tip) @ rotation
-    fraction = (observation.jaw_width - gripper.closed_width) / (gripper.open_width - gripper.closed_width)
-    fingers = gripper.fingers(2 * fraction - 1.)
-    boxes = np.concatenate((fingers, gripper.palm[None]))
-    self_points = np.zeros(len(scene), dtype=bool)
-    for box in boxes:
-        self_points |= _inside(in_gripper, box + np.array([[-CLEARANCE_M], [CLEARANCE_M]]))
-    return ~self_points | target_mask
-
-
 def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_tip, diagnostics,
-                     *, ranking="deepest"):
+                     *, ranking="deepest", include_wrist=False):
     """Rank only feasible insertions, with bilateral support required in either mode."""
     fingers = gripper.fingers(1.)
     palm = gripper.palm
     boxes = np.concatenate((fingers, palm[None]))
+    if include_wrist:
+        boxes = np.concatenate((boxes, gripper.wrist[None]))
     points = (scene - surface) @ frame
     # Limit the search to the usable finger length before the palm fronts out.
     contact = np.array([fingers[:, 0].max(axis=0), fingers[:, 1].min(axis=0)])

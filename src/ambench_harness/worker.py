@@ -105,6 +105,11 @@ def evaluate(request, args, app, client, started):
 
     registry = make_episode_registry(config, output, request["seed"])
 
+    execution = config.get("grasp_execution", {})
+    guarded = execution.get("approach") == "force_guarded"
+    if guarded:
+        from .tools.contact_guard import install, forces
+        install(cfg.scene, profile.robot.asset, config["platform"], round(1 / (cfg.sim.dt * config.get("policy_hz", 20))))
     base = gym.make(env_id, cfg=cfg).unwrapped
     env = base
     video = None
@@ -137,7 +142,9 @@ def evaluate(request, args, app, client, started):
             torch.tensor([-1.0, 1.0], device=base.device, dtype=torch.float32)
         ).detach().cpu().numpy()
         geometry = (ambench_gripper(profile.robot, limits)
-                    if config.get("methods", {}).get("grasp_pose") in CALIBRATED_METHODS else
+                    if (config.get("methods", {}).get("grasp_pose") in CALIBRATED_METHODS or
+                        (config["platform"] == "fa_hexa" and config.get("methods", {}).get("grasp_pose")
+                         in {"gpd", "grconvnet_v2", "graspgen"})) else
                     GripperGeometry(np.asarray(profile.robot.end_effector.tool_tip_offset_local), *limits.sum(axis=-1)))
         episode_start = monotonic()
         perception_trace = None
@@ -163,6 +170,12 @@ def evaluate(request, args, app, client, started):
                 status, reason = "infra_error", "app_stopped"
                 break
             if tick % stride == 0 and not (policy.failure or policy.finished):
+                if guarded or execution.get("closure_check") == "measured_contact_region":
+                    from ambench.lab3_io import asset_data
+                    from .lab3_observation import to_numpy
+                    policy.finger_positions = to_numpy(asset_data(base.robot, "joint_pos")[0])[base.robot_io.gripper_joint_ids].copy()
+                    if guarded:
+                        policy.force_samples = forces(base.scene)
                 target = policy.action(
                     read_robot(base, raw, jaw),
                     lambda: read_views(base, cameras=observations["cameras"], metric_depth=metric_depth),
@@ -171,7 +184,11 @@ def evaluate(request, args, app, client, started):
                     policy.failure = "invalid_action"
                 else:
                     next_action = torch.as_tensor(target, dtype=torch.float32, device=base.device)
-                    if interpolate:
+                    if guarded and policy.guard and (policy.guard.frozen is not None or policy.failure):
+                        action_queue.clear()
+                        previous_target = next_action
+                        action = next_action.reshape(1, 8)
+                    elif interpolate:
                         next_action = canonicalize_absolute_action_quaternion_sign(
                             next_action, base, env_index=0, reference_action=previous_target,
                         )

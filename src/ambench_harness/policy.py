@@ -1,7 +1,7 @@
 """Run a single VLM-selected skill with measured motion and bounded localization recovery."""
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from time import monotonic
 
 import numpy as np
@@ -61,6 +61,11 @@ class HarnessPolicy:
         self.failure = None
         self.finished = False
         self.tick = 0
+        self.execution = getattr(registry, "execution", {})
+        self.guard = None
+        self.gate = None
+        self.finger_positions = self.force_samples = None
+        self.closing = False
 
     def action(self, observation, views):
         self.tick += 1
@@ -94,6 +99,14 @@ class HarnessPolicy:
             self.failure = "tool_unavailable"
             self._record(stage, backend, self.failure, started, detail=str(error), diagnostics=context.diagnostics)
             return self.command
+        self.guard = self.gate = None
+        if stage.tool == "grasp" and "selected_grasp" in context.diagnostics:
+            from .tools.execution import ClosureGate
+            from .tools.contact_guard import ContactGuard
+            self.guard = ContactGuard() if self.execution.get("approach") == "force_guarded" else None
+            self.gate = (ClosureGate() if self.guard or
+                         self.execution.get("closure_check") == "measured_contact_region" else None)
+            self.closing = False
         self.motion = Motion(backend, deque(steps), started, monotonic(), context.diagnostics,
                              [step.goal.tolist() for step in steps])
         if stage.tool in ("extract", "retreat"):
@@ -119,7 +132,7 @@ class HarnessPolicy:
         self.search = None
         name = stage.args["name"]
         self.landmarks[name] = selected.landmark
-        self.target_observations[name] = selected.observation
+        self.target_observations[name] = replace(selected.observation, captured_robot=observation)
         self._record(stage, backend, "ok", started, proposals=proposals, camera=selected.landmark.camera,
                      box=list(selected.landmark.box), point_m=selected.landmark.point.tolist())
         self.index += 1
@@ -212,12 +225,37 @@ class HarnessPolicy:
         stage = self.stages[self.index]
         if stage.tool in ("extract", "retreat"):
             self._sample_withdrawal(observation)
+        ready = True
+        if (isinstance(step, GraspStep) and step.phase in ("dock", "close")
+                and self.gate is not None and "selected_grasp" in motion.diagnostics):
+            log = motion.diagnostics
+            now = self.tick * self.dt
+            if self.guard:
+                self.failure = self.guard.update(self.force_samples, observation.pose, motion.steps,
+                                                 now, log, self.closing)
+                if self.guard.frozen is not None:
+                    self.command[:7] = self.guard.frozen
+                    step = motion.steps[0]
+            if not self.failure and not self.closing:
+                block = self.gate.check(now, self.gripper, observation.pose, self.finger_positions,
+                                        log["selected_grasp"], log)
+                ready = block is None
+                if step.phase == "close":
+                    if block:
+                        self.failure = "closure_blocked_" + block
+                    else:
+                        self.closing = True
+                        log["at_close"] = log["last_gate"].copy()
+            if self.failure:
+                self.command[:7] = observation.pose[:7]
+                self._end_motion(self.failure)
+                return
         previous_jaw = self.command[-1]
         self.command = motion_action(self.command, step.goal, step.speed * self.dt, 1.5 * self.dt)
         error = np.linalg.norm(observation.pose[:3] - step.goal[:3])
         angle = orientation_error(observation.pose[3:7], step.goal[3:7])
         angle_tolerance = 0.08 if motion.recovery_stage else 0.20
-        reached = np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= angle_tolerance
+        reached = ready and np.linalg.norm(self.command[:3] - step.goal[:3]) <= 0.002 and error <= step.tolerance and angle <= angle_tolerance
         if isinstance(step, GraspStep):
             reached = reached and step.aperture_reached(observation.jaw_width)
         motion.settled = motion.settled + self.dt if reached else 0.
@@ -225,10 +263,11 @@ class HarnessPolicy:
         if not reached or motion.settled < step.hold_seconds:
             if motion.elapsed > motion.deadline:
                 if not motion.recovery_stage:
-                    self.failure = "motion_unreached"
+                    block = motion.diagnostics.get("closure_block")
+                    self.failure = ("closure_blocked_" + block) if block else "motion_unreached"
                 self.command = observation.pose.copy()
                 self.command[-1] = previous_jaw
-                self._end_motion("motion_unreached", error_m=float(error), angle_rad=float(angle))
+                self._end_motion(self.failure or "motion_unreached", error_m=float(error), angle_rad=float(angle))
             return
         motion.steps.popleft()
         if motion.steps:

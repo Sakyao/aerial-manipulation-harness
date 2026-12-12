@@ -393,6 +393,9 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
     parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS))
+    from .tools.execution import MODES, settings
+    for key, choices in MODES.items():
+        parser.add_argument("--" + key.replace("_", "-"), choices=choices)
     parser.add_argument("--geometry-ranking", choices=INSERTION_RANKINGS,
                         help="Override Geometry-Search insertion ranking")
     parser.add_argument("--crop-mode", choices=CROP_MODES,
@@ -430,6 +433,12 @@ def main(argv=None):
     from .cli import _load_config
 
     config = _load_config(args.config.resolve(), None, None, controller="mpc")
+    config["grasp_execution"].update({k: getattr(args, k) for k in MODES if getattr(args, k) is not None})
+    if config["grasp_execution"] != settings({}) and (chosen - set(GRASP_POSE_BACKENDS)):
+        parser.error("Execution-layer options require pose backends only")
+    if (config["grasp_execution"]["planar_reference"] == "contact_center" and "grconvnet_v2" in chosen
+            and config["backends"]["grconvnet_v2"]["projection_depth"] == "baxter"):
+        parser.error("Baxter projection is a separate ablation")
     if args.geometry_ranking is not None:
         if "geometry" not in chosen:
             parser.error("--geometry-ranking requires the geometry backend")
@@ -507,10 +516,15 @@ def main(argv=None):
         manifest["grasp_pose_protocols"] = selected_protocols
     if crop_modes:
         manifest["planar_grasp_crops"] = crop_modes
+    if "gpd" in chosen:
+        manifest["gpd_hand_geometry"] = config["backends"].get("gpd", {}).get("hand_geometry", "robot")
+    if "graspgen" in chosen:
+        manifest["graspgen_filter_collisions"] = config["backends"].get("graspgen", {}).get("filter_collisions", True)
     if "geometry" in chosen:
         manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
     if "grconvnet_v2" in chosen:
         manifest["grconvnet_v2_projection_depth"] = config["backends"]["grconvnet_v2"]["projection_depth"]
+    manifest["grasp_execution"] = config["grasp_execution"]
     manifest["references_only"] = args.references_only
     if chosen.intersection(VLA_METHODS) and any(case["target"] != "/World/meat_can" for case in cases):
         parser.error("Paired AIR-VLA policies currently support the meat-can task")
