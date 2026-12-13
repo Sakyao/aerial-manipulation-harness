@@ -6,8 +6,8 @@ from time import monotonic
 
 import numpy as np
 from scipy.spatial import cKDTree
-from ..self_filter import scene_keep, without_current_gripper  # re-export for previous callers
 
+from ..self_filter import scene_keep
 from ..contracts import ToolUnavailable
 from ..gripper import CalibratedGripper
 from .grasp import (

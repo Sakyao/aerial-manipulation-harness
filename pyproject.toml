@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ambench-harness-clean"
+name = "aerial-manipulation-harness"
 version = "0.1.0"
-description = "Composable VLM policies and full-episode evaluation for AM-Bench"
+description = "Aerial manipulation policies, task evaluation and paired grasp trials for AM-Bench and AIR-VLA"
 requires-python = ">=3.11"
 dependencies = ["PyYAML>=6"]
 

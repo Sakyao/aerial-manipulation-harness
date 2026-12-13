@@ -8,7 +8,8 @@ import pytest
 
 from ambench_harness.grasp_eval import ROOT, main
 from ambench_harness.tools.backends import geometry_search
-from ambench_harness.tools.backends.geometry_search import SEARCH_STEP_M, search_insertion, without_current_gripper
+from ambench_harness.tools.backends.geometry_search import SEARCH_STEP_M, search_insertion
+from ambench_harness.tools.self_filter import without_current_gripper
 from ambench_harness.tools.backends.grasp import cloud_from_view, plan_ranked_grasps
 from ambench_harness.tools.contracts import Observation, ToolUnavailable
 from ambench_harness.tools.gripper import CalibratedGripper

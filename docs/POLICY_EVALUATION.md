@@ -185,16 +185,16 @@ done
 
 ### 执行层开关
 
-公共参数写入 JSON 的 `grasp_execution`，或通过抓取评测同名命令行参数设置。`manifest.json` 保存实际取值。表中归档列指首轮 200 回合。
+命令行参数与配置中的 `grasp_execution` 对应，实际值见 `manifest.json`。最终平面组指 GG-CNN 与 GR-ConvNet v2。另三种方法保持位置抵近、常规闭爪和原朝向配置。GraspGen 的过滤开关单列在表后。各方法的版本和成绩见[最终归档](GRASP_FINAL.md)。
 
-| 命令行参数 | 默认 | 原 200 回合 | 可用对照 |
-| --- | --- | --- | --- |
-| `--planar-reference` | `reference_surface` | `contact_center` | 用 GG-CNN 和 GR-ConvNet v2 的夹持面中心对齐可见表面 |
-| `--closure-check` | `legacy` | `legacy` | `measured_contact_region` 同时核验实测指尖、轴向、横向、姿态和速度 |
-| `--orientation` | `legacy` | `legacy` | `symmetric_feasible` 校验等价方向及局部扫掠 |
-| `--self-filter` | `legacy` | `legacy` | `raw` 保留全场景，`robot_geometry` 用本体几何保守排除自身点 |
-| `--approach` | `position` | `position` | `force_guarded` 启用低速抵近、接触锁存和过载保护。原严格模式在接触后继续检查计划深入量。最终两种平面方法显式配合 `--closure-check position_or_contact`，轴向接触可替代到位判定 |
-| `--grconvnet-collision` | `off` | `reject` | 配合 `contact_center` 时，`reject` 拒绝最终手爪凸包内有非目标场景点的抓姿 |
+| 命令行参数 | 默认 | 原 200 回合 | 最终平面组 | 可用对照 |
+| --- | --- | --- | --- | --- |
+| `--planar-reference` | `reference_surface` | `contact_center` | `contact_center` | 用 GG-CNN 和 GR-ConvNet v2 的夹持面中心对齐可见表面 |
+| `--closure-check` | `legacy` | `legacy` | `position_or_contact` | `measured_contact_region` 同时核验实测指尖、轴向、横向、姿态和速度 |
+| `--orientation` | `legacy` | `legacy` | `legacy` | `symmetric_feasible` 校验等价方向及局部扫掠 |
+| `--self-filter` | `legacy` | `legacy` | `legacy` | `raw` 保留全场景，`robot_geometry` 用本体几何保守排除自身点 |
+| `--approach` | `position` | `position` | `force_guarded` | `force_guarded` 启用低速抵近、接触锁存和过载保护。原严格模式在接触后继续检查计划深入量。最终两种平面方法显式配合 `--closure-check position_or_contact`，轴向接触可替代到位判定 |
+| `--grconvnet-collision` | `off` | `reject` | `off` | 配合 `contact_center` 时，`reject` 拒绝最终手爪凸包内有非目标场景点的抓姿 |
 
 - `--geometry-ranking deepest|support` 切换深入排序。旧深度差法为独立的 `--methods geometry_depth_difference`。
 - `--crop-mode target_center|image_center` 覆盖两个平面后端的 `crop_mode`。本轮为 `target_center`。目标裁剪依赖掩码。仅检测框路线可选 `image_center`。配对入口默认保存裁剪证据，可用 `--no-crop-artifacts` 关闭。

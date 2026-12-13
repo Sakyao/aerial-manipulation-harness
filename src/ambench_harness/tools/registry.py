@@ -87,13 +87,6 @@ class ToolRegistry:
             raise ValueError(f"Backend {backend!r} is already registered for 'detection'")
         self._grounding[backend] = _Detector(description, detector, available)
 
-    def grounding_options(self, view: View, camera: str, target: str) -> dict[str, str]:
-        return {
-            name: entry.description
-            for name, entry in self._grounding.items()
-            if entry.available is None or entry.available(view, camera, target)
-        }
-
     def detect(self, backend: str, view: View, camera: str, target: str):
         entry = self._grounding.get(backend)
         if entry is None:

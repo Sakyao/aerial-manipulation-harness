@@ -7,8 +7,7 @@
 **A modular simulation suite and benchmark for aerial manipulation policy learning.**
 
 [![arXiv](https://img.shields.io/badge/arXiv-2609.00641-b31b1b.svg)](https://arxiv.org/abs/2609.00641)
-[![Isaac Sim](https://img.shields.io/badge/IsaacSim-5.1.0-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
-[![Python](https://img.shields.io/badge/python-3.11-blue.svg)](https://docs.python.org/3/whatsnew/3.11.html)
+[![Isaac Sim](https://img.shields.io/badge/IsaacSim-6.1-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
 [![Platform](https://img.shields.io/badge/platform-linux--64-orange.svg)](https://releases.ubuntu.com/22.04/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-yellow.svg)](https://opensource.org/license/apache-2-0)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen.svg)](https://pre-commit.com/)
@@ -37,34 +36,23 @@ embodiment, control, disturbances, and policy choice interact in that regime.
 - **One action interface** — absolute end-effector pose, or absolute base pose and arm
   joints when a policy should command the whole body directly.
 
-## Installation
+## Running the bundled benchmark
 
-A native Linux host (Ubuntu 22.04 or 24.04), a discrete NVIDIA GPU, and Isaac Sim 5.1 with
-Python 3.11 are required. WSL and Docker are not maintained paths.
+This copy of [AM-Bench](https://github.com/ambench/ambench) runs through the
+[Harness entry point](../../README.md#launch-evaluations) with Isaac Sim 6.1 and
+Isaac Lab 3.0. Follow [Runtime and assets](../../README.md#runtime-and-assets)
+for the shared environment and external dependencies. The standalone installer
+assumes Pyroki and acados submodules that are absent from this checkout.
 
-Once Isaac Sim and Isaac Lab are installed:
+From the Harness root, preview an evaluation with
 
 ```bash
-git clone https://github.com/ambench/ambench.git
-cd ambench
-source ../IsaacLab/env_isaaclab/bin/activate
-./scripts/setup/install.sh
-export JAX_PLATFORMS=cpu
-export ACADOS_SOURCE_DIR="$(pwd)/ext/acados"
-export LD_LIBRARY_PATH="$ACADOS_SOURCE_DIR/lib:$ACADOS_SOURCE_DIR/build:$LD_LIBRARY_PATH"
-python scripts/environments/list_envs.py
+./scripts/evaluate.sh --benchmark ambench --platform fa_hexa --controller ik_pid --tasks PressButton --repeats 1 --dry-run
 ```
 
-The standard installer initializes Pyroki and acados, builds the acados libraries,
-installs their Python interfaces, and installs the two AM-Bench packages from
-`source/`. Add the three exports to `~/.bashrc`, using the absolute path to your
-AM-Bench checkout for `ACADOS_SOURCE_DIR`, so new terminals use the maintained
-JAX and acados configuration.
+## Upstream examples
 
-See [Installation](https://ambench.github.io/docs/getting-started/installation/) for the
-full procedure, then [Verify Installation](https://ambench.github.io/docs/getting-started/first-run/).
-
-## Quick Start
+The following commands use the benchmark directory as their working directory and require the benchmark packages on the Python path.
 
 Step an environment with zero actions to confirm the scene loads:
 
@@ -90,12 +78,6 @@ python scripts/data/record_demos_scripted.py \
 [ambench.github.io/docs](https://ambench.github.io/docs/) covers installation, the
 environment registry, configuration, demonstration collection, policy evaluation, and
 extension guides. The source lives in the [ambench.github.io](https://github.com/ambench/ambench.github.io) repository under `docs/`; send documentation changes there.
-
-Contributing: start from [Extend an Existing Environment](https://ambench.github.io/docs/extend/)
-for the task, robot, controller, and policy guides, and
-[Development Setup](https://ambench.github.io/docs/extend/development/) for editor
-configuration, formatting, building the docs, and simulator performance tuning.
-`AGENTS.md` and `CODING_STYLE.md` describe the repository conventions.
 
 ## Citation
 
