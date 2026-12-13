@@ -121,7 +121,7 @@ EE8 包含末端 XYZ、WXYZ 四元数和归一化夹爪请求。AIR-VLA 的 `--h
 
 ## 抓姿后端与依赖
 
-完整任务入口 `scripts/evaluate.sh --method grasp_pose=...` 读取 Skill 的定位结果。抓取对照入口 [evaluate-grasps.sh](../scripts/evaluate-grasps.sh) 按 `--methods` 列表对同一参考初态逐一独立复位。评测器使用腕视仿真深度和目标实例掩码，每轮只执行一次抓取。方法原理、权重下载、坐标转换与局限见[五种方法](GRASP_METHODS.md)，已完成的实验见[200 回合归档](GRASP_200.md)。
+完整任务入口 `scripts/evaluate.sh --method grasp_pose=...` 读取 Skill 的定位结果。抓取对照入口 [evaluate-grasps.sh](../scripts/evaluate-grasps.sh) 按 `--methods` 列表对同一参考初态逐一独立复位。评测器使用腕视仿真深度和目标实例掩码，每轮只执行一次抓取。方法原理、权重下载、坐标转换与局限见[五种方法](GRASP_METHODS.md)，实验版本与结果见[最终归档](GRASP_FINAL.md)、[原始 200 回合](GRASP_200.md)和[三方法补测](GRASP_120.md)。
 
 ### 选择场景、种子和方法
 
@@ -144,7 +144,7 @@ python3 -c 'import json,sys; spec=json.load(open(sys.argv[1])); spec["seeds"]=[1
 
 ### 复核五方法完整计划
 
-以下 Bash 命令对应 2 个场景 × 20 个种子 × 5 种方法。归档机使用 `REF_ROOT` 复用 40 份已校验观测。新环境若需自行采集参考数据，可省略两条命令中的 `--references-from` 及其路径。只采集初态用 `--references-only`。新采集数据需另记观测哈希。
+以下命令适合检查五种方法的单次调用。全局位置模式与分组补测不同，复现旧版需检出冻结提交 `7d711d9`。以下 Bash 命令对应 2 个场景 × 20 个种子 × 5 种方法。归档机使用 `REF_ROOT` 复用 40 份已校验观测。新环境若需自行采集参考数据，可省略两条命令中的 `--references-from` 及其路径。只采集初态用 `--references-only`。新采集数据需另记观测哈希。
 
 ```bash
 REF_ROOT=/home/datasets/sjs-grasp-final-200-mNx2Ws/refs
@@ -160,23 +160,47 @@ common=(--methods geometry ggcnn grconvnet_v2 gpd graspgen --video
 
 省略 `--methods` 时默认仅运行 `geometry gpd ggcnn`。AIR-VLA 的默认 [grasp-cases.json](../configs/grasp-cases.json) 是另一组桌面案例。`grasp-meat-can-scene-approach.json` 保留从场景起点执行准备动作的对照，`grasp-meat-can-vla-scene-reset.json` 用于 VLA 场景复位。五方法实验显式使用上表的案例文件。
 
+### 冻结版平面抓取评测
+
+执行代码 `5e15912`。以下命令预览两个场景的 80 次计划，实际运行时移除 `--dry-run` 并使用新输出目录。复用同种子的腕视 RGB、GT Depth、Oracle Mask 和参考初态。保留 MPC、18 s 预算及单次抓取判据。Geometry-Search、GPD 与 GraspGen 走位置抵近，版本及实际运行配置见[最终归档](GRASP_FINAL.md)。
+
+```bash
+REF_ROOT=/home/datasets/sjs-grasp-final-200-mNx2Ws/refs
+for scene in lemon meat-can; do
+  if [[ $scene == lemon ]]; then
+    cfg=ambench-lemon-grasp
+    cases=grasp-lemon-cases
+  else
+    cfg=air-vla
+    cases=grasp-meat-can-seeded
+  fi
+  shared=(--config "configs/$cfg.json" --cases "configs/$cases.json"
+          --planar-reference contact_center --crop-mode target_center --video
+          --references-from "$REF_ROOT/$scene" --dry-run)
+  ./scripts/evaluate-grasps.sh "${shared[@]}" --methods ggcnn grconvnet_v2 \
+    --approach force_guarded --closure-check position_or_contact \
+    --output-dir "runs/$scene-planar"
+done
+```
+
 ### 执行层开关
 
-公共参数写入 JSON 的 `grasp_execution`，或通过抓取评测同名命令行参数设置。`manifest.json` 保存实际取值。原始设置与本轮选择如下。
+公共参数写入 JSON 的 `grasp_execution`，或通过抓取评测同名命令行参数设置。`manifest.json` 保存实际取值。表中归档列指首轮 200 回合。
 
-| 命令行参数 | 默认 | 本轮 | 可用对照 |
+| 命令行参数 | 默认 | 原 200 回合 | 可用对照 |
 | --- | --- | --- | --- |
 | `--planar-reference` | `reference_surface` | `contact_center` | 用 GG-CNN 和 GR-ConvNet v2 的夹持面中心对齐可见表面 |
 | `--closure-check` | `legacy` | `legacy` | `measured_contact_region` 同时核验实测指尖、轴向、横向、姿态和速度 |
 | `--orientation` | `legacy` | `legacy` | `symmetric_feasible` 校验等价方向及局部扫掠 |
 | `--self-filter` | `legacy` | `legacy` | `raw` 保留全场景，`robot_geometry` 用本体几何保守排除自身点 |
-| `--approach` | `position` | `position` | `force_guarded` 低速接近、接触锁存和过载保护，同时强制实测闭爪检查 |
+| `--approach` | `position` | `position` | `force_guarded` 启用低速抵近、接触锁存和过载保护。原严格模式在接触后继续检查计划深入量。最终两种平面方法显式配合 `--closure-check position_or_contact`，轴向接触可替代到位判定 |
+| `--grconvnet-collision` | `off` | `reject` | 配合 `contact_center` 时，`reject` 拒绝最终手爪凸包内有非目标场景点的抓姿 |
 
 - `--geometry-ranking deepest|support` 切换深入排序。旧深度差法为独立的 `--methods geometry_depth_difference`。
 - `--crop-mode target_center|image_center` 覆盖两个平面后端的 `crop_mode`。本轮为 `target_center`。目标裁剪依赖掩码。仅检测框路线可选 `image_center`。配对入口默认保存裁剪证据，可用 `--no-crop-artifacts` 关闭。
 - `backends.grconvnet_v2.projection_depth` 默认 `surface`。使用 `baxter` 时必须选择 `reference_surface`，避免叠加补偿。
-- `backends.gpd.hand_geometry` 默认 `robot`，旧配置为 `upstream`。`backends.graspgen.filter_collisions` 默认开启，设为 `false` 可关闭。入口按后端配置解析相对路径，模型文件和外部源码需另行准备。
-- 接触校准见 [calibrate-grasp-contact.py](../scripts/calibrate-grasp-contact.py) 和 [contact_guard.py](../src/ambench_harness/tools/contact_guard.py)。可选力停靠用双指、掌部及腕部 PhysX 法向合力历史，接触后锁存当前位姿，持续过载终止。它仅在仿真中标定。
+- `backends.gpd.hand_geometry` 默认 `robot`，旧配置为 `upstream`。`backends.graspgen.filter_collisions` 默认关闭，原 200 回合为 `true`。开启时仍使用 20 mm 间距。入口按后端配置解析相对路径，模型文件和外部源码需另行准备。
+- 接触校准见 [calibrate-grasp-contact.py](../scripts/calibrate-grasp-contact.py) 和 [contact_guard.py](../src/ambench_harness/tools/contact_guard.py)。最终版 `position_or_contact` 在常规到位或轴向接触后结束抵近。GG-CNN 等待 0.10 s，GR-ConvNet v2 不额外等待。闭爪后仍检查掌部和腕部，停止使用抵近轴向过载判据。[阈值与诊断说明](GRASP_METHODS.md#平面抓取的停靠与闭爪)。同名开关在历史版本 `b44a5b4` 中含额外闭爪否决，复现实验必须同时指定代码版本。
 
 ### 抓取结果与核查
 

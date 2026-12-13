@@ -1,0 +1,4 @@
+ggcnn 0c50aa7600e8a30d44c5c85cebd6e3394a81f30e
+grconvnet-upstream 183c6f68c44c1c7ff0f07707e2db6fcfd6840d2d
+graspgen-upstream 2dd8852e1be60f5f9d277fafcc621835cdf59110
+gpd 6327f20eabfcba41a05fdd2e2ba408153dc2e958

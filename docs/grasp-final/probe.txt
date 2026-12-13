@@ -1,0 +1,4 @@
+contact-0.004.json 0 peak 0.0 first stop None touch 0.1
+contact-0.004.json 2 peak 0.48248764872550964 first stop 0.48 touch 0.1
+contact-0.008333333333333333.json 0 peak 0.0 first stop None touch 0.1
+contact-0.008333333333333333.json 2 peak 0.22967596352100372 first stop 0.49166666666666664 touch 0.1

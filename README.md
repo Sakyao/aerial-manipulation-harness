@@ -142,7 +142,7 @@ Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt 
 For Meat-can, use `configs/air-vla.json` with `configs/grasp-meat-can-seeded.json`.
 See [individual seeds and full runs](docs/POLICY_EVALUATION.md#抓姿后端与依赖),
 [method sources, weights and adaptations](docs/GRASP_METHODS.md) and
-[the 200-trial archive](docs/GRASP_200.md). The archive measures grasp execution with a known target. Whole-task results include the upstream policy and task-specific completion criteria.
+[the final paired results](docs/GRASP_FINAL.md). The command above previews position control. The final planar methods use contact stops. The archive identifies the frozen version for each method and links to the earlier batches. These trials measure a single grasp with a known target. Whole-task results also depend on the upstream policy and task-specific completion criteria.
 
 ## Paired AM-Bench Table II evaluation
 

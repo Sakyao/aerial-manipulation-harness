@@ -56,7 +56,7 @@ scripts/evaluate.sh
 
 ## 单次抓取评测的文件分工
 
-[单次抓取入口](../scripts/evaluate-grasps.sh)以案例文件选择场景与种子。[完整说明](POLICY_EVALUATION.md#抓姿后端与依赖)包含指定种子和双场景命令。五种算法的接口与适配见[方法记录](GRASP_METHODS.md)，冻结实验见[结果归档](GRASP_200.md)。
+[单次抓取入口](../scripts/evaluate-grasps.sh)以案例文件选择场景与种子。[完整说明](POLICY_EVALUATION.md#抓姿后端与依赖)包含指定种子和双场景命令。五种算法的接口与适配见[方法记录](GRASP_METHODS.md)，[最终归档](GRASP_FINAL.md)按方法列出版本、单次结果及指纹。历史实验见[原始结果](GRASP_200.md)和[三方法补测](GRASP_120.md)。
 
 | 位置 | 职责 |
 | --- | --- |
