@@ -144,7 +144,7 @@ def evaluate(request, args, app, client, started):
         geometry = (ambench_gripper(profile.robot, limits)
                     if (config.get("methods", {}).get("grasp_pose") in CALIBRATED_METHODS or
                         (config["platform"] == "fa_hexa" and config.get("methods", {}).get("grasp_pose")
-                         in {"gpd", "grconvnet_v2", "graspgen"})) else
+                         in {"gpd", "grconvnet_v2", "graspgen", "graspmolmo"})) else
                     GripperGeometry(np.asarray(profile.robot.end_effector.tool_tip_offset_local), *limits.sum(axis=-1)))
         episode_start = monotonic()
         perception_trace = None

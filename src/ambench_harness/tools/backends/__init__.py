@@ -12,6 +12,7 @@ BACKENDS = {
     "ggcnn": ("grasp_pose", "ggcnn"),
     "grconvnet_v2": ("grasp_pose", "grconvnet_v2"),
     "graspgen": ("grasp_pose", "graspgen"),
+    "graspmolmo": ("grasp_pose", "m2t2_graspmolmo"),
 }
 GRASP_POSE_BACKENDS = tuple(name for name, (tool, _) in BACKENDS.items() if tool == "grasp_pose")
 

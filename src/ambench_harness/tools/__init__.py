@@ -30,6 +30,8 @@ def make_episode_registry(config, output, seed):
     if (active_grasp == "grconvnet_v2" and registry.execution["planar_reference"] == "contact_center"
             and options.get(active_grasp, {}).get("projection_depth") == "baxter"):
         raise ValueError("Baxter projection cannot be combined with contact_center")
+    if active_grasp == "graspmolmo":
+        options.setdefault(active_grasp, {})["platform"] = config["platform"]
     if active_grasp in PLANAR_BACKENDS and options.get(active_grasp, {}).get("save_crop_artifacts"):
         options[active_grasp]["_crop_trace_dir"] = str(output)
     register_backends(registry, options, config["methods"], config["device"], seed)

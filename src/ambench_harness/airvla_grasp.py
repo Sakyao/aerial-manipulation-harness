@@ -192,9 +192,15 @@ class GraspTrial:
         snapshot = Observation(np.r_[captured["poses"]["tool"][:3],
             self._shared_quat(native) if hasattr(self.adapter, "policy_to_native") else native, 1.],
             captured["gripper_m"])
+        instruction = ""
+        if self.method == "graspmolmo":
+            from .airvla import catalogue
+            instruction = (LEMON_VLA_PROMPT if config["benchmark"] == "ambench" else
+                           catalogue(config["air_vla"]["task_file"])[self.case["task"]][2])
         context = ToolContext(Observation(measured, robot["gripper_finger_m"] * 2),
                               {"target": landmark}, {CAMERA: view}, self.adapter.gripper, 1., False,
-                              {"target": TargetObservation(view, mask, captured_robot=snapshot)}, self.diagnostics)
+                              {"target": TargetObservation(view, mask, captured_robot=snapshot)}, self.diagnostics,
+                              instruction=instruction)
         try:
             steps = registry.plan("grasp_pose", self.method, {"target": "target"}, context)
         except ToolUnavailable as error:

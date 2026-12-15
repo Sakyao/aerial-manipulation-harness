@@ -391,6 +391,7 @@ def main(argv=None):
     parser.add_argument("--cases", type=Path, help="Case JSON. Use a seeds list to select seeded starts.")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/air-vla.json")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--graspmolmo-choices", type=Path, help="Replay frozen selections with --references-from")
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
     parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS),
                         help="Ordered backends per case (default: %(default)s)")
@@ -514,6 +515,7 @@ def main(argv=None):
         "grconvnet_v2": "author_baxter_grasp_generator",
         "gpd": "author_cloud_samples",
         "graspgen": "author_object_demo_diffusion",
+        "graspmolmo": "M2T2 + GraspMolmo",
     }
     selected_protocols = {method: pose_protocols[method] for method in args.methods if method in pose_protocols}
     if selected_protocols:
@@ -522,6 +524,17 @@ def main(argv=None):
         manifest["planar_grasp_crops"] = crop_modes
     if "gpd" in chosen:
         manifest["gpd_hand_geometry"] = config["backends"].get("gpd", {}).get("hand_geometry", "robot")
+    if args.graspmolmo_choices is not None:
+        if ("graspmolmo" not in chosen or args.references_from is None
+                or args.references_only or not args.graspmolmo_choices.is_dir()):
+            parser.error("--graspmolmo-choices requires a choices directory, graspmolmo and --references-from")
+        config["backends"].setdefault("graspmolmo", {})["_choices"] = str(args.graspmolmo_choices.resolve())
+    if "graspmolmo" in chosen:
+        manifest["graspmolmo"] = {
+            "mode": "replay" if args.graspmolmo_choices else "live",
+            "choices": str(args.graspmolmo_choices.resolve()) if args.graspmolmo_choices else None,
+            "task_instruction": True, "mask_filters_candidates": False,
+        }
     if "graspgen" in chosen:
         manifest["graspgen_filter_collisions"] = config["backends"].get("graspgen", {}).get("filter_collisions", False)
     if "geometry" in chosen:

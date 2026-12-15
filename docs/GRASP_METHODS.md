@@ -1,4 +1,4 @@
-# 五种抓取方法与本体适配
+# 抓取方法与本体适配
 
 本页说明腕视输入、抓姿生成与统一 MPC 之间的接口。见[最终五方法结果与版本来源](GRASP_FINAL.md)、[评测入口](POLICY_EVALUATION.md#抓姿后端与依赖)、[首轮 200 次](GRASP_200.md)和[中间 120 次](GRASP_120.md)。下文描述最终纳入的版本，历史差异单独标注。
 
@@ -9,8 +9,9 @@
 | GR-ConvNet v2 `grconvnet_v2` | 四通道深度及 RGB | 逐像素质量、平面角、宽度 | 全开 |
 | GPD `gpd` | 场景点云和目标采样点 | 六自由度抓姿、评分、开口宽度 | 全开 |
 | GraspGen `graspgen` | 目标点云 | 手掌刚体变换、置信度 | 全开 |
+| M2T2 + GraspMolmo `graspmolmo`（实验） | 完整 RGB-D、内外参、任务指令 | M2T2 六自由度候选及 GraspMolmo 选中索引 | 全开 |
 
-[配对评测脚本](../scripts/evaluate-grasps.sh)用 `--methods` 选取表中一个或多个后端。五种方法共用[柠檬配置](../configs/ambench-lemon-grasp.json)或[肉罐配置](../configs/air-vla.json)。复核外部依赖时请同时比对[运行时文件指纹](grasp-200/backend.sha256)和[归档时补录的 GPD 文件指纹](grasp-200/gpd-extra.sha256)，另见[最终依赖清单](grasp-final/backend.sha256)与[上游版本](grasp-final/upstream.txt)。
+[配对评测脚本](../scripts/evaluate-grasps.sh)用 `--methods` 选取表中一个或多个后端。各方法共用[柠檬配置](../configs/ambench-lemon-grasp.json)或[肉罐配置](../configs/air-vla.json)。复核外部依赖时请同时比对[运行时文件指纹](grasp-200/backend.sha256)和[归档时补录的 GPD 文件指纹](grasp-200/gpd-extra.sha256)，另见[最终依赖清单](grasp-final/backend.sha256)与[上游版本](grasp-final/upstream.txt)。
 
 ## 共用执行接口
 
@@ -103,6 +104,14 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 **保留与局限。** 复用 Panda 权重、采样和判别器，未训练航空夹爪模型。等价方向检查、重定向网格和公共航点属于项目适配。采样式碰撞过滤可能误拒或漏检，未覆盖机械臂、机身和整段运动的动力学约束。
 
+
+## M2T2 + GraspMolmo
+
+[推理入口](../src/ambench_harness/tools/backends/graspmolmo_infer.py)按 [M2T2 真实场景示例](https://github.com/NVlabs/M2T2/tree/be2e5f6feae2f961615ab0f7b643f0f98b0c3a50)对同一帧采样五次，使用 0.4 接触阈值，保留顺序和置信度。将候选变换到相机系，分块计算作者的三维代表点，再由 [GraspMolmo 的 pred_grasp](https://github.com/abhaybd/GraspMolmo/blob/73990b5c5121ac5ab5fd402453bfeeefd270d153/graspmolmo/inference/grasp_predictor.py)按原任务指令选取最近投影。距离相同取原序首项。无候选或无法解析点时记录无抓姿。掩码随观测传入，不裁背景、不限制目标内候选。
+
+[后端](../src/ambench_harness/tools/backends/m2t2_graspmolmo.py)沿用诊断原方案 A。M2T2 的 +Z 抵近、+X 闭合，按列 [2, 0, 1] 换为公共坐标。Panda 从手掌沿抵近轴前移 65 mm 到控制点。FA-Hexa 将实测指腹中心对齐到 M2T2 的 103.4 mm 抓取中心。全开抵近，使用默认到位条件和原姿态，无额外过滤、翻转、深入搜索或重选。权重与环境见[入口说明](POLICY_EVALUATION.md#graspmolmo)。
+
+历史诊断与冻结五方法分开统计。柠檬 0/18，肉罐 2/19。另有三轮显存不足未启动。36 对已生成抓姿的物理对照中，改为 FA-Hexa 指尖对齐或收紧 Panda 闭爪前位置容差均未改变任何回合的成败。这些结果仅反映两项空中抓取任务的系统表现，不用于语义能力排名。
 
 ## 下游执行边界
 

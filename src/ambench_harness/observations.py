@@ -20,6 +20,8 @@ METHOD_INPUTS = {
     "geometry": ["metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
     "grconvnet_v2": ["rgb", "metric_depth", "camera_intrinsics", "target_region", "parallel_jaw_geometry"],
     "graspgen": ["metric_point_cloud", "target_mask", "parallel_jaw_geometry"],
+    "graspmolmo": ["rgb", "metric_depth", "camera_intrinsics", "camera_extrinsics",
+                   "task_instruction", "parallel_jaw_geometry"],
     "native": ["robot_state", "task_geometry"],
     "none": [],
 }

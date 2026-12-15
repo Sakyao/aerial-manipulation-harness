@@ -130,7 +130,7 @@ the supplied `--output-dir`.
 
 ## Paired first-grasp evaluation
 
-Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. Preview the first Lemon case with all five backends using
+Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. Preview the first Lemon case with the five frozen backends using
 
 ```bash
 ./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
@@ -143,6 +143,11 @@ For Meat-can, use `configs/air-vla.json` with `configs/grasp-meat-can-seeded.jso
 See [individual seeds and full runs](docs/POLICY_EVALUATION.md#抓姿后端与依赖),
 [method sources, weights and adaptations](docs/GRASP_METHODS.md) and
 [the final paired results](docs/GRASP_FINAL.md). The command above previews position control. The final planar methods use contact stops. The archive identifies the frozen version for each method and links to the earlier batches. These trials measure a single grasp with a known target. Whole-task results also depend on the upstream policy and task-specific completion criteria.
+
+The experimental [M2T2 + GraspMolmo backend](docs/POLICY_EVALUATION.md#graspmolmo)
+uses the same presets. Select `--methods graspmolmo` for grasp trials or
+`--method grasp_pose=graspmolmo` for a Harness task. The frozen five-method
+archive and the default methods are unchanged.
 
 ## Paired AM-Bench Table II evaluation
 

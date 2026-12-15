@@ -52,6 +52,7 @@ class ToolContext:
     target_observations: dict[str, TargetObservation] = field(default_factory=dict)
     diagnostics: dict[str, object] = field(default_factory=dict)
     execution: dict = field(default_factory=dict)
+    instruction: str = ""
 
 
 Planner = Callable[[dict, ToolContext], Iterable[Step]]

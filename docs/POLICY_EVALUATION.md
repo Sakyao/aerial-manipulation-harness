@@ -233,6 +233,26 @@ cmake -S integrations/gpd -B external/gpd-build -DGPD_SOURCE="$PWD/external/gpd"
 cmake --build external/gpd-build --target ambench-gpd -j2
 ```
 
+### graspmolmo
+
+M2T2 + GraspMolmo 与其他方法共用场景配置。完整任务用当前 Harness 指令，独立评测用柠檬基准指令或 AIR-VLA 任务目录中的原始命令。支持 FA-Hexa 和 Quad Panda，使用默认抓取执行选项。
+
+当前服务器可直接指定已验证的本地模型目录。该目录下的 `env.sh` 在独立子进程执行，只使用可信安装。其 Python 环境需包含 CUDA、PyTorch、PointNet2 扩展、Transformers、Accelerate 和两份上游源码。工作目录应有 `M2T2-master/config.yaml`、`m2t2/m2t2.pth` 和 `GraspMolmo/`（[allenai/GraspMolmo](https://huggingface.co/allenai/GraspMolmo/tree/9aa184d698ffc41382524875f0c585e7499c62f5)）。保留权重精度，按显存余量将部分模型放到 CPU。每次在线调用都加载模型，注意显存和进程超时。
+
+```bash
+export GRASPMOLMO_ROOT=/home/datasets/sjs-graspmolmo-20261214
+./scripts/evaluate.sh --platform fa_hexa --tasks LemonHarvesting --repeats 1 \
+  --method grasp_pose=graspmolmo --output-dir runs/gm-task --dry-run
+./scripts/evaluate-grasps.sh --config configs/air-vla.json \
+  --cases configs/grasp-meat-can-seeded.json --methods graspmolmo --case-limit 1 --dry-run
+./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
+  --cases configs/grasp-lemon-cases.json --methods graspmolmo --case-limit 1 \
+  --references-from /home/datasets/sjs-grasp-final-200-mNx2Ws/refs/lemon \
+  --graspmolmo-choices "$GRASPMOLMO_ROOT/mpc40/choices" --dry-run
+```
+
+前两条评测命令预览在线调用。最后一条预览冻结回放，仅限独立抓取评测。实际运行时去掉 `--dry-run`，指定新的 `--output-dir`。回放在 `*-<seed>.json` 中按种子、观测 SHA256 和任务指令精确匹配唯一记录，缺失或重复即报错。清单区分 live 与 replay，回放耗时不能作为模型推理耗时。
+
 ## LemonHarvesting with and without SAM2
 
 Both groups use AM-Bench, FA-Hexa, IK–PID, Harness, Grounding DINO and GPD.

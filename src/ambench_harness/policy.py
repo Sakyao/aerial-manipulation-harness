@@ -92,7 +92,8 @@ class HarnessPolicy:
         method_stage = "grasp_pose" if stage.tool == "grasp" else stage.tool
         backend = self.methods.get(method_stage, "native")
         context = ToolContext(observation, self.landmarks, views, self.gripper,
-                              float(self.command[-1]), self.holding, self.target_observations)
+                              float(self.command[-1]), self.holding, self.target_observations,
+                              instruction=self.instruction)
         try:
             steps = self.registry.plan(method_stage, backend, stage.args, context)
         except ToolUnavailable as error:
