@@ -164,7 +164,8 @@ def test_force_contact_does_not_authorize_close():
 
 @pytest.mark.parametrize("panda", [False, True])
 def test_native_gpd_uses_distal_tip_and_real_hand(panda, tmp_path, monkeypatch):
-    from ambench_harness.tools.backends.gpd import Gpd, native_dimensions, configure_native
+    from ambench_harness.tools.backends.gpd import execute_choice, native_dimensions
+    from ambench_harness.tools.backends.gpd.detector import configure_native
     from ambench_harness.tools.contracts import TargetObservation
     hand = load_hand(panda)
     dim = native_dimensions(hand)
@@ -181,13 +182,17 @@ def test_native_gpd_uses_distal_tip_and_real_hand(panda, tmp_path, monkeypatch):
     ctx = SimpleNamespace(gripper=hand, observation=SimpleNamespace(pose=np.r_[0,0,0,1,0,0,0,1]),
                           landmarks={"t": SimpleNamespace(camera="wrist")}, diagnostics={},
                           target_observations={"t": TargetObservation(view, np.ones((1,1), bool))})
-    adapter = object.__new__(Gpd)
-    adapter.hand_geometry = "robot"
+    ctx.diagnostics["gpd_hand_geometry"] = dim
     tip = np.array([.1, .2, .3])
     axes = np.eye(3)[:, [2, 0, 1]]
     raw = np.array([np.r_[tip, axes.ravel(), .8, .04]])
-    monkeypatch.setattr(adapter, "detect", lambda cloud, samples, dimensions: raw)
-    steps = adapter.plan({"target": "t"}, ctx)
+    goal = np.eye(4)
+    goal[:3, :3] = axes
+    goal[:3, 3] = tip - hand.front * axes[:, 0]
+    win = dict(raw=raw[0].tolist(), goal=goal.tolist(), rank=3, flip=False)
+    report = dict(count=5, selector="gpd", selected=win)
+    steps = execute_choice(report, ctx, ctx.landmarks["t"], ctx.target_observations["t"], 0.)
+    assert ctx.diagnostics["selected_grasp"]["detector_rank"] == 3
     np.testing.assert_allclose(steps[-1].goal[:3] + hand.front * axes[:, 0], tip)
     np.testing.assert_array_equal(raw[0, :3], tip)
 

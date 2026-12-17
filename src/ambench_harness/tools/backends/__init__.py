@@ -9,6 +9,7 @@ BACKENDS = {
     "geometry": ("grasp_pose", "grasp_geometry"),
     "geometry_depth_difference": ("grasp_pose", "grasp_geometry"),
     "gpd": ("grasp_pose", "gpd"),
+    "gpd_amg": ("grasp_pose", "gpd"),
     "ggcnn": ("grasp_pose", "ggcnn"),
     "grconvnet_v2": ("grasp_pose", "grconvnet_v2"),
     "graspgen": ("grasp_pose", "graspgen"),

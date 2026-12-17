@@ -130,7 +130,7 @@ the supplied `--output-dir`.
 
 ## Paired first-grasp evaluation
 
-Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. Preview the first Lemon case with the five frozen backends using
+Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. The default `gpd` now uses the paper selector with IKFast and OpenRAVE. Use `gpd_amg` for the adapted AMG selector. Both require the [GPD runtime](docs/POLICY_EVALUATION.md#两种-gpd-选择方式). Earlier five-method archives retain their original meaning of `gpd`. Preview the first Lemon case using
 
 ```bash
 ./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \

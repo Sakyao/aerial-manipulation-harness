@@ -148,7 +148,7 @@ Harness 内置方法如下。`--method` 可以重复传入，每次设置一个�
 | 检测 | `--method detection=grounding_dino` |
 | 分割 | `--method segmentation=sam2` 或 `segmentation=none` |
 | 三维定位 | 使用深度反投影。用 `--depth-source sensor` 或 `estimated` 切换深度来源。 |
-| 抓姿 | `--method grasp_pose=<方法>`，可选 `geometry`、`gpd`、`ggcnn`、`grconvnet_v2`、`graspgen`。模型和运行依赖由预设提供。 |
+| 抓姿 | `--method grasp_pose=<方法>`，可选 `geometry`、`gpd`（论文选择）、`gpd_amg`（迁移选择）、`ggcnn`、`grconvnet_v2`、`graspgen`、`graspmolmo`。模型和运行依赖由预设提供。 |
 | 接触、推、摘取、放置、撤离 | `contact=native`、`push_along=native`、`extract=native`、`place=native`、`retreat=native` |
 
 JSON 的 `methods` 与命令行使用相同的工具设置键。Skill 的 `locate` 步骤会执行

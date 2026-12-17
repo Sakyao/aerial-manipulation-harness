@@ -144,7 +144,7 @@ def evaluate(request, args, app, client, started):
         geometry = (ambench_gripper(profile.robot, limits)
                     if (config.get("methods", {}).get("grasp_pose") in CALIBRATED_METHODS or
                         (config["platform"] == "fa_hexa" and config.get("methods", {}).get("grasp_pose")
-                         in {"gpd", "grconvnet_v2", "graspgen", "graspmolmo"})) else
+                         in {"gpd", "gpd_amg", "grconvnet_v2", "graspgen", "graspmolmo"})) else
                     GripperGeometry(np.asarray(profile.robot.end_effector.tool_tip_offset_local), *limits.sum(axis=-1)))
         episode_start = monotonic()
         perception_trace = None
@@ -176,6 +176,11 @@ def evaluate(request, args, app, client, started):
                     policy.finger_positions = to_numpy(asset_data(base.robot, "joint_pos")[0])[base.robot_io.gripper_joint_ids].copy()
                     if guarded:
                         policy.force_samples = forces(base.scene)
+                if config.get("methods", {}).get("grasp_pose") in ("gpd", "gpd_amg"):
+                    from .lab3_observation import to_numpy
+                    state = raw["policy"][0]
+                    policy.robot_state = (np.r_[to_numpy(state["base_pos"]), to_numpy(state["base_quat"])],
+                                          to_numpy(state["arm_joint_pos"]).copy())
                 target = policy.action(
                     read_robot(base, raw, jaw),
                     lambda: read_views(base, cameras=observations["cameras"], metric_depth=metric_depth),

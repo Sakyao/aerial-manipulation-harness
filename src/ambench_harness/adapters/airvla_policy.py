@@ -81,6 +81,9 @@ class AirVlaPolicy:
             self._initialize(pose)
         self.policy.finger_positions = getattr(self, "finger_positions", None)
         self.policy.force_samples = getattr(self, "force_samples", None)
+        if self.config.get("methods", {}).get("grasp_pose") in ("gpd", "gpd_amg"):
+            self.policy.robot_state = (np.r_[robot["base_pos"], robot["base_quat_wxyz"]],
+                                       np.asarray(robot["arm_joint_pos"]).copy())
         action = self.policy.action(Observation(pose, width), lambda: self._views(observation)).copy()
         self.jaw = float(action[-1])
         action[3:7] = _quat(_rotation(action[3:7]) * self.policy_to_native)

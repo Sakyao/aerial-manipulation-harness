@@ -9,7 +9,7 @@ from ambench_learn.policies.vlm_tools.skills import plan_motion
 from ambench_learn.policies.vlm_tools.vision import View, measure
 from ambench_harness.adapters.airvla_ee_policy import AirVlaHybridPolicy
 from ambench_harness.adapters.airvla_policy import AirVlaPolicy, _rotation
-from ambench_harness.tools.backends.gpd import Gpd
+from ambench_harness.tools.backends.grasp import plan_ranked_grasps
 from ambench_harness.policy import HarnessPolicy
 from ambench_harness.skills import bind_skill
 from ambench_harness.tools import Step, ToolContext, make_builtin_registry, make_episode_registry
@@ -119,11 +119,9 @@ class CleanPipelineTest(unittest.TestCase):
         mask = np.ones_like(self.view.depth, dtype=bool)
         context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
                               1., False, {"object": TargetObservation(self.view, mask)})
-        adapter = object.__new__(Gpd)
         frames = np.array([np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.9, 0.2],
                            np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.6, 0.05]])
-        with patch.object(adapter, "detect", return_value=frames):
-            steps = adapter.plan({"target": "object"}, context)
+        steps = plan_ranked_grasps(frames, self.view, context, "front", "gpd", 0., target_mask=mask)
         self.assertEqual(context.diagnostics["candidate_count"], 2)
         self.assertEqual(context.diagnostics["selected_grasp"]["detector_rank"], 2)
         self.assertEqual(context.diagnostics["selected_grasp"]["ee_goal_local"], steps[-1].goal.tolist())

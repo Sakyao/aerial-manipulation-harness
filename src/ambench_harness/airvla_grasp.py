@@ -200,7 +200,9 @@ class GraspTrial:
         context = ToolContext(Observation(measured, robot["gripper_finger_m"] * 2),
                               {"target": landmark}, {CAMERA: view}, self.adapter.gripper, 1., False,
                               {"target": TargetObservation(view, mask, captured_robot=snapshot)}, self.diagnostics,
-                              instruction=instruction)
+                              instruction=instruction,
+                              robot_state=((captured["poses"]["base"], captured["joints"])
+                                           if self.method in ("gpd", "gpd_amg") else None))
         try:
             steps = registry.plan("grasp_pose", self.method, {"target": "target"}, context)
         except ToolUnavailable as error:

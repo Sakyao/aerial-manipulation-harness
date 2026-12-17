@@ -93,7 +93,7 @@ class HarnessPolicy:
         backend = self.methods.get(method_stage, "native")
         context = ToolContext(observation, self.landmarks, views, self.gripper,
                               float(self.command[-1]), self.holding, self.target_observations,
-                              instruction=self.instruction)
+                              instruction=self.instruction, robot_state=getattr(self, "robot_state", None))
         try:
             steps = self.registry.plan(method_stage, backend, stage.args, context)
         except ToolUnavailable as error:

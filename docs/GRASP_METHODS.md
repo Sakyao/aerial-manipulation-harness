@@ -7,7 +7,8 @@
 | Geometry-Search `geometry` | 可见场景点、目标点、手爪几何 | 固定方向下可行的深入位置 | 全开 |
 | GG-CNN `ggcnn` | 单通道深度 | 逐像素质量、平面角、宽度 | 按预测宽度预调 |
 | GR-ConvNet v2 `grconvnet_v2` | 四通道深度及 RGB | 逐像素质量、平面角、宽度 | 全开 |
-| GPD `gpd` | 场景点云和目标采样点 | 六自由度抓姿、评分、开口宽度 | 全开 |
+| GPD `gpd`（默认） | 场景点云、目标采样点、本体状态 | 式 (1) 选出的六自由度抓姿和开度 | 全开 |
+| GPD AMG `gpd_amg` | 同上 | 按夹爪转角和整机分支顺序选出的可行抓姿和开度 | 全开 |
 | GraspGen `graspgen` | 目标点云 | 手掌刚体变换、置信度 | 全开 |
 | M2T2 + GraspMolmo `graspmolmo`（实验） | 完整 RGB-D、内外参、任务指令 | M2T2 六自由度候选及 GraspMolmo 选中索引 | 全开 |
 
@@ -84,11 +85,11 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 **来源与算法。** ten Pas 等，[Grasp Pose Detection in Point Clouds](https://arxiv.org/abs/1706.09911)，IJRR 2017。[官方 GPD](https://github.com/atenpas/gpd)在局部点云中采样手爪位姿，通过几何条件构造候选，以多通道局部表示和分类器评分。采用 [Eigen 配置](https://github.com/atenpas/gpd/blob/master/cfg/eigen_params.cfg)与 [15 通道 LeNet 参数](https://github.com/atenpas/gpd/tree/master/models/lenet/15channels/params)。
 
-**实际流程。** [gpd.py](../src/ambench_harness/tools/backends/gpd.py)把场景 XYZ 和目标采样点分别传给 [C++ 导出器](../integrations/gpd/grasp_csv.cpp)，调用上游探测器，输出位置、三根轴、评分和开口宽度。沿用作者搜索、分类和评分，公共执行器按得分检查本体可执行条件。
+**共用检测器。** [Python 接口](../src/ambench_harness/tools/backends/gpd/)把场景 XYZ 和目标采样点分别传给 [C++ 导出器](../integrations/gpd/grasp_csv.cpp)。两种选择共用官方采样、分类和标定，均保留真实开度内的正类。导出上限 10000，触顶即报错。按[分类器](https://github.com/atenpas/gpd/blob/6327f20eabfcba41a05fdd2e2ba408153dc2e958/src/gpd/net/eigen_classifier.cpp#L74)使用正负类别分差大于零。
 
 - **接口** 根据[手爪模型](https://github.com/atenpas/gpd/blob/master/include/gpd/candidate/hand_geometry.h)写入指厚、外宽、伸出长度、半高和实际开度限位。FA-Hexa 前四项为 21.00、132.00、98.50、13.00 mm，Panda 为 26.43、132.69、46.30、10.50 mm。几何参数改变可行域。按[手位定义](https://github.com/atenpas/gpd/blob/master/src/gpd/candidate/hand.cpp)由物理指尖沿前伸轴分别回退 14.0 和 0.3 mm 至公共参考点，避免重复计算指尖偏移。
-- **协议** 通过上游显式采样接口限定目标位置，碰撞输入保留全场景。`self_filter=legacy` 下 GPD 也会收到可见的机器人自身点。
-- **执行** 宽度参与可执行筛选。公开检测器没有给出本体电机预调规则，执行采用项目全开、抵近、闭合路径。沿用 GPD 原朝向。`hand_geometry=upstream` 保留旧配置和参考点对照。
+- **协议** 两者都把完整观测点云传给检测器，显式提供目标采样点。两者独立运行多线程检测，比较时同时检查候选文件摘要。
+- **执行** 选择器给出原始行号和夹指朝向。下游校验实际 TCP 目标，保持统一预张开、抵近、闭爪和 MPC，不再二次换向或失败重试。
 
 **保留与局限。** 探测器内部随机搜索、初始咬入量和评分逻辑沿用原版，指定采样区域及手爪配置影响生成结果。矩形夹爪近似与真实轮廓存在差异，局部几何可行无法保证整机可达。场景种子不保证原生多线程探测器逐位确定。
 
@@ -115,6 +116,45 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 ## 下游执行边界
 
-- [GPD 论文的机器人实验](https://arxiv.org/pdf/1706.09911#page=12)包含面向 Baxter 的逆解、规划及选择步骤。本项目保留上游随机采样与分类评分、既有手爪几何及开度接口，未移植 IKFast、OpenRAVE 或另写可达性排序。
+- GPD 两种入口使用 IKFast 和 OpenRAVE。选择阶段的逆解仅用于评估，控制器接收对应的末端目标。
 - [GraspGen 论文 §4.5](https://arxiv.org/html/2507.13097v1)的实机流程使用 Robotiq 夹爪和 cuRobo 等下游可行性检查。这里保留预训练生成器、判别器及原有分数顺序。官方可选点云过滤关闭，不补充 IK 或路径筛选。模型内部生成多组候选不产生第二次物理尝试。
 - 两者均由统一 MPC 执行。模型评分高并不保证当前本体可达，无路径或环境干扰造成的失败计入系统结果。
+
+## 抓姿生成和最终选择的审查
+
+每个方法负责输出唯一的目标抓姿或明确报告无抓姿。一个候选包括位置和朝向。两指互换可能保留接触位置，但会改变机器人姿态。比较结果时应同时检查源候选编号和翻转标记。公共代码可承担方法指定的选择步骤，MPC 接收选定的末端目标，不参与候选竞争。
+
+| 方法 | 实际如何选出一个抓姿 | 与原作者的边界 |
+|---|---|---|
+| Geometry-Search | 目标中位像素附近确定中心，短轴确定闭合方向，按默认规则选最深可行深入量 | 自研基线。[搜索器](../src/ambench_harness/tools/backends/geometry_search.py)只用于本方法。旧深度差对照直接估计深入量 |
+| GG-CNN | 取平滑质量图全局最大值，再读对应角度和宽度 | [Kinova 开环分支](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/run_ggcnn.py#L127-L130)有明确首选。窗口平移、目标归属检查和等价短转角属于本平台适配。首选失效不尝试次选 |
+| GR-ConvNet v2 | 取官方 detect_grasps 的首项 | [作者推理入口](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py#L57-L76)使用同一首项。窗口、深度参考面和本体指令有适配。历史额外碰撞拒绝见上文 |
+| GPD | 默认按论文式 (1) 选择。AMG 变体按迁移项目进行两级排序和路径检查 | 历史五方法归档中的同名 GPD 仅按检测分取首个合格抓姿，须按归档版本解读 |
+| GraspGen | 目标点云示例生成和评分，按置信度降序取首个有效候选。可选点云距离检查仅覆盖手爪附近 | [论文 §4.5](https://arxiv.org/pdf/2507.13097#page=9)把前 100 个抓姿交给 cuRobo，结合 NVBlox 排除碰撞或无逆解的抓姿。当前没有该规划环节。仅打开 filter_collisions 无法补齐。论文未给出可直接用于两种飞行本体的模型和多目标求解配置，不能把 GPD 公式当成其选择规则 |
+| M2T2 + GraspMolmo | [推理适配](../src/ambench_harness/tools/backends/graspmolmo_infer.py)保留候选顺序，用任务指令预测图像点，由 [pred_grasp](https://github.com/abhaybd/GraspMolmo/blob/73990b5c5121ac5ab5fd402453bfeeefd270d153/graspmolmo/inference/grasp_predictor.py)返回投影最近的原索引，向下只传该行 | 保留公开示例的选择逻辑，未用掩码强制限定目标，未按 M2T2 分数或旋转代价二次排序。与论文全部硬件流程的等价性未证实 |
+
+### 默认 GPD 论文选择
+
+[选择实现](../src/ambench_harness/tools/backends/gpd/score.py)按[论文第 12–13 页式 (1)](https://arxiv.org/pdf/1706.09911#page=12)进行排序。通过可达性与终点碰撞检查后，用抵近方向项、关节距离项和高度项的乘积取最大值，并列时按原始枚举顺序取首项。关节项对比观测时的关节角，按关节空间对角线归一化。检测分仅用于正类门槛，不另乘入评分。未加入飞行距离、偏航或末端转角偏好。
+
+- **本体适配** [逆解实现](../src/ambench_harness/tools/backends/gpd/kinematics.py)保持底座水平。IKFast Rotation3D 解独立转轴，底座平移由目标位置和机械臂正运动学反算。逐解核对 USD 限位与正运动学。FA-Hexa 的三个平行轴按带符号的总俯仰角分解，包含关节距离最小的限位内解。Quad Panda 用第 3、4、5 关节解旋转，第 4 关节限位能避开这组三轴共线。另用飞行偏航和第 2、3 关节解析求解，其余关节保持实测值，避免全部偏航都被离散化。
+- **有限枚举** 每种本体的冗余自由度使用实测值与固定 Sobol 网格中除原点外的 15 点。退化旋转的自由角取 16 个等间隔值。这些是为求解空中本体引入的数值选择。不同枚举可改变式 (1) 的关节项。没有遍历所有连续解，未证明全局最优。没有找到可行解只能说明本次枚举未找到。
+- **碰撞适配** [独立进程](../scripts/gpd-openrave/check.cpp)启动 OpenRAVE，ODE 插件检查非相邻连杆等指定自碰撞对。继承上一版 USD 凸包、机身图元和豁免对。场景沿用点障碍对照的意图，体素质心直接作点，用 OpenRAVE 的零尺寸包围盒与凸包包含测试，球、柱按解析几何判断。上一版 Coal 用 0.0000001 m 微盒近似点。两者都未采用 Baxter 论文 2 cm 方块。检查只覆盖终点，三角网格自碰撞与实体包含判断存在差别。
+- **其他差异** 检测器为官方 15 通道，论文 Baxter 实抓使用 3 通道并提高接受阈值。分数大于零沿用现有正类判定，论文未给出实抓对应的精确数值。柠檬以地面为高度参考，肉罐以非目标观测的中位高度近似桌面。上述适配不构成 Baxter 全系统复现。
+- **执行边界** 只把胜出的原始行和翻转方向转成一个 TCP 目标。执行计划与选中位置和旋转矩阵逐项核对，误差超过 0.000002 就报错。逆解用于排除不可行姿态和计算关节项，MPC 仍自主控制实际关节。无法从该检查推断轨迹无碰撞或物理抓取成功。
+
+### GPD AMG 迁移选择
+
+[迁移实现](../src/ambench_harness/tools/backends/gpd/amg.py)以服务器 `/home/datasets/amg_ambench_migration/experiments/upper_workspace/continuous.py` 第 58–128 行的 `select_live` 为依据。调用链经过 `open_hold.py` 的 continuous 分支。此入口移植选择逻辑，不依赖迁移项目运行环境。
+
+1. 由观测时的实测机身和各关节正解出夹爪姿态。对每个候选比较两种夹指方向与当前姿态的三维夹角，以较小者稳定排序。相同转角保留检测器次序。
+2. 在同一候选内合并两种方向的逆解，按关节差欧氏范数（弧度）加机身平移欧氏范数（米）升序，沿用原实现，未增加偏航权重。实际选中的方向可能与第一步角度较小的方向不同。
+3. 保留 1° 关节限位余量、120 秒分支搜索预算、终点检查、9 点过渡粗查、抵近与过渡细查。使用原五次平滑插值、位移估计与 2 mm 采样参数，按顺序返回首个通过者。记录失败计数、候选顺序、所选原始索引及分支代价。抽样检查仅是抵近可行性估计，不能保证实际 MPC 轨迹无碰撞。
+4. 统一协议使用共用正类、开度、USD、两种本体的 IKFast 解及 OpenRAVE 点障碍。检测之后，AMG 碰撞检查用仓库已有的夹爪几何扣除可见的自身点，保留掩码内所有目标点。否则 FA-Hexa 在初始位姿就会碰到观测中的自身手指。默认论文版仍用完整观测进行终点检查。
+5. 原柜顶专用的朝向限制、柜体几何与净空阈值、固定四轴分支网格和 30–90 秒转场时限不用于这两个基准。按统一控制器的 65 mm 预抓距离及条件性额外 175 mm 过渡位置检查路径。没有物体真值和闭合后的目标几何，不模拟原柜顶项目的抓后搬运、放回和释放。两种方法都保留 18 秒单次评测。
+
+### 历史名称
+
+早期 `gpd` 指前五名中按分数取首个合格者，`gpd_paper` 指数值逆解对照，`gpd_openrave` 对应当前默认论文版。后两个名称已退出注册表，不提供选择缓存回放开关。历史结果保留原始名称及版本。
+
+[两种 GPD 各 40 轮物理对照结果与归档](GPD_PAIR.md)

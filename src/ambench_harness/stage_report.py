@@ -267,7 +267,7 @@ def _per_episode(run_dir, episode, events, methods, *, air_vla):
     if skill == "acquire_and_place":
         stages.extend(_search_rows(events, "object", methods.get("search"), tools.get(("locate", "object"))))
         grasp = tools.get(("grasp", None))
-        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp_pose") in ("gpd", "ggcnn", "geometry")))
+        stages.extend(_operation_point_rows(grasp, direct_pose=methods.get("grasp_pose") in ("gpd", "gpd_amg", "ggcnn", "geometry")))
         stages.extend(_grasp_rows(run_dir, native, grasp))
         grip = row("grip_check", "not_reached")
         if grasp and grasp.get("jaw_width_m") is not None:

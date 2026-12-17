@@ -199,7 +199,7 @@ done
 - `--geometry-ranking deepest|support` 切换深入排序。旧深度差法为独立的 `--methods geometry_depth_difference`。
 - `--crop-mode target_center|image_center` 覆盖两个平面后端的 `crop_mode`。本轮为 `target_center`。目标裁剪依赖掩码。仅检测框路线可选 `image_center`。配对入口默认保存裁剪证据，可用 `--no-crop-artifacts` 关闭。
 - `backends.grconvnet_v2.projection_depth` 默认 `surface`。使用 `baxter` 时必须选择 `reference_surface`，避免叠加补偿。
-- `backends.gpd.hand_geometry` 默认 `robot`，旧配置为 `upstream`。`backends.graspgen.filter_collisions` 默认关闭，原 200 回合为 `true`。开启时仍使用 20 mm 间距。入口按后端配置解析相对路径，模型文件和外部源码需另行准备。
+- `backends.gpd.hand_geometry` 固定为 `robot`。`backends.graspgen.filter_collisions` 默认关闭，原 200 回合为 `true`。开启时仍使用 20 mm 间距。入口按后端配置解析相对路径，模型文件和外部源码需另行准备。
 - 接触校准见 [calibrate-grasp-contact.py](../scripts/calibrate-grasp-contact.py) 和 [contact_guard.py](../src/ambench_harness/tools/contact_guard.py)。最终版 `position_or_contact` 在常规到位或轴向接触后结束抵近。GG-CNN 等待 0.10 s，GR-ConvNet v2 不额外等待。闭爪后仍检查掌部和腕部，停止使用抵近轴向过载判据。[阈值与诊断说明](GRASP_METHODS.md#平面抓取的停靠与闭爪)。同名开关在历史版本 `b44a5b4` 中含额外闭爪否决，复现实验必须同时指定代码版本。
 
 ### 抓取结果与核查
@@ -221,6 +221,8 @@ done
 启用的相机、动作表示、归一化文件和权重身份应随对照结果一起保存。
 
 ### GPD 导出器
+
+当前 `gpd` 使用论文式 (1)，运行还需下面的 IKFast 和 OpenRAVE 环境。旧五方法结果保留历史版本，不能用当前同名入口直接复现。
 
 Use the [upstream GPD project](https://github.com/atenpas/gpd) and its
 classifier weights. The exporter passes RGB-D points and target samples to
@@ -342,3 +344,22 @@ AM-Bench `LemonHarvesting` 和 AIR-VLA 香蕉取放烟测在场景初始化期�
   保存作者评测器输出，统一报表记录成功判定、耗时和录像。原版策略的
   阶段表使用其原生判据，Harness 专用工具阶段会显示为不适用。
   `worker_wall_seconds` 包含仿真进程启动时间，和评测器记录的回合耗时分别保存。
+
+## 两种 GPD 选择方式
+
+完整任务默认使用 `--method grasp_pose=gpd`，迁移对照用 `--method grasp_pose=gpd_amg`。两者读取同一份 `backends.gpd`，支持 FA-Hexa 与 Quad Panda。初始腕视评测可选择一个或同时指定两个，未显式选择时默认列表只含一个 GPD。其余方法不受影响。见[选择与适配说明](GRASP_METHODS.md#默认-gpd-论文选择)。
+
+```bash
+export GPD_OPENRAVE_ROOT=/home/datasets/sjs-grasp-selection-1216
+refs=/home/datasets/sjs-grasp-final-200-mNx2Ws/refs
+./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
+  --methods gpd gpd_amg --cases configs/grasp-lemon-cases.json \
+  --references-from "$refs/lemon" --duration 18 --video --output-dir runs/gpd-pair-lemon
+./scripts/evaluate-grasps.sh --config configs/air-vla.json \
+  --methods gpd gpd_amg --cases configs/grasp-meat-can-seeded.json \
+  --references-from "$refs/meat-can" --duration 18 --video --output-dir runs/gpd-pair-meat
+```
+
+该变量指向独立编译目录，包含 source、build、env 和 bin。在已配置好的构建目录可用 `bash scripts/gpd-openrave/build.sh` 重新生成旋转求解器及碰撞进程。构建时使用系统 Python 3.10、SymPy、NumPy、G++、[OpenRAVE e76b0b2](https://github.com/rdiankov/openrave/tree/e76b0b2489a3ec2cf8fa044019a1975b446318a7) 的 IKFast、0.174 核心库及 oderave。服务器根目录的 build.sh 和 env.sh 保存该机 CMake 参数和依赖路径。编译时关闭不需要的插件，放宽第三方头文件的 shadow 警告，使用新版 RapidJSON。运行期仍依赖原 GPD、SciPy、USD 和 Coal 的本体几何加载代码。缺少本地二进制或碰撞插件应报错，禁止自动改用数值逆解。
+
+未设置环境变量时使用 `external/gpd-openrave`。启用原生测试请设置上述变量，并执行 `python -m pytest -q tests/test_gpd*.py`。检查每轮 `diagnostics.gpd` 或 `diagnostics.gpd_amg` 的 selected 与 selected_grasp 中的原始索引、对称方向及下发位姿。未选出结果时保留失败原因，不替换为其他选择器。

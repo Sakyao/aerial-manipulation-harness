@@ -53,6 +53,7 @@ class ToolContext:
     diagnostics: dict[str, object] = field(default_factory=dict)
     execution: dict = field(default_factory=dict)
     instruction: str = ""
+    robot_state: tuple | None = None  # local base pose (xyz, wxyz), arm joints in radians
 
 
 Planner = Callable[[dict, ToolContext], Iterable[Step]]

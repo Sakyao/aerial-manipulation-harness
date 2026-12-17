@@ -513,7 +513,8 @@ def main(argv=None):
         "geometry_depth_difference": "previous_depth_difference_heuristic",
         "ggcnn": "author_kinova_open_loop_perception",
         "grconvnet_v2": "author_baxter_grasp_generator",
-        "gpd": "author_cloud_samples",
+        "gpd": "GPD 15-channel, positive class, IKFast Rotation3D, OpenRAVE points and Eq. (1)",
+        "gpd_amg": "GPD 15-channel, AMG select_live, symmetric turn then arm and base travel",
         "graspgen": "author_object_demo_diffusion",
         "graspmolmo": "M2T2 + GraspMolmo",
     }
@@ -522,7 +523,7 @@ def main(argv=None):
         manifest["grasp_pose_protocols"] = selected_protocols
     if crop_modes:
         manifest["planar_grasp_crops"] = crop_modes
-    if "gpd" in chosen:
+    if set(chosen) & {"gpd", "gpd_amg"}:
         manifest["gpd_hand_geometry"] = config["backends"].get("gpd", {}).get("hand_geometry", "robot")
     if args.graspmolmo_choices is not None:
         if ("graspmolmo" not in chosen or args.references_from is None
