@@ -7,7 +7,6 @@ from .contracts import ToolUnavailable
 MODES = {
     "planar_reference": ("reference_surface", "contact_center"),
     "closure_check": ("legacy", "measured_contact_region", "position_or_contact"),
-    "grconvnet_collision": ("off", "reject"),
     "orientation": ("legacy", "symmetric_feasible"),
     "self_filter": ("legacy", "raw", "robot_geometry"),
     "approach": ("position", "force_guarded"),

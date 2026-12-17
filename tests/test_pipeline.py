@@ -114,32 +114,22 @@ class CleanPipelineTest(unittest.TestCase):
             self.assertEqual((received.speed, received.tolerance, received.hold_seconds),
                              (native.speed, native.tolerance, native.hold_seconds))
 
-    def test_gpd_records_the_compatible_pose_that_is_actually_used(self):
+    def test_ranked_grasps_record_the_compatible_pose_that_is_actually_used(self):
         landmark = measure(self.view, [8, 8, 24, 24], "front")
         mask = np.ones_like(self.view.depth, dtype=bool)
         context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
                               1., False, {"object": TargetObservation(self.view, mask)})
         frames = np.array([np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.9, 0.2],
                            np.r_[[0., 0., 0.5], np.eye(3).ravel(), 0.6, 0.05]])
-        steps = plan_ranked_grasps(frames, self.view, context, "front", "gpd", 0., target_mask=mask)
+        steps = plan_ranked_grasps(frames, self.view, context, "front", "test_backend", 0., target_mask=mask)
         self.assertEqual(context.diagnostics["candidate_count"], 2)
         self.assertEqual(context.diagnostics["selected_grasp"]["detector_rank"], 2)
         self.assertEqual(context.diagnostics["selected_grasp"]["ee_goal_local"], steps[-1].goal.tolist())
         self.assertEqual(context.diagnostics["preclose_waypoints"], len(steps) - 1)
 
-    def test_geometry_uses_target_mask_and_shared_grasp_motion(self):
-        landmark = measure(self.view, [8, 8, 24, 24], "front")
-        mask = np.zeros_like(self.view.depth, dtype=bool)
-        mask[10:22, 13:18] = True
-        context = ToolContext(Observation(self.initial, 0.1), {"object": landmark}, {}, self.gripper,
-                              1., False, {"object": TargetObservation(self.view, mask)})
-        registry = make_episode_registry({"methods": {"grasp_pose": "geometry_depth_difference"}, "device": "cpu"}, None, 0)
-        steps = registry.plan("grasp_pose", "geometry_depth_difference", {"target": "object"}, context)
-        grasp = context.diagnostics["selected_grasp"]
-        self.assertLess(grasp["predicted_width_m"], 0.06)
-        self.assertEqual(context.diagnostics["target_depth_samples"], mask.sum())
-        self.assertEqual(steps[-2].goal[-1], 1.)
-        self.assertEqual(steps[-1].goal[-1], -1.)
+    def test_retired_geometry_backend_is_unavailable(self):
+        with self.assertRaisesRegex(ValueError, "Unknown tool implementation"):
+            make_episode_registry({"methods": {"grasp_pose": "geometry_depth_difference"}, "device": "cpu"}, None, 0)
 
     def test_hybrid_policy_maps_airvla_training_protocol_to_ee8(self):
         class Kinematics:

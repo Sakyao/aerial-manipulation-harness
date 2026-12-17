@@ -127,23 +127,36 @@ def test_deepest_feasible_insertion_does_not_prefer_more_support(monkeypatch):
 
     monkeypatch.setattr(geometry_search, "_bilateral_support", fewer_pairs_as_depth_increases)
     args = points, mask[rows, cols], view, SURFACE, FRAME, model, np.array([-.065, 0., 0.])
-    new, old = {}, {}
-    depth = search_insertion(*args, new)
-    old_depth = search_insertion(*args, old, ranking="support")
-    candidates = new["geometry_search"]["candidates"]
-    assert candidates == old["geometry_search"]["candidates"]
-    assert new["geometry_search"]["rejections"] == old["geometry_search"]["rejections"]
-    assert old_depth == pytest.approx(0.)
+    diagnostics = {}
+    depth = search_insertion(*args, diagnostics)
+    candidates = diagnostics["geometry_search"]["candidates"]
     assert depth == max(c["depth_m"] for c in candidates if "rejected" not in c)
-    assert depth > old_depth
+    assert depth > 0
     chosen = next(c for c in candidates if c["depth_m"] == depth)
     assert chosen["bilateral_pairs"] < candidates[0]["bilateral_pairs"]
     assert chosen["clearance_m"] >= geometry_search.CLEARANCE_M
 
 
-@pytest.mark.parametrize("options, expected", [([], "deepest"), (["--geometry-ranking", "support"], "support")])
-def test_geometry_ranking_is_saved_in_paired_manifest(options, expected, capsys):
+def test_geometry_ranking_is_saved_in_paired_manifest(capsys):
     args = ["--config", str(ROOT / "configs/ambench-lemon-grasp.json"),
-            "--methods", "geometry", "--case-limit", "1", "--dry-run", *options]
+            "--methods", "geometry", "--case-limit", "1", "--dry-run"]
     assert main(args) == 0
-    assert json.loads(capsys.readouterr().out)["geometry_insertion_ranking"] == expected
+    assert json.loads(capsys.readouterr().out)["geometry_insertion_ranking"] == "deepest"
+
+
+def test_geometry_backend_uses_target_mask_and_shared_grasp_motion():
+    from ambench_harness.tools import ToolContext, make_episode_registry
+    from ambench_harness.tools.contracts import TargetObservation
+    view, mask = scene()
+    context = ToolContext(
+        views={}, jaw=1., holding=False,
+        observation=Observation(np.array([0., 0., .235, 1., 0., 0., 0., 1.]), .08),
+        gripper=gripper(), diagnostics={}, landmarks={"object": SimpleNamespace(camera="wrist")},
+        target_observations={"object": TargetObservation(view, mask)},
+    )
+    registry = make_episode_registry({"methods": {"grasp_pose": "geometry"}, "device": "cpu"}, None, 0)
+    steps = registry.plan("grasp_pose", "geometry", {"target": "object"}, context)
+    assert context.diagnostics["target_depth_samples"] == mask.sum()
+    assert context.diagnostics["geometry_search"]["insertion_ranking"] == "deepest"
+    assert steps[-2].goal[-1] == 1.
+    assert steps[-1].goal[-1] == -1.

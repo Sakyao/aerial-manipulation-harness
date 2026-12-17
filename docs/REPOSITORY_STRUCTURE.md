@@ -56,13 +56,13 @@ scripts/evaluate.sh
 
 ## 单次抓取评测的文件分工
 
-[单次抓取入口](../scripts/evaluate-grasps.sh)以案例文件选择场景与种子。[完整说明](POLICY_EVALUATION.md#抓姿后端与依赖)包含指定种子和双场景命令。五种算法的接口与适配见[方法记录](GRASP_METHODS.md)，[最终归档](GRASP_FINAL.md)按方法列出版本、单次结果及指纹。历史实验见[原始结果](GRASP_200.md)和[三方法补测](GRASP_120.md)。
+[单次抓取入口](../scripts/evaluate-grasps.sh)按案例文件选择场景与种子。参阅[七个后端的评测命令](POLICY_EVALUATION.md#七个后端的完整评测计划)、[方法与本体适配](GRASP_METHODS.md)和[统一实验报告](GRASP_FINAL.md)。
 
 | 位置 | 职责 |
 | --- | --- |
 | `src/ambench_harness/grasp_eval.py` | 生成计划、采集或复用参考帧、逐方法启动独立进程，输出 `manifest.json`、`results.json` 和 `report.md` |
 | `ambench_grasp.py`、`airvla_grasp.py` | 柠檬准备与摘取判分、桌面初态与抬升判分，复用抓取回合的数据记录和执行接口 |
-| `tools/backends/__init__.py` | 注册五个抓姿后端和独立的旧深度差对照。Geometry 由 `grasp_geometry.py` 注册，`geometry_search.py` 搜索深入位置 |
+| `tools/backends/__init__.py` | 注册七个抓姿后端，其中 GPD 有论文版和 AMG 迁移版。Geometry 由 `grasp_geometry.py` 注册，`geometry_search.py` 搜索深入位置 |
 | `tools/backends/planar_crop.py`、`depth_grasp.py`、`grasp.py` | 平面裁剪与证据、反投影、公共候选校验与末端路点 |
 | `tools/gripper.py`、`execution.py`、`self_filter.py`、`backends/orientation.py`、`contact_guard.py` | 本体标定、参考点与闭爪判定、点云自滤、朝向检查与接触保护，具体开关由实验配置决定 |
 | `scripts/calibrate-grasp-contact.py` | 独立接触传感器标定工具。常规评测不调用 |
@@ -158,7 +158,7 @@ JSON 的 `methods` 与命令行使用相同的工具设置键。Skill 的 `locat
 `--method search=...` 选择。AnyGrasp、全局建图及全局导航仍待接入这个
 评测入口。
 
-五个抓姿方法各有独立入口，共用候选筛选、抵近和闭爪代码。VLA 策略通过各自基准的动作接口接入。
+七个后端各自生成和选择抓姿，共用抵近与闭爪接口。VLA 策略通过各自基准的动作接口接入。
 实现文件、输入和评测方法见 [抓姿后端与依赖](POLICY_EVALUATION.md#抓姿后端与依赖)。
 
 VLA 的 LoRA 训练与服务入口见 [VLA 训练与服务](VLA_TRAINING.md)。

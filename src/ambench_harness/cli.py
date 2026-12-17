@@ -20,8 +20,6 @@ from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
 from .tools.backends import BACKENDS
-from .tools.backends.geometry_search import insertion_ranking
-from .tools.backends.grconvnet_v2 import projection_depth_mode
 from .tools.backends.planar_crop import PLANAR_BACKENDS, crop_mode
 from .experiment import CONTROLLERS, PLATFORMS, PROFILE_CHOICES, ambench_profile
 from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
@@ -248,9 +246,11 @@ def _load_config(
             if type(options.get("save_crop_artifacts", False)) is not bool:
                 raise ValueError(f"backends.{name}.save_crop_artifacts must be true or false")
         if name == "geometry":
-            options["insertion_ranking"] = insertion_ranking(options)
+            if options.setdefault("insertion_ranking", "deepest") != "deepest":
+                raise ValueError("Only insertion_ranking=deepest is supported")
         if name == "grconvnet_v2":
-            options["projection_depth"] = projection_depth_mode(options)
+            if options.setdefault("projection_depth", "surface") != "surface":
+                raise ValueError("Only projection_depth=surface is supported")
         for key in ("checkpoint", "config", "executable", "cwd", "local_model", "python_path"):
             if key in options:
                 if not isinstance(options[key], str) or not options[key].strip():

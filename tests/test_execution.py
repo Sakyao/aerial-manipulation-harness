@@ -213,18 +213,10 @@ def test_graspgen_handoff_preserves_base_and_checked_rotation():
     assert len(clear_rolls(poses, np.zeros_like(free))[0]) == 0
 
 
-def test_grconvnet_final_collision_excludes_target():
-    from ambench_harness.tools.backends.grasp import check_compensated_pose
-    from ambench_harness.tools.contracts import ToolUnavailable
-    hand = load_hand(False)
-    tip = np.array([.05, .055, .4])
-    view = SimpleNamespace(depth=np.array([[.4]]), intrinsic=np.eye(3))
-    log = {}
-    with pytest.raises(ToolUnavailable, match="environment_collision"):
-        check_compensated_pose(view, np.array([[False]]), hand, tip, np.eye(3), log)
-    assert log["compensated_environment_hits"] == [1,0,0]
-    check_compensated_pose(view, np.array([[True]]), hand, tip, np.eye(3), log)
-    assert log["compensated_environment_hits"] == [0,0,0]
+def test_retired_grconvnet_collision_override_is_rejected():
+    from ambench_harness.tools.execution import settings
+    with pytest.raises(ValueError, match="Unknown grasp_execution option"):
+        settings({"grconvnet_collision": "reject"})
 
 
 @pytest.mark.parametrize("panda", [False, True])

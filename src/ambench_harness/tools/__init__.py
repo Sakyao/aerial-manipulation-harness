@@ -27,9 +27,6 @@ def make_episode_registry(config, output, seed):
     if options.get("gpd", {}).get("trace"):
         options["gpd"]["_trace_dir"] = str(output / "grasp_trace")
     active_grasp = config["methods"].get("grasp_pose")
-    if (active_grasp == "grconvnet_v2" and registry.execution["planar_reference"] == "contact_center"
-            and options.get(active_grasp, {}).get("projection_depth") == "baxter"):
-        raise ValueError("Baxter projection cannot be combined with contact_center")
     if active_grasp in ("gpd", "gpd_amg"):
         options[active_grasp] = {**options["gpd"],
                                  "platform": config["platform"]}

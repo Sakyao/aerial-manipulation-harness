@@ -130,24 +130,23 @@ the supplied `--output-dir`.
 
 ## Paired first-grasp evaluation
 
-Use [evaluate-grasps.sh](scripts/evaluate-grasps.sh) for a single grasp attempt from a shared wrist RGB-D observation and target instance mask. The case file selects the task and seeds. Each method receives a fresh physical reset. The default `gpd` now uses the paper selector with IKFast and OpenRAVE. Use `gpd_amg` for the adapted AMG selector. Both require the [GPD runtime](docs/POLICY_EVALUATION.md#两种-gpd-选择方式). Earlier five-method archives retain their original meaning of `gpd`. Preview the first Lemon case using
+[Final grasp results](docs/GRASP_FINAL.md) cover seven backends and 280 single-attempt trials.
+Each method starts from a fresh reset with the same reference wrist RGB-D and target mask for each seed.
+Use `gpd_amg` for the AMG baseline and `gpd` for the default selector based on Eq. (1) of the GPD paper. Both require the
+[GPD runtime](docs/POLICY_EVALUATION.md#两种-gpd-选择方式).
+
+Preview one Lemon case with the two contact-guarded planar methods.
 
 ```bash
 ./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
   --cases configs/grasp-lemon-cases.json --case-limit 1 \
-  --methods geometry ggcnn grconvnet_v2 gpd graspgen \
-  --crop-mode target_center --planar-reference contact_center --dry-run
+  --methods ggcnn grconvnet_v2 --crop-mode target_center --planar-reference contact_center \
+  --approach force_guarded --closure-check position_or_contact --dry-run
 ```
 
-For Meat-can, use `configs/air-vla.json` with `configs/grasp-meat-can-seeded.json`.
-See [individual seeds and full runs](docs/POLICY_EVALUATION.md#抓姿后端与依赖),
-[method sources, weights and adaptations](docs/GRASP_METHODS.md) and
-[the final paired results](docs/GRASP_FINAL.md). The command above previews position control. The final planar methods use contact stops. The archive identifies the frozen version for each method and links to the earlier batches. These trials measure a single grasp with a known target. Whole-task results also depend on the upstream policy and task-specific completion criteria.
-
-The experimental [M2T2 + GraspMolmo backend](docs/POLICY_EVALUATION.md#graspmolmo)
-uses the same presets. Select `--methods graspmolmo` for grasp trials or
-`--method grasp_pose=graspmolmo` for a Harness task. The frozen five-method
-archive and the default methods are unchanged.
+See [both scenes and all seven methods](docs/POLICY_EVALUATION.md#七个后端的完整评测计划)
+and [sources, weights and adaptations](docs/GRASP_METHODS.md). The [M2T2 + GraspMolmo backend](docs/POLICY_EVALUATION.md#graspmolmo)
+accepts `--methods graspmolmo` for grasp trials and `--method grasp_pose=graspmolmo` for a Harness task.
 
 ## Paired AM-Bench Table II evaluation
 

@@ -22,7 +22,6 @@ from .airvla_grasp import (
 from .adapters.ambench_ee_policy import CONFIG as AMBENCH_OPENPI_CONFIG
 from .adapters.ambench_ee_policy import FINETUNED as LEMON_FINETUNED, ZERO_SHOT as LEMON_ZERO_SHOT
 from .tools.backends import GRASP_POSE_BACKENDS
-from .tools.backends.geometry_search import INSERTION_RANKINGS
 from .tools.backends.planar_crop import CROP_MODES, PLANAR_BACKENDS, crop_mode
 
 DEFAULT_METHODS = ("geometry", "gpd", "ggcnn")
@@ -398,8 +397,6 @@ def main(argv=None):
     from .tools.execution import MODES, settings
     for key, choices in MODES.items():
         parser.add_argument("--" + key.replace("_", "-"), choices=choices)
-    parser.add_argument("--geometry-ranking", choices=INSERTION_RANKINGS,
-                        help="Override Geometry-Search insertion ranking")
     parser.add_argument("--crop-mode", choices=CROP_MODES,
                         help="Override the crop mode of each selected planar grasp backend")
     parser.add_argument("--crop-artifacts", action=argparse.BooleanOptionalAction, default=None,
@@ -441,13 +438,6 @@ def main(argv=None):
             parser.error("position_or_contact requires planar backends and --approach force_guarded")
     if config["grasp_execution"] != settings({}) and (chosen - set(GRASP_POSE_BACKENDS)):
         parser.error("Execution-layer options require pose backends only")
-    if (config["grasp_execution"]["planar_reference"] == "contact_center" and "grconvnet_v2" in chosen
-            and config["backends"]["grconvnet_v2"]["projection_depth"] == "baxter"):
-        parser.error("Baxter projection is a separate ablation")
-    if args.geometry_ranking is not None:
-        if "geometry" not in chosen:
-            parser.error("--geometry-ranking requires the geometry backend")
-        config["backends"]["geometry"]["insertion_ranking"] = args.geometry_ranking
     crop_modes = {}
     for method in args.methods:
         if method in PLANAR_BACKENDS:
@@ -510,7 +500,6 @@ def main(argv=None):
                         unavailable_methods={name: "checkpoint requires seven Panda joints" for name in VLA_METHODS})
     pose_protocols = {
         "geometry": "observed_cloud_gripper_insertion_search",
-        "geometry_depth_difference": "previous_depth_difference_heuristic",
         "ggcnn": "author_kinova_open_loop_perception",
         "grconvnet_v2": "author_baxter_grasp_generator",
         "gpd": "GPD 15-channel, positive class, IKFast Rotation3D, OpenRAVE points and Eq. (1)",

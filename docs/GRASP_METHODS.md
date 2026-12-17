@@ -1,18 +1,18 @@
 # 抓取方法与本体适配
 
-本页说明腕视输入、抓姿生成与统一 MPC 之间的接口。见[最终五方法结果与版本来源](GRASP_FINAL.md)、[评测入口](POLICY_EVALUATION.md#抓姿后端与依赖)、[首轮 200 次](GRASP_200.md)和[中间 120 次](GRASP_120.md)。下文描述最终纳入的版本，历史差异单独标注。
+本页说明七个抓取后端的输入、选择规则和控制接口。见[统一实验报告](GRASP_FINAL.md)及[评测入口](POLICY_EVALUATION.md#抓姿后端与依赖)。
 
 | 方法与 `--methods` 值 | 算法输入 | 原生输出 | 预张开 |
 | --- | --- | --- | --- |
 | Geometry-Search `geometry` | 可见场景点、目标点、手爪几何 | 固定方向下可行的深入位置 | 全开 |
 | GG-CNN `ggcnn` | 单通道深度 | 逐像素质量、平面角、宽度 | 按预测宽度预调 |
 | GR-ConvNet v2 `grconvnet_v2` | 四通道深度及 RGB | 逐像素质量、平面角、宽度 | 全开 |
-| GPD `gpd`（默认） | 场景点云、目标采样点、本体状态 | 式 (1) 选出的六自由度抓姿和开度 | 全开 |
-| GPD AMG `gpd_amg` | 同上 | 按夹爪转角和整机分支顺序选出的可行抓姿和开度 | 全开 |
+| GPD AMG 基线 `gpd_amg` | 场景点云、目标采样点、本体状态 | 按夹爪转角和整机分支顺序选出的可行抓姿和开度 | 全开 |
+| GPD 论文公式版 `gpd`（默认） | 同上 | 式 (1) 选出的六自由度抓姿和开度 | 全开 |
 | GraspGen `graspgen` | 目标点云 | 手掌刚体变换、置信度 | 全开 |
-| M2T2 + GraspMolmo `graspmolmo`（实验） | 完整 RGB-D、内外参、任务指令 | M2T2 六自由度候选及 GraspMolmo 选中索引 | 全开 |
+| M2T2 + GraspMolmo `graspmolmo` | 完整 RGB-D、内外参、任务指令 | M2T2 六自由度候选及 GraspMolmo 选中索引 | 全开 |
 
-[配对评测脚本](../scripts/evaluate-grasps.sh)用 `--methods` 选取表中一个或多个后端。各方法共用[柠檬配置](../configs/ambench-lemon-grasp.json)或[肉罐配置](../configs/air-vla.json)。复核外部依赖时请同时比对[运行时文件指纹](grasp-200/backend.sha256)和[归档时补录的 GPD 文件指纹](grasp-200/gpd-extra.sha256)，另见[最终依赖清单](grasp-final/backend.sha256)与[上游版本](grasp-final/upstream.txt)。
+[配对评测脚本](../scripts/evaluate-grasps.sh)用 `--methods` 选取表中一个或多个后端。各方法共用[柠檬配置](../configs/ambench-lemon-grasp.json)或[肉罐配置](../configs/air-vla.json)。原始依赖可查[权重指纹](archive/grasp-final/backend.sha256)与[上游版本](archive/grasp-final/upstream.txt)。
 
 ## 共用执行接口
 
@@ -32,7 +32,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 | FA-Hexa | 90.0 | 180 | 194 | 94–194 | 144 | 36 | 50 |
 | Quad Panda | 79.83 | 47 | 47.30 | 29.65–47.15 | 38.40 | 8.60 | 8.90 |
 
-[执行参考点](../src/ambench_harness/tools/execution.py)沿手指前伸方向移动“旧参考点距离 − 夹持面中心距离”。仅 GG-CNN 和 GR-ConvNet v2 使用`contact_center` 策略。它将有效夹持面中心放到首选像素的可见表面，物体真实中心和背面仍然未知。表中最后一列是计划值，实际值见 `diagnostics.at_close`。原参考面、严格闭爪、力停靠等对照开关见[配置表](POLICY_EVALUATION.md#执行层开关)。
+[执行参考点](../src/ambench_harness/tools/execution.py)沿手指前伸方向移动“旧参考点距离 − 夹持面中心距离”。仅 GG-CNN 和 GR-ConvNet v2 使用`contact_center` 策略。它将有效夹持面中心放到首选像素的可见表面，物体真实中心和背面仍然未知。表中最后一列是计划值，实际值见 `diagnostics.at_close`。各后端使用的执行参数见[配置表](POLICY_EVALUATION.md#执行层开关)。
 
 ### 平面抓取的停靠与闭爪
 
@@ -43,7 +43,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 3. [GG-CNN 开环脚本](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L95-L125)停靠后等待 0.10 s。[Baxter 执行脚本](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L36-L89)没有额外停顿，GR-ConvNet v2 在下一控制周期发闭爪指令。等待期间仍检查接触与异常受力。
 4. 闭爪指令前，单指横向力达到 0.981 N 或轴向阻力达到 0.981 N 并持续 0.040 s 时中止。指令发出后不再套用抵近轴向过载判据。抵近与闭爪期间均检查掌部、腕部接触（0.10 N）和传感器数据有效性。
 
-这些是仿真接口与安全策略。双指合力仅含接触法向分量，缺少真实腕部力传感器的摩擦、力矩等信息，不能识别接触对象。单指横向峰值可能来自正常斜接触。0.981 N 取自 100 g 参考负载，未标定为不同本体的损伤边界。详见[标定回放和局限](GRASP_FINAL.md#工程核验)。
+这些是仿真接口与安全策略。双指合力仅含接触法向分量，缺少真实腕部力传感器的摩擦、力矩等信息，不能识别接触对象。单指横向峰值可能来自正常斜接触。0.981 N 取自 100 g 参考负载，未标定为不同本体的损伤边界。
 
 ## Geometry-Search
 
@@ -55,7 +55,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 - **协议** 由同一深度图反投影全场景和掩码内目标，保留目标周围的场景点。按[自身几何](../src/ambench_harness/tools/self_filter.py)剔除手爪点，保护掩码内目标。遮挡区域保持未知。
 - **执行** 每 5 mm 检查有效夹持区、双侧支持、静态碰撞、抵近和闭合扫掠及远端可见性，留 1 mm 碰撞余量。双侧支持只作可行性约束，`deepest` 选择最深可行位置。无解记 `no_grasp`。
 
-**保留与局限。** 固定光轴、可见轮廓和包围盒近似限制了侧抓及遮挡物体上的适用性。这里没有 GPD 学习分类器或全身路径搜索。`--geometry-ranking support` 保留点对数优先排序，`--methods geometry_depth_difference` 保留独立的旧深度差估计。两种对照均未进入本轮。
+**保留与局限。** 固定光轴、可见轮廓和包围盒近似限制了侧抓及遮挡物体上的适用性。
 
 ## GG-CNN
 
@@ -77,13 +77,15 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 - **接口** 仿真深度已为米。使用当前内参和相机外参将首选点、平面角转为三维目标。预测宽度用于记录。
 - **协议** 目标质心平移固定 224×224 窗口。保留背景和首选归属检查，与 GG-CNN 共用裁剪记录和拒绝规则。
-- **执行** 沿用 [Baxter 脚本](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py)全开、接近、闭合的顺序。使用 `projection_depth=surface` 和 `contact_center`。原 200 回合额外在[最终选定姿态](../src/ambench_harness/tools/backends/grasp.py)检查非目标点是否进入张开双指或掌部碰撞凸包，命中即拒绝并记录 `compensated_environment_hits`。该规则改变可执行候选数，作者 Baxter 脚本未使用。当前默认关闭，可用 `--grconvnet-collision reject` 配合 `contact_center` 恢复。
+- **执行** 沿用 [Baxter 脚本](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py)全开、接近、闭合的顺序。按可见表面深度反投影，再按指腹中心补偿。
 
-**保留与局限。** 保留网络与首选生成逻辑。作者的 −40 mm 反投影偏移由 `projection_depth=baxter` 和 `reference_surface` 单独复现。最终采用 MPC 轨迹及上述接触停靠。关闭额外点云拒绝后，邻近障碍仍可能阻碍抵近。
+**保留与局限。** 保留网络与首选生成逻辑。相机深度不减 Baxter 示例中的 40 mm。使用 MPC 和接触停靠，邻近障碍仍可能阻碍抵近。
 
 ## GPD
 
 **来源与算法。** ten Pas 等，[Grasp Pose Detection in Point Clouds](https://arxiv.org/abs/1706.09911)，IJRR 2017。[官方 GPD](https://github.com/atenpas/gpd)在局部点云中采样手爪位姿，通过几何条件构造候选，以多通道局部表示和分类器评分。采用 [Eigen 配置](https://github.com/atenpas/gpd/blob/master/cfg/eigen_params.cfg)与 [15 通道 LeNet 参数](https://github.com/atenpas/gpd/tree/master/models/lenet/15channels/params)。
+
+本次对照以迁移项目的 AMG 选择规则为基线，与使用论文式 (1) 的选择规则比较。两组独立运行检测器并使用各自的可行性检查，差异不能单独归因于评分公式。
 
 **共用检测器。** [Python 接口](../src/ambench_harness/tools/backends/gpd/)把场景 XYZ 和目标采样点分别传给 [C++ 导出器](../integrations/gpd/grasp_csv.cpp)。两种选择共用官方采样、分类和标定，均保留真实开度内的正类。导出上限 10000，触顶即报错。按[分类器](https://github.com/atenpas/gpd/blob/6327f20eabfcba41a05fdd2e2ba408153dc2e958/src/gpd/net/eigen_classifier.cpp#L74)使用正负类别分差大于零。
 
@@ -101,7 +103,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 - **接口** 作者 +Z 抵近、+X 闭合，按列 `[2,0,1]` 映射到执行器 +X 抵近、+Y 闭合。Panda 保留手基座至 TCP 的 65 mm 变换。FA-Hexa 使用 Panda 模型的参考深度重定向到航空夹爪，这一跨本体映射属于近似。
 - **协议** 实例掩码分离目标点和其余场景点。生成器只读取目标点，过滤器读取非目标场景点。
-- **执行** 原 200 回合启用[官方示例](https://github.com/NVlabs/GraspGen/blob/2dd8852e1be60f5f9d277fafcc621835cdf59110/scripts/demo_scene_pc.py)的[可选碰撞过滤](https://github.com/NVlabs/GraspGen/blob/2dd8852e1be60f5f9d277fafcc621835cdf59110/grasp_gen/utils/point_cloud_utils.py)，距离阈值 20 mm，夹爪表面 2,000 点，场景最多 8,192 点。Panda 用作者网格，FA-Hexa 用实际张开双指与掌部凸包。对允许的等价方向分别检查，保留通过方向和原始分数。全开接近后闭合。当前按该示例默认关闭过滤，`backends.graspgen.filter_collisions=true` 恢复原实验。20 mm 是采样表面到非目标点的最小间距要求。关闭过滤可能让环境碰撞或不可达的候选进入执行。
+- **执行** 采用[官方示例](https://github.com/NVlabs/GraspGen/blob/2dd8852e1be60f5f9d277fafcc621835cdf59110/scripts/demo_scene_pc.py)默认配置，关闭可选碰撞过滤，全开接近后闭合。
 
 **保留与局限。** 复用 Panda 权重、采样和判别器，未训练航空夹爪模型。等价方向检查、重定向网格和公共航点属于项目适配。采样式碰撞过滤可能误拒或漏检，未覆盖机械臂、机身和整段运动的动力学约束。
 
@@ -110,9 +112,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 [推理入口](../src/ambench_harness/tools/backends/graspmolmo_infer.py)按 [M2T2 真实场景示例](https://github.com/NVlabs/M2T2/tree/be2e5f6feae2f961615ab0f7b643f0f98b0c3a50)对同一帧采样五次，使用 0.4 接触阈值，保留顺序和置信度。将候选变换到相机系，分块计算作者的三维代表点，再由 [GraspMolmo 的 pred_grasp](https://github.com/abhaybd/GraspMolmo/blob/73990b5c5121ac5ab5fd402453bfeeefd270d153/graspmolmo/inference/grasp_predictor.py)按原任务指令选取最近投影。距离相同取原序首项。无候选或无法解析点时记录无抓姿。掩码随观测传入，不裁背景、不限制目标内候选。
 
-[后端](../src/ambench_harness/tools/backends/m2t2_graspmolmo.py)沿用诊断原方案 A。M2T2 的 +Z 抵近、+X 闭合，按列 [2, 0, 1] 换为公共坐标。Panda 从手掌沿抵近轴前移 65 mm 到控制点。FA-Hexa 将实测指腹中心对齐到 M2T2 的 103.4 mm 抓取中心。全开抵近，使用默认到位条件和原姿态，无额外过滤、翻转、深入搜索或重选。权重与环境见[入口说明](POLICY_EVALUATION.md#graspmolmo)。
-
-历史诊断与冻结五方法分开统计。柠檬 0/18，肉罐 2/19。另有三轮显存不足未启动。36 对已生成抓姿的物理对照中，改为 FA-Hexa 指尖对齐或收紧 Panda 闭爪前位置容差均未改变任何回合的成败。这些结果仅反映两项空中抓取任务的系统表现，不用于语义能力排名。
+[后端](../src/ambench_harness/tools/backends/m2t2_graspmolmo.py)使用以下本体变换。M2T2 的 +Z 抵近、+X 闭合，按列 [2, 0, 1] 换为公共坐标。Panda 从手掌沿抵近轴前移 65 mm 到控制点。FA-Hexa 将实测指腹中心对齐到 M2T2 的 103.4 mm 抓取中心。全开抵近，使用默认到位条件和原姿态，无额外过滤、翻转、深入搜索或重选。权重与环境见[入口说明](POLICY_EVALUATION.md#graspmolmo)。
 
 ## 下游执行边界
 
@@ -126,10 +126,10 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 | 方法 | 实际如何选出一个抓姿 | 与原作者的边界 |
 |---|---|---|
-| Geometry-Search | 目标中位像素附近确定中心，短轴确定闭合方向，按默认规则选最深可行深入量 | 自研基线。[搜索器](../src/ambench_harness/tools/backends/geometry_search.py)只用于本方法。旧深度差对照直接估计深入量 |
+| Geometry-Search | 目标中位像素附近确定中心，短轴确定闭合方向，按默认规则选最深可行深入量 | 自研基线。[搜索器](../src/ambench_harness/tools/backends/geometry_search.py)只用于本方法 |
 | GG-CNN | 取平滑质量图全局最大值，再读对应角度和宽度 | [Kinova 开环分支](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/run_ggcnn.py#L127-L130)有明确首选。窗口平移、目标归属检查和等价短转角属于本平台适配。首选失效不尝试次选 |
-| GR-ConvNet v2 | 取官方 detect_grasps 的首项 | [作者推理入口](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py#L57-L76)使用同一首项。窗口、深度参考面和本体指令有适配。历史额外碰撞拒绝见上文 |
-| GPD | 默认按论文式 (1) 选择。AMG 变体按迁移项目进行两级排序和路径检查 | 历史五方法归档中的同名 GPD 仅按检测分取首个合格抓姿，须按归档版本解读 |
+| GR-ConvNet v2 | 取官方 detect_grasps 的首项 | [作者推理入口](https://github.com/skumra/robotic-grasping/blob/master/inference/grasp_generator.py#L57-L76)使用同一首项。窗口、深度参考面和本体指令有适配 |
+| GPD | 默认按论文式 (1) 选择。AMG 变体按迁移项目进行两级排序和路径检查 | 两者独立选出一个抓姿，MPC 不参与重排 |
 | GraspGen | 目标点云示例生成和评分，按置信度降序取首个有效候选。可选点云距离检查仅覆盖手爪附近 | [论文 §4.5](https://arxiv.org/pdf/2507.13097#page=9)把前 100 个抓姿交给 cuRobo，结合 NVBlox 排除碰撞或无逆解的抓姿。当前没有该规划环节。仅打开 filter_collisions 无法补齐。论文未给出可直接用于两种飞行本体的模型和多目标求解配置，不能把 GPD 公式当成其选择规则 |
 | M2T2 + GraspMolmo | [推理适配](../src/ambench_harness/tools/backends/graspmolmo_infer.py)保留候选顺序，用任务指令预测图像点，由 [pred_grasp](https://github.com/abhaybd/GraspMolmo/blob/73990b5c5121ac5ab5fd402453bfeeefd270d153/graspmolmo/inference/grasp_predictor.py)返回投影最近的原索引，向下只传该行 | 保留公开示例的选择逻辑，未用掩码强制限定目标，未按 M2T2 分数或旋转代价二次排序。与论文全部硬件流程的等价性未证实 |
 
@@ -139,7 +139,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 - **本体适配** [逆解实现](../src/ambench_harness/tools/backends/gpd/kinematics.py)保持底座水平。IKFast Rotation3D 解独立转轴，底座平移由目标位置和机械臂正运动学反算。逐解核对 USD 限位与正运动学。FA-Hexa 的三个平行轴按带符号的总俯仰角分解，包含关节距离最小的限位内解。Quad Panda 用第 3、4、5 关节解旋转，第 4 关节限位能避开这组三轴共线。另用飞行偏航和第 2、3 关节解析求解，其余关节保持实测值，避免全部偏航都被离散化。
 - **有限枚举** 每种本体的冗余自由度使用实测值与固定 Sobol 网格中除原点外的 15 点。退化旋转的自由角取 16 个等间隔值。这些是为求解空中本体引入的数值选择。不同枚举可改变式 (1) 的关节项。没有遍历所有连续解，未证明全局最优。没有找到可行解只能说明本次枚举未找到。
-- **碰撞适配** [独立进程](../scripts/gpd-openrave/check.cpp)启动 OpenRAVE，ODE 插件检查非相邻连杆等指定自碰撞对。继承上一版 USD 凸包、机身图元和豁免对。场景沿用点障碍对照的意图，体素质心直接作点，用 OpenRAVE 的零尺寸包围盒与凸包包含测试，球、柱按解析几何判断。上一版 Coal 用 0.0000001 m 微盒近似点。两者都未采用 Baxter 论文 2 cm 方块。检查只覆盖终点，三角网格自碰撞与实体包含判断存在差别。
+- **碰撞适配** [独立进程](../scripts/gpd-openrave/check.cpp)启动 OpenRAVE，ODE 插件检查非相邻连杆等指定自碰撞对。本体使用 USD 凸包、机身图元与豁免对。场景以体素质心作为点障碍，使用 OpenRAVE 的零尺寸包围盒与凸包包含测试，球、柱按解析几何判断。此处未采用 Baxter 实验中的 2 cm 方块。检查只覆盖终点，三角网格自碰撞与实体包含判断存在差别。
 - **其他差异** 检测器为官方 15 通道，论文 Baxter 实抓使用 3 通道并提高接受阈值。分数大于零沿用现有正类判定，论文未给出实抓对应的精确数值。柠檬以地面为高度参考，肉罐以非目标观测的中位高度近似桌面。上述适配不构成 Baxter 全系统复现。
 - **执行边界** 只把胜出的原始行和翻转方向转成一个 TCP 目标。执行计划与选中位置和旋转矩阵逐项核对，误差超过 0.000002 就报错。逆解用于排除不可行姿态和计算关节项，MPC 仍自主控制实际关节。无法从该检查推断轨迹无碰撞或物理抓取成功。
 
@@ -152,9 +152,3 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 3. 保留 1° 关节限位余量、120 秒分支搜索预算、终点检查、9 点过渡粗查、抵近与过渡细查。使用原五次平滑插值、位移估计与 2 mm 采样参数，按顺序返回首个通过者。记录失败计数、候选顺序、所选原始索引及分支代价。抽样检查仅是抵近可行性估计，不能保证实际 MPC 轨迹无碰撞。
 4. 统一协议使用共用正类、开度、USD、两种本体的 IKFast 解及 OpenRAVE 点障碍。检测之后，AMG 碰撞检查用仓库已有的夹爪几何扣除可见的自身点，保留掩码内所有目标点。否则 FA-Hexa 在初始位姿就会碰到观测中的自身手指。默认论文版仍用完整观测进行终点检查。
 5. 原柜顶专用的朝向限制、柜体几何与净空阈值、固定四轴分支网格和 30–90 秒转场时限不用于这两个基准。按统一控制器的 65 mm 预抓距离及条件性额外 175 mm 过渡位置检查路径。没有物体真值和闭合后的目标几何，不模拟原柜顶项目的抓后搬运、放回和释放。两种方法都保留 18 秒单次评测。
-
-### 历史名称
-
-早期 `gpd` 指前五名中按分数取首个合格者，`gpd_paper` 指数值逆解对照，`gpd_openrave` 对应当前默认论文版。后两个名称已退出注册表，不提供选择缓存回放开关。历史结果保留原始名称及版本。
-
-[两种 GPD 各 40 轮物理对照结果与归档](GPD_PAIR.md)

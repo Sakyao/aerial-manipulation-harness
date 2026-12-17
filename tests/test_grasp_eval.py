@@ -14,45 +14,22 @@ import numpy as np
 from ambench_harness.adapters.ambench_ee_policy import AmbenchEndEffectorPolicy
 from ambench_harness.airvla_grasp import ZERO_SHOT, GraspTrial, instance_mask, matches_reset
 from ambench_harness.grasp_eval import ROOT, build_cases, main, native_row, summarize
-from ambench_harness.tools.backends.depth_grasp import candidate, plan_depth_grasp
+from ambench_harness.tools.backends import GRASP_POSE_BACKENDS
 from ambench_harness.tools.backends.grasp import plan_ranked_grasps
 from ambench_harness.tools import Step, ToolUnavailable
 
 
 class GraspEvalTest(unittest.TestCase):
-    def test_depth_grasp_uses_visible_target_depth_on_both_jaw_sides(self):
-        mask = np.zeros((41, 41), dtype=bool)
-        mask[15:26, 10:31] = True
-        intrinsic = np.array([[200., 0., 20.], [0., 200., 20.], [0., 0., 1.]])
-
-        def generate(view, foreground, valid):
-            return [candidate(view, 20, 20, 0., .04, 1.)]
-
-        for left_m, right_m, use_mask, expected in (
-            (.206, .214, True, .003),
-            (.224, .218, True, .009),
-            (.200, .218, True, 0.),
-            (.224, .218, False, 0.),
-        ):
-            with self.subTest(left=left_m, right=right_m, use_mask=use_mask):
-                depth = np.full(mask.shape, .8)
-                depth[mask] = .2
-                depth[15:26, 10:16] = left_m
-                depth[15:26, 25:31] = right_m
-                view = SimpleNamespace(depth=depth, intrinsic=intrinsic, origin=np.zeros(3), optical_to_local=np.eye(3))
-                context = SimpleNamespace(
-                    target_observations={"object": SimpleNamespace(view=view, mask=mask if use_mask else None)},
-                    landmarks={"object": SimpleNamespace(camera="wrist", box=(9, 14, 32, 27))},
-                    gripper=SimpleNamespace(closed_width=0., open_width=.08, tip_offset=np.zeros(3)),
-                    observation=SimpleNamespace(pose=np.zeros(8)),
-                    diagnostics={},
-                )
-                steps = plan_depth_grasp({"target": "object"}, context, "planar", generate,
-                                         estimate_insertion=True)
-                selected = context.diagnostics["selected_grasp"]
-                self.assertAlmostEqual(selected["surface_depth_m"], .2)
-                self.assertAlmostEqual(selected["insertion_depth_m"], expected)
-                self.assertAlmostEqual(steps[-1].goal[2], .2 + expected)
+    def test_final_grasp_backends_match_registry_and_paired_evaluator(self):
+        methods = {"geometry", "ggcnn", "grconvnet_v2", "gpd", "gpd_amg", "graspgen", "graspmolmo"}
+        self.assertEqual(set(GRASP_POSE_BACKENDS), methods)
+        with redirect_stdout(StringIO()) as output:
+            main(["--config", str(ROOT / "configs/ambench-lemon-grasp.json"), "--methods",
+                  *sorted(methods), "--case-limit", "1", "--dry-run"])
+        manifest = json.loads(output.getvalue())
+        self.assertEqual(set(manifest["grasp_pose_protocols"]), methods)
+        self.assertEqual(manifest["grconvnet_v2_projection_depth"], "surface")
+        self.assertFalse(manifest["graspgen_filter_collisions"])
 
     def test_weight_comparison_uses_one_adapter_for_each_benchmark(self):
         for configuration, methods, adapter_key in (

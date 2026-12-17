@@ -34,25 +34,8 @@ def require_target_depth(scene_points, foreground, context):
     return target_points
 
 
-def check_compensated_pose(view, mask, hand, tip, frame, diagnostics):
-    """Reject observed environment points strictly inside the final open hand."""
-    if mask is None or not getattr(hand, "hulls", ()):
-        raise ToolUnavailable("compensated_pose_requires_mask_and_colliders")
-    cloud, rows, cols = cloud_from_view(view)
-    local = (cloud[~mask[rows, cols].astype(bool)] - tip) @ frame
-    counts = []
-    for box, planes in zip((*hand.fingers_open, hand.palm), hand.hulls, strict=True):
-        points = local[np.all((local > box[0]) & (local < box[1]), axis=1)] - box[0]
-        inside = sum(int(np.all(block @ planes[:, :3].T + planes[:, 3] < -1e-7, axis=1).sum())
-                     for block in np.array_split(points, 1 + len(points) // 512))
-        counts.append(inside)
-    diagnostics["compensated_environment_hits"] = counts
-    if any(counts):
-        raise ToolUnavailable("compensated_pose_environment_collision")
-
-
 def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
-                       predicts_width=True, adjust_tip=None, preshape=False, antipodal_roll=False,
+                       predicts_width=True, preshape=False, antipodal_roll=False,
                        target_mask=None, allow_flip=None):
     """Validate score-ordered camera-frame rows before building one physical attempt.
 
@@ -94,9 +77,8 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
         if can_flip and not check_roll:
             frame, roll = nearest_antipodal_frame(frame, view, context.observation.pose[3:7])
         surface = grasp[:3]
-        tip = adjust_tip(surface, frame, grasp[13]) if adjust_tip is not None else surface
         options = getattr(context, "execution", {})
-        tip = execution_target(backend, tip, frame, context.gripper, options)
+        tip = execution_target(backend, surface, frame, context.gripper, options)
         jaw = context.gripper.command_for_aperture(float(grasp[13])) if preshape else 1.
         if check_roll and backend != "geometry":
             from .orientation import select_roll
@@ -107,8 +89,6 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
         if backend == "grconvnet_v2" and options.get("planar_reference") == "contact_center":
             context.diagnostics["compensated_pose"] = dict(tip_camera_m=tip.tolist(),
                                                          rotation_camera=frame.tolist())
-            if options.get("grconvnet_collision") == "reject":
-                check_compensated_pose(view, target_mask, context.gripper, tip, frame, context.diagnostics)
         steps = grasp_steps(tip, frame, view, context, jaw=jaw, preshape_joint_sum=joint_sum if preshape else None)
         grasp_info = {
             "detector_rank": rank,
@@ -132,9 +112,6 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
                 * Rotation.from_quat(np.roll(steps[-1].goal[3:7], -1))).magnitude()))
         else:
             del grasp_info["initial_quat_wxyz"]
-        if adjust_tip is not None:
-            grasp_info["surface_depth_m"] = float(surface[2])
-            grasp_info["insertion_depth_m"] = float((tip - surface) @ frame[:, 0])
         record_reference(grasp_info, backend, context.gripper, view, frame, surface, context.diagnostics)
         context.diagnostics["selected_grasp"] = grasp_info
         context.diagnostics["preclose_waypoints"] = len(steps) - 1

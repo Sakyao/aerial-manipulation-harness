@@ -77,7 +77,7 @@ def test_ggcnn_uses_same_crop_transform_for_mask_and_depth_and_preserves_raw_z(m
     else:
         assert window.col == 240 and window.row == 0  # flush with two image edges
         assert mask[pixel]
-        assert_projection(candidates[0], view, pixel, yaw, 80., 0.)
+        assert_projection(candidates[0], view, pixel, yaw, 80.)
 
 
 class ArrayImage:
@@ -95,8 +95,7 @@ class ArrayImage:
 
 
 @pytest.mark.parametrize("off_target", [False, True])
-@pytest.mark.parametrize("depth_offset", [0., .04])
-def test_grconvnet_keeps_aligned_rgbd_and_first_candidate_for_either_projection(off_target, depth_offset):
+def test_grconvnet_keeps_aligned_rgbd_and_first_candidate_at_surface_depth(off_target):
     shape = 310, 400
     view = make_view(shape)
     mask = np.zeros(shape, dtype=bool)
@@ -122,7 +121,6 @@ def test_grconvnet_keeps_aligned_rgbd_and_first_candidate_for_either_projection(
         view, mask, np.ones(shape, dtype=bool), network=SimpleNamespace(predict=predict), device="cpu",
         image_type=ArrayImage, post_process=lambda q, a, _, w: (q, a, w),
         detect_grasps=detect, crop_mode="target_center", diagnostics=diagnostics,
-        projection_depth_offset=depth_offset,
     )
     depth, rgb = view.depth[window.region].astype(np.float32) / 255, view.rgb[window.region].astype(np.float32) / 255
     np.testing.assert_array_equal(captured[0][0], depth - depth.mean())
@@ -132,7 +130,7 @@ def test_grconvnet_keeps_aligned_rgbd_and_first_candidate_for_either_projection(
         assert candidates == []  # Do not promote the second, on-target grasp.
         assert diagnostics["rejected"] == "first_candidate_off_target"
     else:
-        assert_projection(candidates[0], view, (275, 310), yaw, 45., depth_offset)
+        assert_projection(candidates[0], view, (275, 310), yaw, 45.)
 
 
 def make_view(shape):
@@ -144,10 +142,10 @@ def make_view(shape):
     )
 
 
-def assert_projection(grasp, view, pixel, yaw, width_px, offset):
+def assert_projection(grasp, view, pixel, yaw, width_px):
     row, col = pixel
     depth = view.depth[row, col]
-    z = depth - offset
+    z = depth
     np.testing.assert_allclose(grasp[:3], [(col - 191.) * z / 405., (row - 178.) * z / 333., z])
     closing = np.array([np.cos(yaw) / 405., -np.sin(yaw) / 333., 0.])
     np.testing.assert_allclose(grasp[3:12].reshape(3, 3)[:, 1], closing / np.linalg.norm(closing), atol=1e-7)

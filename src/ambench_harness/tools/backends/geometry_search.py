@@ -19,17 +19,9 @@ SEARCH_STEP_M = .005
 CLEARANCE_M = .001
 # Bilateral evidence must agree within one sampling step along the finger.
 MIN_SIDE_PIXELS = 3
-INSERTION_RANKINGS = ("deepest", "support")
 
 
-def insertion_ranking(options):
-    mode = options.get("insertion_ranking", "deepest")
-    if mode not in INSERTION_RANKINGS:
-        raise ValueError("geometry.insertion_ranking must be deepest or support")
-    return mode
-
-
-def plan_geometry(args, context, *, generate, ranking="deepest"):
+def plan_geometry(args, context, *, generate):
     target = args["target"]
     reading = context.target_observations[target]
     view = reading.view
@@ -63,22 +55,20 @@ def plan_geometry(args, context, *, generate, ranking="deepest"):
         detail = {}
         try:
             depth = search_insertion(scene, target_mask, view, surface, axes, context.gripper,
-                                     initial_tip, detail, ranking=ranking, include_wrist=verify)
+                                     initial_tip, detail, include_wrist=verify)
         except ToolUnavailable:
             checks.append(dict(flipped=flip, rotation_rad=angle, rejected=detail["candidate_rejections"]))
             continue
         checks.append(dict(flipped=flip, rotation_rad=angle, depth_m=depth))
         # Already sorted by angle, so depth ties keep the shorter rotation.
-        candidate = next(c for c in detail["geometry_search"]["candidates"] if c["depth_m"] == depth)
-        key = depth if ranking == "deepest" else (candidate["bilateral_pairs"], candidate["clearance_m"], -depth)
-        if best is None or key > best[0]:
-            best = (key, depth, axes, detail, angle, flip)
+        if best is None or depth > best[0]:
+            best = (depth, axes, detail, angle, flip)
     if verify:
         context.diagnostics["roll_checks"] = checks
     if best is None:
         context.diagnostics.update(detail)
         raise ToolUnavailable("geometry_search_no_grasp")
-    _, insertion, frame, detail, angle, flip = best
+    insertion, frame, detail, angle, flip = best
     context.diagnostics.update(detail)
     grasp = grasp.copy()
     grasp[3:12] = frame.ravel()
@@ -97,8 +87,8 @@ def plan_geometry(args, context, *, generate, ranking="deepest"):
 
 
 def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_tip, diagnostics,
-                     *, ranking="deepest", include_wrist=False):
-    """Rank only feasible insertions, with bilateral support required in either mode."""
+                     *, include_wrist=False):
+    """Select the deepest feasible insertion with bilateral support."""
     fingers = gripper.fingers(1.)
     palm = gripper.palm
     boxes = np.concatenate((fingers, palm[None]))
@@ -121,7 +111,7 @@ def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_
     obstacles = points[local & ~target_mask]
     rejection = Counter()
     examined = []
-    best_key, best_depth = None, None
+    best_depth = None
     for depth in offsets:
         shift = np.array([depth, 0., 0.])
         full = boxes + shift
@@ -154,18 +144,14 @@ def search_insertion(scene, target_mask, view, surface, frame, gripper, initial_
             examined.append({"depth_m": float(depth), "rejected": reason})
             continue
         margin = _clearance(scene_local, full)
-        if ranking == "support":
-            key = (pair_count, margin, -float(depth))
-        else:
-            key = (float(depth), margin)
         examined.append({"depth_m": float(depth), "bilateral_pairs": pair_count,
                          "clearance_m": margin, "contact_span_m": contact_width,
                          "approach_distance_m": approach})
-        if best_key is None or key > best_key:
-            best_key, best_depth = key, float(depth)
+        if best_depth is None or depth > best_depth:
+            best_depth = float(depth)
     diagnostics.update(
         geometry_search={"asset": gripper.source, "step_m": SEARCH_STEP_M, "clearance_m": CLEARANCE_M,
-                         "maximum_insertion_m": max_depth, "insertion_ranking": ranking,
+                         "maximum_insertion_m": max_depth, "insertion_ranking": "deepest",
                          "open_aperture_m": gripper.aperture(1.), "candidates": examined,
                          "open_finger_bounds_m": fingers.tolist(), "palm_bounds_m": palm.tolist(),
                          "rejections": dict(rejection)},

@@ -10,18 +10,10 @@ from .depth_grasp import load_upstream_module, planar_candidate, register_depth_
 from .planar_crop import CropWindow, crop_mode as resolve_crop_mode, record_prediction
 
 _INPUT_SIZE = 224
-_BAXTER_DEMO_Z_OFFSET_M = 0.04
-
-
-def projection_depth_mode(options):
-    mode = options.get("projection_depth", "surface")
-    if mode not in ("surface", "baxter"):
-        raise ValueError("grconvnet_v2.projection_depth must be surface or baxter")
-    return mode
 
 
 def official_candidates(view, target, valid, *, network, device, image_type, post_process, detect_grasps,
-                        crop_mode, diagnostics, trace_dir=None, projection_depth_offset=0.):
+                        crop_mode, diagnostics, trace_dir=None):
     import torch
 
     height, width = view.depth.shape
@@ -49,7 +41,7 @@ def official_candidates(view, target, valid, *, network, device, image_type, pos
         return []
     # Keep the author's selected candidate, without trying non-first grasps.
     return planar_candidate(view, target, valid, window, first, grasps[0].angle, widths[first],
-                            quality[first], diagnostics, depth_offset=projection_depth_offset)
+                            quality[first], diagnostics)
 
 
 def register(registry, name, options, device, seed):
@@ -71,9 +63,7 @@ def register(registry, name, options, device, seed):
     image = load_upstream_module(root / "utils/dataset_processing/image.py", "grconvnet_upstream_image")
     grasp = load_upstream_module(root / "utils/dataset_processing/grasp.py", "grconvnet_upstream_grasp")
     post = load_upstream_module(root / "inference/post_process.py", "grconvnet_upstream_post")
-    depth_mode = projection_depth_mode(options)
-    depth_offset = _BAXTER_DEMO_Z_OFFSET_M if depth_mode == "baxter" else 0.
-    generate = partial(official_candidates, projection_depth_offset=depth_offset, network=network, device=device, image_type=image.Image,
+    generate = partial(official_candidates, network=network, device=device, image_type=image.Image,
                        post_process=post.post_process_output, detect_grasps=grasp.detect_grasps)
     # The Baxter demo passes XYZ and yaw to its executor and does not gate on predicted width.
     register_depth_backend(registry, name, "Author GR-ConvNet v2 Baxter grasp inference.", generate,
