@@ -316,7 +316,10 @@ def run(root, args, task, report, *, grasp_trial=None):
                             mpc=pipeline.controller.mpc
                             mpc.cfg.default_arm_angle_deg=list(expert.arm_preference)
                             mpc.defaultEeOffset=mpc.computeDefaultEeOffset()
-                        result = pipeline.step(command,t)
+                        source = grasp_trial if grasp_trial is not None else getattr(policy, "policy", None)
+                        posture = getattr(source, "posture", None)
+                        result = (pipeline.step(command,t) if posture is None
+                                  else pipeline.step(command,t,posture=posture))
                         final_mpc_status = int(result['status'])
                         evaluator.update(task, pipeline.controller.lastGripper < .031)
                         if all(evaluator.subtasks_done) and legacy_scoring_first_step is None:

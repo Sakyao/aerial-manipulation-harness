@@ -209,6 +209,9 @@ class GraspTrial:
             self.outcome = "no_grasp"
             self.diagnostics["detail"] = str(error)
             return
+        if self.method == "gpd_amg":
+            from .tools.backends.gpd.reference import GraspPosture
+            self.posture = GraspPosture(context.robot_state, self.diagnostics)
         self.steps.extend(steps)
         self.planned = len(steps)
         self.diagnostics["planned_grasp_waypoints"] = [step.goal.tolist() for step in steps]
@@ -224,11 +227,15 @@ class GraspTrial:
         # Use AIR-VLA's control tick and one approach envelope for every backend.
         self.step_duration = max(.30, 1.875 * distance / speed,
                                  1.875 * np.linalg.norm(self.rotation_delta) / .60)
+        if getattr(self, "posture", None) is not None:
+            self.posture.begin(self.start_command, step.goal, self.step_duration)
         self.started_step = t
         self.deadline = t + self.step_duration + step.hold_seconds + 3.
         self.at_goal_since = None
 
     def _interpolate(self, step, t):
+        if getattr(self, "posture", None) is not None:
+            self.posture.t = t - self.started_step
         if self.step_duration == 0.:
             return step.goal.copy()
         fraction = min(1., (t - self.started_step) / self.step_duration)

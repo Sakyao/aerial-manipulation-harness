@@ -52,3 +52,49 @@ def test_first_safe_branch_and_original_id(monkeypatch, reject):
     assert win["flip"] is (not reject)
     assert win["order"] == 1
     assert win["branch_cost"] == pytest.approx(.8 if reject else .1)
+
+
+@pytest.mark.parametrize("n", [4, 7])
+def test_amg_reference_handoff(n):
+    from ambench_harness.tools.backends.gpd.reference import GraspPosture
+
+    base = np.eye(4)
+    base[:3, 3] = [.1, -.2, .5]
+    base[:3, :3] = Rotation.from_euler("z", .42).as_matrix()
+    goal = np.eye(4)
+    goal[:3, 3] = [.3, -.2, .5]
+    q = np.arange(n) / 10
+    diag = {"gpd_amg": {"selected": dict(base=base.tolist(), q=q.tolist(), goal=goal.tolist())}}
+    ref = GraspPosture(([0., 0., .3, 1., 0., 0., 0.], np.zeros(n)), diag)
+    tcp = goal[:3, 3]
+    pre = tcp - [.065, 0, 0]
+    ref.begin(np.zeros(8), pre, 2.)
+    tr = ref.sample([0., 1., 2., 3.])
+    np.testing.assert_allclose(tr[0], ref.initial)
+    np.testing.assert_allclose(tr[1], (tr[0] + tr[2]) / 2)
+    np.testing.assert_allclose(tr[2], np.r_[.035, -.2, .5, 0., 0., .42, q])
+    np.testing.assert_allclose(tr[3], tr[2])
+    ref.begin(pre, tcp, 1.)
+    ref.t = .5
+    dock = ref.sample([0., .5])
+    np.testing.assert_allclose(dock[1], ref.target)
+    np.testing.assert_allclose(dock[0, 3:], ref.target[3:])
+    ref.begin(tcp, tcp, 0.)
+    np.testing.assert_allclose(ref.sample([0.])[0], ref.target)
+    ref.applied(dock)
+    assert diag["whole_body_reference"]["mpc_updates"] == 1
+    ref.begin(tcp, tcp + [0., 0., .15], 2.)
+    np.testing.assert_allclose(ref.sample([2.])[0, :3], [.1, -.2, .65])
+
+
+def test_posture_branch_is_visible_despite_identical_tcp():
+    from ambench_harness.tools.backends.gpd.reference import GraspPosture
+
+    def selected(angle):
+        win = dict(base=np.eye(4), goal=np.eye(4), q=[angle, 0., 0., 0.])
+        ref = GraspPosture(([0., 0., 0., 1., 0., 0., 0.], np.zeros(4)), {"gpd_amg": {"selected": win}})
+        ref.begin(np.zeros(3), np.zeros(3), 1.)
+        return ref.sample([0., 1.])
+    a, b = selected(.1), selected(.9)
+    np.testing.assert_allclose(a[0], b[0])
+    assert a[1, 6] != b[1, 6]

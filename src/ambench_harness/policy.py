@@ -56,6 +56,7 @@ class HarnessPolicy:
         self.target_observations = {}
         self.holding = False
         self.motion = None
+        self.posture = None
         self.search = None
         self.events = []
         self.failure = None
@@ -109,6 +110,9 @@ class HarnessPolicy:
             self.gate = (ClosureGate() if self.guard or
                          self.execution.get("closure_check") == "measured_contact_region" else None)
             self.closing = False
+        if stage.tool == "grasp" and backend == "gpd_amg":
+            from .tools.backends.gpd.reference import GraspPosture
+            self.posture = GraspPosture(context.robot_state, context.diagnostics)
         self.motion = Motion(backend, deque(steps), started, monotonic(), context.diagnostics,
                              [step.goal.tolist() for step in steps])
         if stage.tool in ("extract", "retreat"):
@@ -218,6 +222,8 @@ class HarnessPolicy:
         step = motion.steps[0]
         distance = np.linalg.norm(step.goal[:3] - self.command[:3])
         angle = orientation_error(self.command[3:7], step.goal[3:7])
+        if getattr(self, "posture", None) is not None:
+            self.posture.begin(self.command, step.goal, max(distance / step.speed, angle / 1.5))
         motion.deadline = 2.3 + 2 * distance / step.speed + angle
         motion.elapsed = motion.settled = 0.
 
@@ -269,6 +275,8 @@ class HarnessPolicy:
             reached, hold = True, 0.
         motion.settled = motion.settled + self.dt if reached else 0.
         motion.elapsed += self.dt
+        if getattr(self, "posture", None) is not None:
+            self.posture.t = motion.elapsed
         if not reached or motion.settled < hold:
             if motion.elapsed > motion.deadline:
                 if not motion.recovery_stage:
@@ -308,6 +316,7 @@ class HarnessPolicy:
 
     def _end_motion(self, outcome, **detail):
         motion, self.motion = self.motion, None
+        self.posture = None
         if motion.withdrawal_samples:
             positions = np.asarray([sample["pose_local"][:3] for sample in motion.withdrawal_samples])
             detail["withdrawal"] = {

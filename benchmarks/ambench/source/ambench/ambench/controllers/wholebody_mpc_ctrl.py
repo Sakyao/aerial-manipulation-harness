@@ -66,6 +66,7 @@ class DroneMPC4DOF:
         moment_of_inertia,
         compile_dir="./acados_mpc_build",
         model_name="aerial_manipulator",
+        base_position_weight=None,
     ):
         self.mass = mass
         self.T = T
@@ -104,6 +105,12 @@ class DroneMPC4DOF:
         self.arm_angle_ref = cs.MX.sym("arm_angle_ref", 4)
         self.param = cs.vertcat(self.ee_pos_ref, self.ee_quat_ref, self.arm_angle_ref, self.u_prev)
 
+        self.base_position_weight = base_position_weight
+        self.posture_refs = None
+        if base_position_weight is not None:
+            # Zero residual during startup and outside a selected grasp.
+            self.base_tracking = cs.MX.sym("base_tracking")
+            self.param = cs.vertcat(self.param, self.base_tracking)
         self.x_dot = self.build_dynamics(self.x, self.u)
         self.model = self.build_acados_model()
         self.ocp_solver = self.build_acados_ocp_solver()
@@ -222,6 +229,9 @@ class DroneMPC4DOF:
             self.base_ang_vel,
             self.arm_angle,
         )
+        if self.base_position_weight is not None:
+            cost_expr_y = cs.vertcat(cost_expr_y, self.base_tracking * self.p)
+            cost_expr_y_e = cs.vertcat(cost_expr_y_e, self.base_tracking * self.p)
         return cost_expr_y, cost_expr_y_e
 
     def build_acados_model(self):
@@ -270,6 +280,10 @@ class DroneMPC4DOF:
         # Terminal cost
         Q_terminal = self.Q[:19, :19]
         ocp.cost.W_e = 1.0 * Q_terminal
+        if self.base_position_weight is not None:
+            base_weights = np.eye(3) * self.base_position_weight
+            ocp.cost.W = block_diag(W, base_weights)
+            ocp.cost.W_e = block_diag(Q_terminal, base_weights)
 
         ocp.cost.Vx = np.zeros((ny, nx))
         ocp.cost.Vx[:nx, :nx] = np.eye(nx)
@@ -342,6 +356,9 @@ class DroneMPC4DOF:
         self._ee_pos_refs = ee_pos_refs.copy()
         self._ee_quat_refs = ee_quat_refs.copy()
 
+        refs = self.posture_refs
+        if refs is not None and self.base_position_weight is None:
+            raise ValueError("Missing whole-body MPC profile")
         default_arm_angle = np.array([
             self.default_arm_angle[0],
             self.default_arm_angle[1],
@@ -355,6 +372,8 @@ class DroneMPC4DOF:
             ee_euler_ref = r.as_euler("xyz")
             base_euler_ref = np.array([0, 0, ee_euler_ref[2]])
 
+            if refs is not None:
+                base_euler_ref, default_arm_angle = refs[i, 3:6], refs[i, 6:]
             u_ref = np.zeros(10)
             u_ref[6:10] = default_arm_angle
 
@@ -371,6 +390,9 @@ class DroneMPC4DOF:
             ])
 
             params = np.concatenate([ee_pos_refs[i], ee_quat_refs[i], default_arm_angle, u_prev])
+            if self.base_position_weight is not None:
+                cost_ref = np.r_[cost_ref, refs[i, :3] if refs is not None else np.zeros(3)]
+                params = np.r_[params, float(refs is not None)]
             self.ocp_solver.set(i, "yref", cost_ref)
             self.ocp_solver.set(i, "p", params)
 
@@ -378,6 +400,8 @@ class DroneMPC4DOF:
         ee_euler_ref_final = r.as_euler("xyz")
         base_euler_ref_final = np.array([0, 0, ee_euler_ref_final[2]])
 
+        if refs is not None:
+            base_euler_ref_final, default_arm_angle = refs[-1, 3:6], refs[-1, 6:]
         final_cost_ref = np.concatenate([
             np.zeros(3),
             np.zeros(3),
@@ -387,6 +411,9 @@ class DroneMPC4DOF:
             default_arm_angle,
         ])
         params = np.concatenate([ee_pos_refs[-1], ee_quat_refs[-1], default_arm_angle, u_prev])
+        if self.base_position_weight is not None:
+            final_cost_ref = np.r_[final_cost_ref, refs[-1, :3] if refs is not None else np.zeros(3)]
+            params = np.r_[params, float(refs is not None)]
         self.ocp_solver.set(self.N, "yref", final_cost_ref)
         self.ocp_solver.set(self.N, "p", params)
 
@@ -550,6 +577,7 @@ class ArmMPCPlanner:
         moment_of_inertia,
         compile_dir="./acados_mpc_build",
         model_name="fully_actuated_uav",
+        base_position_weight=None,
     ):
 
         self.mpc = DroneMPC4DOF(
@@ -567,6 +595,7 @@ class ArmMPCPlanner:
             moment_of_inertia,
             compile_dir,
             model_name,
+            base_position_weight,
         )
         self.x0 = np.zeros(16)
         self.output_filter_gain = np.array(output_filter_gain)
@@ -827,6 +856,8 @@ class WholeBodyMPCController(BaseController):
         self.mass = float(mass)
         self.inertia_diag = inertia_diag
 
+        self.posture = None
+        self.scene = scene
         self.planners = []
         for e in range(self.num_envs):
             planner = ArmMPCPlanner(
@@ -845,6 +876,7 @@ class WholeBodyMPCController(BaseController):
                 moment_of_inertia=self.inertia_diag,
                 compile_dir=self.compile_dir,
                 model_name=self.model_name,
+                base_position_weight=mpc_params.get("base_position_weight"),
             )
             self.planners.append(planner)
 
@@ -866,6 +898,7 @@ class WholeBodyMPCController(BaseController):
         if env_ids is None:
             env_ids = torch.arange(self.num_envs, device=self.device)
 
+        self.posture = None
         self.ee_x_d[env_ids, 0:7] = default_root_state[env_ids, 0:7]
         self.ee_x_d_prev[env_ids, 0:7] = self.ee_x_d[env_ids, 0:7]
         self.ee_x_d[env_ids, 7:19] = 0.0
@@ -954,6 +987,14 @@ class WholeBodyMPCController(BaseController):
         N = self.N
 
         for e in range(self.num_envs):
+            mpc = self.planners[e].mpc
+            mpc.posture_refs = None
+            if self.posture is not None:
+                if self.num_envs != 1:
+                    raise ValueError("Each grasp reference requires its own environment")
+                local = self.posture.sample(np.linspace(0., self.T, N + 1))
+                mpc.posture_refs = local.copy()
+                mpc.posture_refs[:, :3] += self.scene.env_origins[e].cpu().numpy()
             if self.reference_from_dp:
                 ee_pos_refs = self.reference_traj[:, 0:3]
                 ee_quat_refs = self.reference_traj[:, 3:7]
@@ -983,6 +1024,8 @@ class WholeBodyMPCController(BaseController):
                 ee_quat_refs=ee_quat_refs,
                 u_prev=self.u_prev[e],
             )
+            if self.posture is not None:
+                self.posture.applied(local)
             self.tracking_gradient = tracking_gradient
 
             self.x_d[e, 0:3] = torch.tensor(p_opt, device=self.device)

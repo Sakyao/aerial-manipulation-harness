@@ -123,9 +123,9 @@ class WholeBodyMpc:
             for i in range(self.N):self.solver.set(i,'u',previous)
             self.initialized=True
         for i in range(self.N):
-            self.solver.set(i,'p',parameters)
+            self.solver.set(i,'p',parameters[i] if parameters.ndim==2 else parameters)
             self.solver.set(i,'lbu',lower);self.solver.set(i,'ubu',upper)
-        self.solver.set(self.N,'p',parameters)
+        self.solver.set(self.N,'p',parameters[self.N] if parameters.ndim==2 else parameters)
         status = self.solver.solve()
         recovered = status != 0
         if recovered:

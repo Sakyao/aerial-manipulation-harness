@@ -99,7 +99,7 @@ class NativePipeline:
             self.disturbance+=alpha*(residual-self.disturbance)
         self.previous_state=state.copy()
 
-    def step(self,action,time_s):
+    def step(self,action,time_s,*,posture=None):
         a=action8(action);self.reference.center=a[:3].copy();self.reference.levelQuat=a[3:7].copy()
         self.reference.openGripper=(a[7]+1)*.02
         state=self.io.whole_body_state()
@@ -111,9 +111,20 @@ class NativePipeline:
         p[ARM]=arm;p[BASE]=base;p[YAW]=yaw;p[VELOCITY]=velocity
         p[PREVIOUS]=self.command;p[DISTURBANCE]=self.disturbance
         qref=np.r_[base,0.,0.,yaw,arm]
-        p[HOVER]=self.model.hover_actuation(qref)[0]
+        if posture is None:
+            p[HOVER]=self.model.hover_actuation(qref)[0]
+        else:
+            series=posture.sample(np.r_[0.,np.cumsum(self.mpc.grid)])
+            p=np.tile(p,(len(series),1))
+            p[:,ARM]=series[:,6:]
+            p[:,BASE]=series[:,:3]
+            p[:,YAW]=series[:,5]
+            for row,ref in zip(p,series):
+                row[HOVER]=self.model.hover_actuation(np.r_[ref[:3],0.,0.,ref[5:]])[0]
         try:self.command,self.predicted_state,self.latest_diagnostics=self.mpc.solve(state,p,self.command)
         except RuntimeError as error:raise MpcSolveError(str(error)) from error
+        if posture is not None:
+            posture.applied(series)
         self.controller.lastArmCmd=self.predicted_state[6:13].copy()
         self.controller.lastGripper=self.reference.openGripper
         self.hold()

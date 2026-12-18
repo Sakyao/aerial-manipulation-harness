@@ -203,6 +203,9 @@ def evaluate(trial, app):
     if trial.guard and trial.method in GRASP_POSE_BACKENDS:
         from .tools.contact_guard import install, forces
         install(cfg.scene, cfg.robot_profile.robot.asset, config["platform"], 1)
+    if trial.method == "gpd_amg":
+        from .tools.backends.gpd.reference import configure_hexa
+        configure_hexa(cfg)
     os.chdir(trial.output)
     env = gym.make(env_id, cfg=cfg).unwrapped
     video = None
@@ -294,6 +297,8 @@ def evaluate(trial, app):
                     trial._plan({"gripper_finger_m": measured.jaw_width / 2}, measured.pose, reference)
                 if not trial.done and trial.vla is None:
                     trial._start_step(0.)
+                    if trial.method == "gpd_amg":
+                        env.controller.posture = trial.posture
                 if not trial.done and trial.method in AMBENCH_EE_METHODS:
                     def read_state():
                         measured = read_robot(env, raw, trial.command[-1])

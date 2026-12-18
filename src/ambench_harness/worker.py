@@ -101,6 +101,10 @@ def evaluate(request, args, app, client, started):
 
         metric_depth = MetricDepth(config["depth_model"], config["device"])
     remaps = prepare_scene_config(cfg, request)
+    use_posture = config.get("methods", {}).get("grasp_pose") == "gpd_amg"
+    if use_posture:
+        from .tools.backends.gpd.reference import configure_hexa
+        configure_hexa(cfg)
     profile = cfg.robot_profile
 
     registry = make_episode_registry(config, output, request["seed"])
@@ -207,6 +211,8 @@ def evaluate(request, args, app, client, started):
             if action_queue:
                 action = action_queue.popleft().reshape(1, 8)
 
+            if use_posture:
+                base.controller.posture = policy.posture
             raw, reward, terminated, truncated, info = env.step(action)
             steps = tick + 1
             if video is not None:

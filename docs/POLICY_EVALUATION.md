@@ -334,7 +334,7 @@ AM-Bench `LemonHarvesting` 和 AIR-VLA 香蕉取放烟测在场景初始化期�
 
 ## 两种 GPD 选择方式
 
-完整任务默认使用 `--method grasp_pose=gpd`，AMG 基线用 `--method grasp_pose=gpd_amg`。两者读取同一份 `backends.gpd`，支持 FA-Hexa 与 Quad Panda。初始腕视评测可选择一个或同时指定两个，未显式选择时默认列表只含一个 GPD。其余方法不受影响。见[选择与适配说明](GRASP_METHODS.md#默认-gpd-论文选择)。
+完整任务默认使用 `--method grasp_pose=gpd`，AMG 整机参考用 `--method grasp_pose=gpd_amg`。两者读取同一份 `backends.gpd`，支持 FA-Hexa 与 Quad Panda。初始腕视评测可选择一个或同时指定两个，未显式选择时默认列表只含一个 GPD。其余方法不受影响。见[选择与适配说明](GRASP_METHODS.md#默认-gpd-论文选择)。
 
 ```bash
 export GPD_OPENRAVE_ROOT=/home/datasets/sjs-grasp-selection-1216
@@ -350,3 +350,10 @@ refs=/home/datasets/sjs-grasp-final-200-mNx2Ws/refs
 该变量指向独立编译目录，包含 source、build、env 和 bin。在已配置好的构建目录可用 `bash scripts/gpd-openrave/build.sh` 重新生成旋转求解器及碰撞进程。构建时使用系统 Python 3.10、SymPy、NumPy、G++、[OpenRAVE e76b0b2](https://github.com/rdiankov/openrave/tree/e76b0b2489a3ec2cf8fa044019a1975b446318a7) 的 IKFast、0.174 核心库及 oderave。服务器根目录的 build.sh 和 env.sh 保存该机 CMake 参数和依赖路径。编译时关闭不需要的插件，放宽第三方头文件的 shadow 警告，使用新版 RapidJSON。运行期仍依赖原 GPD、SciPy、USD 和 Coal 的本体几何加载代码。缺少本地二进制或碰撞插件应报错，禁止自动改用数值逆解。
 
 未设置环境变量时使用 `external/gpd-openrave`。启用原生测试请设置上述变量，并执行 `python -m pytest -q tests/test_gpd*.py`。检查每轮 `diagnostics.gpd` 或 `diagnostics.gpd_amg` 的 selected 与 selected_grasp 中的原始索引、对称方向及下发位姿。未选出结果时保留失败原因，不替换为其他选择器。
+
+
+### GPD-AMG 整机参考评测
+
+沿用上述命令，单独指定 `--methods gpd_amg`，两个场景分别使用种子 101–120、`--duration 18 --video` 和同场景的 `--references-from`。服务器冻结参考位于 `/home/datasets/sjs-grasp-final-200-mNx2Ws/refs/{lemon,meat-can}`。另选空输出目录，保留历史 280 轮。
+
+成功选姿时，检查 `grasp.json` 的 `diagnostics.whole_body_reference`。其中 `mode` 为 `amg_soft`，`selected` 按本地位置、XYZ 欧拉角、关节弧度排列，应与 `gpd_amg.selected.base/q` 相符。`segments` 为各段参考终点及时间，`mpc_updates` 为已送入求解流程的次数，`last` 为最近一次的首节点参考，均不代表实测构型。无抓姿时不下发参考，按原规则计失败。核查冻结观测 SHA256、初态匹配、候选文件哈希及选中解，按[整机参考与对照](GRASP_METHODS.md#整机参考与对照)分开报告。

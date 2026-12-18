@@ -132,7 +132,9 @@ the supplied `--output-dir`.
 
 [Final grasp results](docs/GRASP_FINAL.md) cover seven backends and 280 single-attempt trials.
 Each method starts from a fresh reset with the same reference wrist RGB-D and target mask for each seed.
-Use `gpd_amg` for the AMG baseline and `gpd` for the default selector based on Eq. (1) of the GPD paper. Both require the
+The archived AMG row uses the original end-effector interface at `e4e99f3`.
+Current `gpd_amg` also supplies [whole-body MPC references](docs/GRASP_METHODS.md#整机参考与对照).
+Keep this execution ablation separate from the seven frozen rows. Use `gpd` for the default selector based on Eq. (1) of the GPD paper. Both require the
 [GPD runtime](docs/POLICY_EVALUATION.md#两种-gpd-选择方式).
 
 Preview one Lemon case with the two contact-guarded planar methods.
