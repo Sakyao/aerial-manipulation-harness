@@ -10,7 +10,7 @@ from time import monotonic
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..grasp import PREGRASP_M, FAR_APPROACH_M, FAR_APPROACH_THRESHOLD_M
+from ..grasp import PREGRASP_M, FAR_APPROACH_M, FAR_APPROACH_THRESHOLD_M, quintic_blend
 
 FLIP = np.diag([1., -1., -1.])
 RESOLUTION = .002  # UpperWorkspace.path_resolution
@@ -41,7 +41,7 @@ def ordered_rows(raw, axes, initial, dimensions):
 
 def _transition(start, end, n):
     for t in np.linspace(0., 1., n):
-        yield start + (end - start) * (t**3 * (10. - 15.*t + 6.*t*t))
+        yield start + (end - start) * quintic_blend(t)
 
 
 def approach_check(bot, endpoint, start, q0, current, goal, base, q, links):

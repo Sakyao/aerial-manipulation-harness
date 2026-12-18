@@ -106,21 +106,19 @@ class NativePipeline:
         if abs(state[3])>.8 or abs(state[4])>.8 or not np.isfinite(state).all():
             raise MpcSolveError('Whole-body NMPC flight envelope exceeded')
         self._update_disturbance(state)
-        rotation,arm,base,yaw,velocity=self.reference_generator.update(a)
-        p=np.zeros(NP);p[POSITION]=a[:3];p[ROTATION]=rotation.reshape(-1,order='F')
-        p[ARM]=arm;p[BASE]=base;p[YAW]=yaw;p[VELOCITY]=velocity
-        p[PREVIOUS]=self.command;p[DISTURBANCE]=self.disturbance
-        qref=np.r_[base,0.,0.,yaw,arm]
-        if posture is None:
-            p[HOVER]=self.model.hover_actuation(qref)[0]
-        else:
-            series=posture.sample(np.r_[0.,np.cumsum(self.mpc.grid)])
-            p=np.tile(p,(len(series),1))
-            p[:,ARM]=series[:,6:]
-            p[:,BASE]=series[:,:3]
-            p[:,YAW]=series[:,5]
-            for row,ref in zip(p,series):
-                row[HOVER]=self.model.hover_actuation(np.r_[ref[:3],0.,0.,ref[5:]])[0]
+        series = None if posture is None else posture.sample(np.r_[0., np.cumsum(self.mpc.grid)])
+        rotation, arm, base, yaw, velocity = self.reference_generator.update(a, series)
+        # Default commands share one vector. Guided commands have one row per MPC node.
+        p = np.zeros(NP if series is None else (len(series), NP))
+        p[..., POSITION] = a[:3]
+        p[..., ROTATION] = rotation.reshape(-1, order="F")
+        p[..., VELOCITY] = velocity
+        p[..., PREVIOUS] = self.command
+        p[..., DISTURBANCE] = self.disturbance
+        p[..., ARM], p[..., BASE], p[..., YAW] = arm, base, yaw
+        for row in np.atleast_2d(p):
+            qref = np.r_[row[BASE], 0., 0., row[YAW], row[ARM]]
+            row[HOVER] = self.model.hover_actuation(qref)[0]
         try:self.command,self.predicted_state,self.latest_diagnostics=self.mpc.solve(state,p,self.command)
         except RuntimeError as error:raise MpcSolveError(str(error)) from error
         if posture is not None:

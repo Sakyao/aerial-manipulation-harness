@@ -1,4 +1,5 @@
-"""Regression checks for the two different levels of AMG ordering."""
+"""Regression checks for AMG ordering and whole-body reference handoff."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -98,3 +99,35 @@ def test_posture_branch_is_visible_despite_identical_tcp():
     a, b = selected(.1), selected(.9)
     np.testing.assert_allclose(a[0], b[0])
     assert a[1, 6] != b[1, 6]
+
+
+def test_quad_posture_skips_default_fk_and_preserves_handoff(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "benchmarks/air_vla/scripts"))
+    from amg_airvla.robots.airvla.mpc.reference import WholeBodyReference
+
+    calls = []
+
+    def local(arm):
+        calls.append(arm)
+        return np.eye(4)
+
+    kin = SimpleNamespace(local=local, quaternionToMatrix=lambda q: Rotation.from_quat(np.roll(q, -1)).as_matrix())
+    guided = WholeBodyReference(kin, np.zeros(13), .02)
+    default = WholeBodyReference(kin, np.zeros(13), .02)
+    action = np.r_[0., 0., .4, np.roll(Rotation.from_euler("z", .8).as_quat(), 1), 1.]
+    series = np.arange(13 * 13).reshape(13, 13) / 100.
+    for x in (0., .002):
+        action[0] = x
+        expected = default.update(action)
+        calls.clear()
+        rotation, arm, base, yaw, velocity = guided.update(action, series)
+        assert not calls
+        np.testing.assert_array_equal(arm, series[:, 6:])
+        np.testing.assert_array_equal(base, series[:, :3])
+        np.testing.assert_array_equal(yaw, series[:, 5])
+        np.testing.assert_array_equal(rotation, expected[0])
+        np.testing.assert_array_equal(velocity, expected[-1])
+
+    action[0] = .003
+    for actual, expected in zip(guided.update(action), default.update(action)):
+        np.testing.assert_array_equal(actual, expected)

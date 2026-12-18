@@ -14,6 +14,7 @@ from .adapters.airvla_policy import AirVlaPolicy, _quat, _rotation, _view
 from .adapters.airvla_ee_policy import policy_from_request
 from .adapters.ambench_ee_policy import METHODS as LEMON_VLA_METHODS
 from .tools import ToolContext, ToolUnavailable, make_episode_registry
+from .tools.backends.grasp import quintic_blend
 from .tools.contracts import GraspStep, Observation, Step, TargetObservation
 from .tools.gripper import CalibratedGripper
 
@@ -239,7 +240,7 @@ class GraspTrial:
         if self.step_duration == 0.:
             return step.goal.copy()
         fraction = min(1., (t - self.started_step) / self.step_duration)
-        blend = fraction**3 * (10. - 15. * fraction + 6. * fraction**2)
+        blend = quintic_blend(fraction)
         position = self.start_command[:3] + blend * (step.goal[:3] - self.start_command[:3])
         rotation = Rotation.from_rotvec(blend * self.rotation_delta) * self.start_rotation
         return np.r_[position, _quat(rotation), step.goal[-1]]

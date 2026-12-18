@@ -359,63 +359,31 @@ class DroneMPC4DOF:
         refs = self.posture_refs
         if refs is not None and self.base_position_weight is None:
             raise ValueError("Missing whole-body MPC profile")
-        default_arm_angle = np.array([
-            self.default_arm_angle[0],
-            self.default_arm_angle[1],
-            self.default_arm_angle[2],
-            self.default_arm_angle[3],
-        ])
+        if refs is None:
+            # The default reference keeps the base level and follows EE yaw.
+            rotations = R.from_quat(np.asarray(ee_quat_refs)[:, [1, 2, 3, 0]])
+            yaw = rotations.as_euler("xyz")[:, 2]
 
-        for i in range(self.N):
-            # ee_quat_refs are wxyz; scipy Rotation expects xyzw.
-            r = R.from_quat([ee_quat_refs[i][1], ee_quat_refs[i][2], ee_quat_refs[i][3], ee_quat_refs[i][0]])
-            ee_euler_ref = r.as_euler("xyz")
-            base_euler_ref = np.array([0, 0, ee_euler_ref[2]])
+        for i in range(self.N + 1):
+            # DP provides N poses. The terminal node always uses the last available pose.
+            terminal = i == self.N
+            k = -1 if terminal else i
+            if refs is None:
+                base_euler = np.array([0., 0., yaw[k]])
+                arm = self.default_arm_angle
+            else:
+                base_euler, arm = refs[k, 3:6], refs[k, 6:]
 
-            if refs is not None:
-                base_euler_ref, default_arm_angle = refs[i, 3:6], refs[i, 6:]
-            u_ref = np.zeros(10)
-            u_ref[6:10] = default_arm_angle
-
-            # yref layout matches build_cost_expr (stage): EE errors, v, euler, omega, arm, u, du.
-            cost_ref = np.concatenate([
-                np.zeros(3),
-                np.zeros(3),
-                np.zeros(3),
-                base_euler_ref,
-                np.zeros(3),
-                default_arm_angle,
-                u_ref,
-                np.zeros(10),
-            ])
-
-            params = np.concatenate([ee_pos_refs[i], ee_quat_refs[i], default_arm_angle, u_prev])
+            # Shared state residuals, then stage-only control and slew residuals.
+            targets = [np.zeros(9), base_euler, np.zeros(3), arm]
+            if not terminal:
+                targets.extend((np.zeros(6), arm, np.zeros(10)))
+            params = [ee_pos_refs[k], ee_quat_refs[k], arm, u_prev]
             if self.base_position_weight is not None:
-                cost_ref = np.r_[cost_ref, refs[i, :3] if refs is not None else np.zeros(3)]
-                params = np.r_[params, float(refs is not None)]
-            self.ocp_solver.set(i, "yref", cost_ref)
-            self.ocp_solver.set(i, "p", params)
-
-        r = R.from_quat([ee_quat_refs[-1][1], ee_quat_refs[-1][2], ee_quat_refs[-1][3], ee_quat_refs[-1][0]])
-        ee_euler_ref_final = r.as_euler("xyz")
-        base_euler_ref_final = np.array([0, 0, ee_euler_ref_final[2]])
-
-        if refs is not None:
-            base_euler_ref_final, default_arm_angle = refs[-1, 3:6], refs[-1, 6:]
-        final_cost_ref = np.concatenate([
-            np.zeros(3),
-            np.zeros(3),
-            np.zeros(3),
-            base_euler_ref_final,
-            np.zeros(3),
-            default_arm_angle,
-        ])
-        params = np.concatenate([ee_pos_refs[-1], ee_quat_refs[-1], default_arm_angle, u_prev])
-        if self.base_position_weight is not None:
-            final_cost_ref = np.r_[final_cost_ref, refs[-1, :3] if refs is not None else np.zeros(3)]
-            params = np.r_[params, float(refs is not None)]
-        self.ocp_solver.set(self.N, "yref", final_cost_ref)
-        self.ocp_solver.set(self.N, "p", params)
+                targets.append(refs[k, :3] if refs is not None else np.zeros(3))
+                params.append([float(refs is not None)])
+            self.ocp_solver.set(i, "yref", np.concatenate(targets))
+            self.ocp_solver.set(i, "p", np.concatenate(params))
 
     def run_optimization(self, x0):
         self.ocp_solver.set(0, "lbx", x0)
@@ -857,7 +825,6 @@ class WholeBodyMPCController(BaseController):
         self.inertia_diag = inertia_diag
 
         self.posture = None
-        self.scene = scene
         self.planners = []
         for e in range(self.num_envs):
             planner = ArmMPCPlanner(

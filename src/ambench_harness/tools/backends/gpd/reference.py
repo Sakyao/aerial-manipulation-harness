@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from ..grasp import quintic_blend
+
 
 class GraspPosture:
     """Optional MPC soft targets. The common executor still owns the TCP and jaw."""
@@ -36,7 +38,7 @@ class GraspPosture:
     def sample(self, offsets):
         times = self.t + np.asarray(offsets, dtype=float)
         s = np.clip(times / self.duration, 0., 1.) if self.duration > 0 else np.ones_like(times)
-        w = s**3 * (10. - 15.*s + 6.*s*s)
+        w = quintic_blend(s)
         return self.start + w[:, None] * (self.end - self.start)
 
     def applied(self, series):

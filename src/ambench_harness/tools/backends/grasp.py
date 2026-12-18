@@ -16,6 +16,11 @@ FAR_APPROACH_M = .175
 FAR_APPROACH_THRESHOLD_M = .27
 
 
+def quintic_blend(t):
+    """Smooth progress with zero endpoint velocity and acceleration for t in [0, 1]."""
+    return t**3 * (10. - 15. * t + 6. * t**2)
+
+
 def cloud_from_view(view):
     depth = view.depth
     row, col = np.where(np.isfinite(depth) & (depth > 0))
