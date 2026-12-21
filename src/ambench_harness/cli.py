@@ -578,6 +578,9 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
     if config.get("policy", "harness") == "harness":
         manifest["grasp_execution"] = config.get("grasp_execution", {})
     active_grasp = config["methods"].get("grasp_pose")
+    if active_grasp and manifest.get("grasp_execution", {}).get("approach") == "force_guarded":
+        from .tools.contact_guard import contact_thresholds
+        manifest["contact_stop_n"] = contact_thresholds([active_grasp], manifest["grasp_execution"])
     if config.get("policy", "harness") == "harness" and active_grasp in PLANAR_BACKENDS:
         manifest["grasp_crop_modes"] = {active_grasp: crop_mode(config["backends"].get(active_grasp, {}))}
     if config.get("policy", "harness") == "harness" and active_grasp == "geometry":

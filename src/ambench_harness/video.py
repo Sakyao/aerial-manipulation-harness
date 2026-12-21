@@ -7,11 +7,13 @@ from imageio_ffmpeg import write_frames
 import numpy as np
 from ambench.lab3_io import as_tensor
 
+from .async_video import AsyncVideoWriter
+
 
 class EpisodeVideo:
     """Sample native camera frames without wrapping or advancing the environment."""
 
-    def __init__(self, directory: Path, cameras: dict, step_hz: int):
+    def __init__(self, directory: Path, cameras: dict, step_hz: int, *, async_encode=False):
         self.directory = directory
         self.directory.mkdir(parents=True, exist_ok=True)
         self.cameras = cameras
@@ -19,6 +21,7 @@ class EpisodeVideo:
         self.fps = step_hz / self.stride
         self._streams = ExitStack()
         self._writers = {}
+        self.async_encode = async_encode
 
     def capture(self, step: int):
         if step % self.stride:
@@ -39,10 +42,16 @@ class EpisodeVideo:
                     ffmpeg_log_level="error", ffmpeg_timeout=20,
                     output_params=["-threads", "1"],
                 )
+                if self.async_encode:
+                    writer = AsyncVideoWriter(writer)
+                else:
+                    writer.send(None)
                 self._streams.callback(writer.close)
-                writer.send(None)
                 self._writers[name] = writer
-            self._writers[name].send(np.ascontiguousarray(image))
+            self._writers[name].send(image if self.async_encode else np.ascontiguousarray(image))
+
+    def metrics(self):
+        return {name: stream.metrics() for name, stream in self._writers.items()} if self.async_encode else {}
 
     def finish(self) -> dict[str, str]:
         self.close()

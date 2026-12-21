@@ -36,14 +36,16 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 
 ### 平面抓取的停靠与闭爪
 
-仅 GG-CNN 和 GR-ConvNet v2 的最终组启用 `force_guarded` 与 `position_or_contact`。网络只看一帧。[评测公共执行器](../src/ambench_harness/airvla_grasp.py)、[柠檬执行器](../src/ambench_harness/ambench_grasp.py)与 [Harness](../src/ambench_harness/policy.py)共用下列语义。
+GG-CNN 和 GR-ConvNet v2 同时启用 `force_guarded` 与 `position_or_contact` 时采用以下仿真流程。网络只看一帧。[评测公共执行器](../src/ambench_harness/airvla_grasp.py)、[柠檬执行器](../src/ambench_harness/ambench_grasp.py)与 [Harness](../src/ambench_harness/policy.py)共用同一停靠判断。
 
 1. 以五次轨迹抵近，峰值 20 mm/s。正常到位沿用公共位置和姿态判断（配对评测为 16 mm、0.20 rad），保留预张开确认。[指尖、夹持面、横向误差和速度](../src/ambench_harness/tools/execution.py)用于诊断，不再单独否决闭爪。
-2. [ContactGuard](../src/ambench_harness/tools/contact_guard.py) 在每个物理采样时刻先将双指世界系法向力相加，投影到当前抵近轴的反向，取正部，再取控制周期内峰值。达到 0.10 N 时锁存实测位姿，停止前进。到位或接触均结束抵近，不再等原航点或持续到位 0.15 s。
-3. [GG-CNN 开环脚本](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L95-L125)停靠后等待 0.10 s。[Baxter 执行脚本](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L36-L89)没有额外停顿，GR-ConvNet v2 在下一控制周期发闭爪指令。等待期间仍检查接触与异常受力。
-4. 闭爪指令前，单指横向力达到 0.981 N 或轴向阻力达到 0.981 N 并持续 0.040 s 时中止。指令发出后不再套用抵近轴向过载判据。抵近与闭爪期间均检查掌部、腕部接触（0.10 N）和传感器数据有效性。
+2. [ContactGuard](../src/ambench_harness/tools/contact_guard.py) 将同一物理采样时刻的双指世界系法向力相加，投影到当前抵近轴的反向，取正部，再取控制周期内峰值。到位或阻力严格超过对应阈值即结束抵近。超阈值时保持实测位姿，继续执行闭爪。
+3. GG-CNN 采用 [Kinova 开环代码](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L20-L25)的 2 N 和[停靠后等待 0.10 s](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py#L95-L115)。GR-ConvNet v2 参考同作者的 [Baxter 抓取脚本](https://github.com/skumra/baxter-pnp/blob/master/tasks/pnp.py#L12-L89)默认 8 N，在下一控制周期发闭爪指令。该脚本属于较早的 GR-ConvNet 项目，[v2 论文](https://www.mdpi.com/1424-8220/22/16/6208)描述了到位或力反馈停靠流程。
+4. 单指横向力、持续受力、掌部和腕部接触只记录，不单独判失败。停靠后的等待与闭爪阶段不再因接触改写目标。传感器缺失或读数无效仍报告错误。
 
-这些是仿真接口与安全策略。双指合力仅含接触法向分量，缺少真实腕部力传感器的摩擦、力矩等信息，不能识别接触对象。单指横向峰值可能来自正常斜接触。0.981 N 取自 100 g 参考负载，未标定为不同本体的损伤边界。
+仿真保留 MPC 抵近轨迹与控制周期，双指法向合力无法完整反映末端受力。上述数值只用作仿真对照，尚未标定为两种飞行本体的等效阈值，不能作为实机安全限制。
+
+[冻结结果](GRASP_FINAL.md)中的平面方法使用此前的 0.10 N 停靠和额外受力中止规则。复查旧逻辑可用提交 `4c8f4d0`。新旧结果需分开记录。
 
 ## Geometry-Search
 
@@ -67,7 +69,7 @@ TCP 换算描述同一只手的不同参考点。深入量决定夹爪相对可�
 - **协议** `target_center` 将固定窗口移至掩码质心，边缘平移，保留窗口内实际背景。首选中心越出目标或深度无效即拒绝。`image_center` 用于原中心对照。
 - **执行** 保留[先预调开度再抵近](https://github.com/dougsm/ggcnn_kinova_grasping/blob/master/ggcnn_kinova_grasping/scripts/kinova_open_loop_grasp.py)的顺序，按本体限位饱和并确认关节开度。原脚本限制电机输出，未给出通用的额外毫米余量。使用等价短转角与夹持面补偿。
 
-**保留与局限。** 保留作者网络、权重及开环首选规则。目标裁剪改变视野，MPC 位置接近替代 Kinova 设备执行。沿用开环接触停靠思路，未引入连续视觉伺服或 Kinova 硬件力阈值。单帧平面抓姿缺少独立的三维深入量，提前闭爪会影响包围程度。
+**保留与局限。** 保留作者网络、权重及开环首选规则。目标裁剪改变视野，MPC 位置接近替代 Kinova 设备执行。采用上述开环接触停靠，未引入连续视觉伺服。单帧平面抓姿缺少独立的三维深入量，提前闭爪会影响包围程度。
 
 ## GR-ConvNet v2
 

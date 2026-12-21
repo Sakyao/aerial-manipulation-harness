@@ -265,7 +265,8 @@ def test_planar_trial_through_lift(panda, method, contact):
         phase = getattr(trial.steps[0], "phase", None)
         if phase == "dock" or (phase == "close" and not contact):
             if contact and measured[0] > -.04:
-                trial.force_samples[0, 0, 0] = -.25
+                trial.force_samples[0, 0, 0] = -9.
+                trial.force_samples[0, 0, 1] = 2.
                 stop = measured[:7].copy()
             elif not contact:
                 # Within the public tolerance, beyond the former geometric veto.
@@ -297,41 +298,50 @@ def test_planar_trial_through_lift(panda, method, contact):
     else:
         assert "stop_s" not in log["contact_guard"]
         assert log["at_close"]["axial_error_m"] == pytest.approx(-.012)
-    assert log["contact_guard"]["axial_n"] == pytest.approx(2.)
+    assert log["contact_guard"]["axial_n"] == pytest.approx(9. if contact else 2.)
+    assert log["contact_guard"]["touch_n"] == (2. if method == "ggcnn" else 8.)
 
 
-def test_planar_force_projection_and_grip_safety():
+@pytest.mark.parametrize("method,limit", [("ggcnn", 2.), ("grconvnet_v2", 8.)])
+def test_planar_force_projection_and_stop(method, limit):
     from ambench_harness.tools.contact_guard import ContactGuard
     pose = np.r_[0., 0., 0., 1., 0., 0., 0.]
-    guard = ContactGuard(planar=True)
+    guard = ContactGuard(planar_method=method)
     forces = np.zeros((2, 4, 3))
-    forces[:, :2, 0] = [[1.395, -1.381], [-.08, .01]]
+    forces[:, :2, 0] = [[12., -12.], [-limit, 0.]]
+    forces[0, 0, 1] = 3.
+    forces[0, 2:, 2] = 4.
     log = {}
     assert guard.update(forces, pose, [], 0., log) is None
     assert guard.frozen is None
-    assert log["contact_guard"]["axial_n"] == pytest.approx(.07)
-    forces[:, :2, 0] = [[-.07, -.06], [0., 0.]]
+    state = log["contact_guard"]
+    assert state["axial_n"] == state["touch_n"] == limit
+    assert state["preclose_side_n"] == 3.
+    assert state["palm_n"] == state["wrist_n"] == 4.
+    assert "overload_n" not in state
+    forces[:, :2, 0] = [[-.01, -limit], [0., 0.]]
     assert guard.update(forces, pose, [], .02, log) is None
     assert guard.frozen is not None
-    for link, fault in [(2, "palm_contact"), (3, "wrist_contact")]:
-        forces[0, link, 2] = .3
-        assert guard.update(forces, pose, [], .1, log, closing=True) == fault
-        forces.fill(0.)
+    guard.finish_dock(.02, log)
+    assert guard.update(forces, pose, [], .08, log) is None
+    assert guard.update(forces, pose, [], .14, log, closing=True) is None
+    assert state["stop_s"] == .02
+    assert guard.update(None, pose, [], .16, log) == "invalid_contact_sensor"
 
 
-def test_planar_abnormal_contacts_still_stop():
-    from ambench_harness.tools.contact_guard import ContactGuard, OVERLOAD, PERSISTENCE
+def test_planar_force_after_position_stop_is_diagnostic_only():
+    from ambench_harness.tools.contact_guard import ContactGuard
     pose = np.r_[0., 0., 0., 1., 0., 0., 0.]
-    for link, fault in [(0, "lateral_collision"), (2, "palm_contact"), (3, "wrist_contact")]:
-        forces = np.zeros((1, 4, 3))
-        forces[0, link, 1] = OVERLOAD * 2
-        assert ContactGuard(planar=True).update(forces, pose, [], 0., {}) == fault
-    guard = ContactGuard(planar=True)
+    guard = ContactGuard(planar_method="ggcnn")
+    log = {}
+    guard.finish_dock(0., log)
     forces = np.zeros((1, 4, 3))
-    forces[0, 0, 0] = -2 * OVERLOAD
-    assert guard.update(forces, pose, [], 0., {}) is None
-    assert guard.update(forces, pose, [], PERSISTENCE, {}) == "axial_overload"
-    assert guard.update(None, pose, [], .1, {}) == "invalid_contact_sensor"
+    forces[0, 0, 0] = -12.
+    assert guard.update(forces, pose, [], .04, log) is None
+    assert guard.update(forces, pose, [], .12, log, closing=True) is None
+    assert guard.frozen is None and log["dock_stop"] == "position"
+    assert log["contact_guard"]["axial_n"] == 12.
+    assert "stop_s" not in log["contact_guard"]
 
 
 @pytest.mark.parametrize("method", ["ggcnn", "grconvnet_v2"])
@@ -345,7 +355,7 @@ def test_harness_contact_transition(method):
     hand = load_hand(True)
     actor = object.__new__(HarnessPolicy)
     actor.gripper = hand
-    actor.gate, actor.guard = ClosureGate(), ContactGuard(planar=True)
+    actor.gate, actor.guard = ClosureGate(), ContactGuard(planar_method=method)
     actor.finger_positions = np.array(hand.joint_stops)[:, 1]
     actor.stages, actor.index = [SimpleNamespace(tool="grasp")], 0
     actor.command = np.r_[0., 0., 0., 1., 0., 0., 0., 1.]
@@ -357,7 +367,7 @@ def test_harness_contact_transition(method):
     actor.motion = Motion(method, steps, 0., 0., log, [])
     actor.closing, actor.failure, actor.dt = False, None, .02
     actor.force_samples = np.zeros((1, 4, 3))
-    actor.force_samples[0, 0, 0] = -.25
+    actor.force_samples[0, 0, 0] = -9.
     actor._begin_step()
     for tick in range(7):
         actor.tick = tick

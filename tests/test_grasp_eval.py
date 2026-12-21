@@ -3,23 +3,172 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import hashlib
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from ambench_harness.adapters.ambench_ee_policy import AmbenchEndEffectorPolicy
 from ambench_harness.airvla_grasp import ZERO_SHOT, GraspTrial, instance_mask, matches_reset
-from ambench_harness.grasp_eval import ROOT, build_cases, main, native_row, summarize
+from ambench_harness.grasp_eval import ROOT, build_cases, main, native_row, run_batches, summarize, wait_for_worker, worker
 from ambench_harness.tools.backends import GRASP_POSE_BACKENDS
 from ambench_harness.tools.backends.grasp import plan_ranked_grasps
 from ambench_harness.tools import Step, ToolUnavailable
 
 
 class GraspEvalTest(unittest.TestCase):
+    def test_contact_thresholds_are_recorded_before_trials_start(self):
+        def plan(*options):
+            with redirect_stdout(StringIO()) as log:
+                main(["--config", str(ROOT / "configs/air-vla.json"), "--dry-run",
+                      "--cases", str(ROOT / "configs/grasp-meat-can-seeded.json"),
+                      "--methods", "ggcnn", "grconvnet_v2", "--case-limit", "1", *options])
+            return json.loads(log.getvalue())
+
+        self.assertNotIn("contact_stop_n", plan())
+        guarded = ["--approach", "force_guarded", "--closure-check", "position_or_contact"]
+        self.assertNotIn("contact_stop_n", plan(*guarded, "--references-only"))
+        self.assertEqual(plan(*guarded)["contact_stop_n"], {"ggcnn": 2., "grconvnet_v2": 8.})
+
+    def test_parallel_solver_metadata_is_opt_in(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, ACADOS_SOURCE_DIR=tmp):
+            def plan():
+                with redirect_stdout(StringIO()) as log:
+                    main(["--config", str(ROOT / "configs/air-vla.json"), "--dry-run",
+                          "--cases", str(ROOT / "configs/grasp-meat-can-seeded.json"),
+                          "--methods", "grconvnet_v2", "--case-limit", "1"])
+                return json.loads(log.getvalue())
+
+            default = plan()
+            self.assertNotIn("parallel_acados", default)
+            (Path(tmp) / "lib").mkdir()
+            (Path(tmp) / "lib/libacados.so").write_bytes(b"fixture")
+            (Path(tmp) / "solver-threads").write_text("4\n")
+            parallel = plan()
+            self.assertEqual(parallel.pop("parallel_acados"), {
+                "path": str(Path(tmp).resolve()), "compiled_threads": 4,
+                "library_sha256": hashlib.sha256(b"fixture").hexdigest(),
+            })
+            self.assertEqual(default, parallel)
+
+    def test_batch_watchdog_times_out_on_stalled_trial(self):
+        with TemporaryDirectory() as tmp:
+            process = Mock(args=["worker"])
+            process.wait.side_effect = subprocess.TimeoutExpired(process.args, 1)
+            requests = [Path(tmp) / case / "request.json" for case in ("a", "b")]
+            requests[0].parent.mkdir()
+            (requests[0].parent / "result.json").write_text("{}")
+            with patch("ambench_harness.grasp_eval.monotonic", side_effect=[0., 8., 10., 19.]):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    wait_for_worker(process, 10, requests)
+            process.wait.assert_called_once_with(timeout=1.)
+
+    def test_batch_requires_frozen_references_and_one_planar_backend(self):
+        for args in (["--methods", "ggcnn"],
+                     ["--methods", "ggcnn", "grconvnet_v2", "--references-from", "."],
+                     ["--methods", "gpd", "--references-from", "."]):
+            with self.assertRaises(SystemExit):
+                main(["--batch-size", "2", "--dry-run", *args])
+
+    def test_batch_uses_native_rates_and_rejects_rate_overrides(self):
+        for configuration, cases, hz, render in (
+            ("ambench-lemon-grasp", "grasp-lemon-cases", 120, 120),
+            ("air-vla", "grasp-meat-can-seeded", 50, "on_demand"),
+        ):
+            base = ["--config", str(ROOT / f"configs/{configuration}.json"),
+                    "--cases", str(ROOT / f"configs/{cases}.json"), "--methods", "grconvnet_v2",
+                    "--case-limit", "2", "--dry-run"]
+
+            def plan(*options):
+                with redirect_stdout(StringIO()) as log:
+                    self.assertEqual(main([*base, *options]), 0)
+                return json.loads(log.getvalue())
+
+            with TemporaryDirectory() as tmp:
+                native = plan()
+                self.assertNotIn("grasp_mpc_hz", native)
+                (Path(tmp) / "manifest.json").write_text(json.dumps(native))
+                batch = ["--references-from", tmp, "--batch-size", "2"]
+                result = plan(*batch)
+                self.assertEqual((result["grasp_mpc_hz"], result["render_hz"]), (hz, render))
+                for option in ("--mpc-hz", "--render-hz"):
+                    with self.assertRaises(SystemExit):
+                        plan(*batch, option, "60")
+
+    def test_air_batch_restores_free_bodies_without_accumulating_seed_offsets(self):
+        from scipy.spatial.transform import Rotation
+        with patch.object(sys, "path", [str(ROOT / "benchmarks/air_vla/scripts"), *sys.path]):
+            from amg_airvla.runtime import BatchScene
+        target = "/World/meat_can"
+        source = np.array([[1., 2., 3., *Rotation.from_euler("x", 90, degrees=True).as_quat()]])
+        other = source.copy()
+        views = {}
+        for path, transform in ((target, source), ("/World/box", other)):
+            view = Mock()
+            view.get_transforms.return_value.numpy.return_value = transform
+            view.get_velocities.return_value.numpy.return_value = np.zeros((1, 6))
+            views[path] = SimpleNamespace(view=view)
+        trial = SimpleNamespace(target=target, case={"offset": [.1, -.2, -60.]})
+        with patch("amg_airvla.settling.dynamic_scene_views", return_value=views):
+            batch = BatchScene(None, {"robot": SimpleNamespace(device="cpu")}, None, trial)
+        source[0, 0] = 55.
+        other[0, 2] = 4.
+        batch.save_settled_background()
+        other[0, 2] = 55.
+        fake_warp = SimpleNamespace(array=lambda data, **kwargs: np.array(data), uint32=int, float32=float)
+        with patch.dict(sys.modules, warp=fake_warp):
+            for offset in ([.2, .2, 55.], [.3, -.1, 30.]):
+                trial.case["offset"] = offset
+                batch.restore(trial)
+        pose = views[target].view.set_transforms.call_args.args[0][0]
+        np.testing.assert_allclose(pose[:3], [1.2, 2.1, 3.])
+        np.testing.assert_allclose(Rotation.from_quat(pose[3:]).as_matrix(),
+                                   Rotation.from_euler("xz", [90, 90], degrees=True).as_matrix(), atol=1e-7)
+        self.assertEqual(views["/World/box"].view.set_transforms.call_args.args[0][0, 2], 4.)
+        for body in views.values():
+            self.assertEqual(body.view.set_velocities.call_count, 2)
+
+    def test_batch_reads_requests_in_order_and_keeps_distinct_outputs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = [{"id": str(n), "seed": n, "target": "lemon"} for n in (101, 103, 105)]
+            for case in cases:
+                ref = root / "refs" / case["id"] / "reference"
+                ref.mkdir(parents=True)
+                (ref / "grasp.json").write_text(json.dumps(dict(
+                    case_id=case["id"], method="capture", outcome="reference_ready")))
+                for name in ("observation.npz", "target_mask.png", "initial_rgb.png"):
+                    (ref / name).write_text(case["id"])
+            args = SimpleNamespace(methods=["ggcnn"], references_from=root / "refs", batch_size=2,
+                                   worker_timeout=300, duration=18, video=True, policy_url=None)
+            groups = []
+
+            def simulate(requests):
+                groups.append([req["case"]["seed"] for req in requests])
+                for req in requests:
+                    uid = req["case"]["id"]
+                    self.assertEqual((Path(req["reference"]) / "observation.npz").read_text(), uid)
+                    trial = dict(case_id=uid, method="ggcnn", outcome="no_grasp", success=False)
+                    (Path(req["output"]) / "result.json").write_text(json.dumps(dict(grasp_trial=trial)))
+                return 0
+
+            with patch("ambench_harness.ambench_grasp.worker", side_effect=simulate), \
+                 patch("ambench_harness.grasp_eval.run_worker", side_effect=lambda p, t, paths: (worker(p), None)):
+                self.assertEqual(run_batches(root, cases, {"benchmark": "ambench"}, args), 0)
+            self.assertEqual(groups, [[101, 103], [105]])
+            summary = json.loads((root / "results.json").read_text())
+            self.assertEqual(summary["paired_case_ids"], ["101", "103", "105"])
+            self.assertEqual(summary["methods"]["ggcnn"]["no_grasp"], 3)
+            timings = json.loads((root / "batch-timings.json").read_text())
+            self.assertEqual([r["cases"] for r in timings], [["101", "103"], ["105"]])
+
     def test_final_grasp_backends_match_registry_and_paired_evaluator(self):
         methods = {"geometry", "ggcnn", "grconvnet_v2", "gpd", "gpd_amg", "graspgen", "graspmolmo"}
         self.assertEqual(set(GRASP_POSE_BACKENDS), methods)

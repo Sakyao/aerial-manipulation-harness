@@ -5,8 +5,15 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 python_bin=${ISAACLAB_PYTHON:-/home/ljf/miniconda3/envs/isaacsim/bin/python}
 export AERIAL_HARNESS_ROOT="$root"
-export AIRVLA_MPC_CACHE=${AIRVLA_MPC_CACHE:-$HOME/.cache/ambench-harness/airvla-mpc}
 export ACADOS_SOURCE_DIR=${ACADOS_SOURCE_DIR:-/home/ljf/wrj/acados}
+if [[ -f "$ACADOS_SOURCE_DIR/solver-threads" ]]; then
+    # Generated solvers retain their build paths. Keep the official cache intact.
+    (cd "$ACADOS_SOURCE_DIR" && sha256sum --quiet -c libraries.sha256)
+    export AIRVLA_MPC_CACHE="$ACADOS_SOURCE_DIR/airvla-cache"
+    export OMP_WAIT_POLICY=PASSIVE
+else
+    export AIRVLA_MPC_CACHE=${AIRVLA_MPC_CACHE:-$HOME/.cache/ambench-harness/airvla-mpc}
+fi
 export LD_LIBRARY_PATH="$ACADOS_SOURCE_DIR/lib:$(dirname -- "$python_bin")/../lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PYTHONPATH="$root/src:$root/benchmarks/ambench/source/ambench:$root/benchmarks/ambench/source/ambench_learn:$root/platforms/amg${PYTHONPATH:+:$PYTHONPATH}"
 if [[ -d "$root/external/native-policy-deps" ]]; then

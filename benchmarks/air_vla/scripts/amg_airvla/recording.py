@@ -3,7 +3,7 @@ import numpy as np
 
 
 class OverviewVideo:
-    def __init__(self, camera, path, physics_dt, fps=15):
+    def __init__(self, camera, path, physics_dt, fps=15, *, async_encode=False):
         import imageio_ffmpeg
         self.camera = camera
         self.path = path
@@ -14,7 +14,12 @@ class OverviewVideo:
         self.writer = imageio_ffmpeg.write_frames(str(path),(width,height),fps=1/(physics_dt*self.stride),
                         codec='libx264',pix_fmt_in='rgb24',pix_fmt_out='yuv420p',
                         quality=7,output_params=['-threads','2','-movflags','+faststart'])
-        self.writer.send(None)
+        self.async_encode = async_encode
+        if async_encode:
+            from ambench_harness.async_video import AsyncVideoWriter
+            self.writer = AsyncVideoWriter(self.writer)
+        else:
+            self.writer.send(None)
 
     def capture(self,step,force=False):
         if step == self.last_step or (not force and step % self.stride):
@@ -31,6 +36,9 @@ class OverviewVideo:
 
     def close(self):
         self.writer.close()
+        if self.async_encode and (self.writer.frames != self.frames or
+                                  not self.path.is_file() or not self.path.stat().st_size):
+            raise RuntimeError(f"Incomplete recording: {self.path}")
 
 
 def copy_scene_perspective(stage, scene_path, destination):

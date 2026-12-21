@@ -408,11 +408,15 @@ class DroneMPC4DOF:
 
         return u_opt, x_opt, total_cost, tracking_cost
 
-    def run_optimization_with_tracking_gradient(self, x0):
-        """Run optimization and return total cost, tracking cost, and reference gradients."""
+    def run_optimization_with_tracking_gradient(self, x0, *, control_only=False):
+        """Solve once. Control-only reads omit costs, gradients and intermediate stages."""
         self.ocp_solver.set(0, "lbx", x0)
         self.ocp_solver.set(0, "ubx", x0)
         self.ocp_solver.solve()
+
+        if control_only:
+            # Same solve and warm start. The controller consumes only u[0] and x[N].
+            return self.ocp_solver.get(0, "u")[None], self.ocp_solver.get(self.N, "x")[None], None, None, None
 
         total_cost = self.ocp_solver.get_cost()
         u_opt = np.array([self.ocp_solver.get(i, "u") for i in range(self.N)])
@@ -648,13 +652,13 @@ class ArmMPCPlanner:
         )
 
     def optimize_with_tracking_gradient(
-        self, p, v, arm_angle, base_euler, base_ang_vel, ee_pos_refs, ee_quat_refs, u_prev
+        self, p, v, arm_angle, base_euler, base_ang_vel, ee_pos_refs, ee_quat_refs, u_prev, *, control_only=False
     ):
-        """Optimize and return forces, tracking gradient, and full state/control trajectories."""
+        """Return filtered commands, optionally omitting diagnostic trajectories and gradients."""
         self.x0 = np.concatenate([p, v, base_euler, base_ang_vel, arm_angle])
         self.mpc.set_reference_sequence(ee_pos_refs, ee_quat_refs, arm_angle, u_prev)
         u_opt, x_opt, total_cost, tracking_cost, tracking_gradient = self.mpc.run_optimization_with_tracking_gradient(
-            self.x0
+            self.x0, control_only=control_only
         )
 
         u_cmd = u_opt[0]
@@ -856,6 +860,7 @@ class WholeBodyMPCController(BaseController):
         self.ee_x_d_prev = self.x_d_prev
 
         self.u_prev = np.zeros((self.num_envs, 10), dtype=np.float64)
+        self.control_only = False
         self.tracking_gradient = np.zeros((self.N, 7), dtype=np.float64)
 
         self.reference_from_dp = False
@@ -947,7 +952,13 @@ class WholeBodyMPCController(BaseController):
         torque_out = torch.zeros((self.num_envs, 3), device=self.device)
         arm_cmd_out = torch.zeros((self.num_envs, 4), device=self.device)
 
-        ee_x_np = self.ee_x_d.cpu().numpy()
+        if self.control_only:
+            # One device-to-host synchronization for the entire solver input.
+            inputs = (base_pos, base_lin_vel, arm_q, base_euler, base_ang_vel, self.ee_x_d[:, :7])
+            packed = torch.cat(inputs, dim=1).cpu().numpy()
+            pos, vel, joints, euler, omega, ee_x_np = np.split(packed, [3, 6, 10, 13, 16], axis=1)
+        else:
+            ee_x_np = self.ee_x_d.cpu().numpy()
         ee_pos_np = ee_x_np[:, 0:3]
         ee_quat_np = ee_x_np[:, 3:7]
 
@@ -982,30 +993,36 @@ class WholeBodyMPCController(BaseController):
                 _,
                 _,
             ) = self.planners[e].optimize_with_tracking_gradient(
-                p=base_pos[e].cpu().numpy(),
-                v=base_lin_vel[e].cpu().numpy(),
-                arm_angle=arm_q[e].cpu().numpy(),
-                base_euler=base_euler[e].cpu().numpy(),
-                base_ang_vel=base_ang_vel[e].cpu().numpy(),
+                p=pos[e] if self.control_only else base_pos[e].cpu().numpy(),
+                v=vel[e] if self.control_only else base_lin_vel[e].cpu().numpy(),
+                arm_angle=joints[e] if self.control_only else arm_q[e].cpu().numpy(),
+                base_euler=euler[e] if self.control_only else base_euler[e].cpu().numpy(),
+                base_ang_vel=omega[e] if self.control_only else base_ang_vel[e].cpu().numpy(),
                 ee_pos_refs=ee_pos_refs,
                 ee_quat_refs=ee_quat_refs,
                 u_prev=self.u_prev[e],
+                control_only=self.control_only,
             )
             if self.posture is not None:
                 self.posture.applied(local)
             self.tracking_gradient = tracking_gradient
 
-            self.x_d[e, 0:3] = torch.tensor(p_opt, device=self.device)
-            base_roll_o, base_pitch_o, base_yaw_o = torch.tensor(base_euler_opt, device=self.device)
-            self.x_d[e, 3:7] = math_utils.quat_from_euler_xyz(base_roll_o, base_pitch_o, base_yaw_o)
-
             self.u_prev[e, 0:3] = force_cmd
             self.u_prev[e, 3:6] = torque_cmd
             self.u_prev[e, 6:10] = arm_angle_cmd
-
-            force_out[e] = torch.tensor(force_cmd, device=self.device)
-            torque_out[e] = torch.tensor(torque_cmd, device=self.device)
-            arm_cmd_out[e] = torch.tensor(arm_angle_cmd, device=self.device)
+            if self.control_only:
+                output = np.concatenate((p_opt, base_euler_opt, self.u_prev[e]))
+                position, angles, force, torque, arm = torch.as_tensor(
+                    output, device=self.device
+                ).split((3, 3, 3, 3, 4))
+            else:
+                position, angles, force, torque, arm = (
+                    torch.tensor(value, device=self.device)
+                    for value in (p_opt, base_euler_opt, force_cmd, torque_cmd, arm_angle_cmd)
+                )
+            self.x_d[e, 0:3] = position
+            self.x_d[e, 3:7] = math_utils.quat_from_euler_xyz(*angles)
+            force_out[e], torque_out[e], arm_cmd_out[e] = force, torque, arm
 
             # MPC wrench is world-frame; PID expects body frame.
             R_wb = math_utils.matrix_from_euler(base_euler[e].unsqueeze(0), "XYZ")[0].T

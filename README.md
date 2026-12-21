@@ -130,7 +130,11 @@ the supplied `--output-dir`.
 
 ## Paired first-grasp evaluation
 
+[Planar batch timing](docs/POLICY_EVALUATION.md#平面抓取批量计时) covers scene reuse with frozen references, native MPC rates and per-trial recording metrics. The default batch size is one.
+The [optional CPU parallelism test](docs/POLICY_EVALUATION.md#quad-panda-求解器并行测试) uses a private acados build. Standard runs keep the original solver.
+
 [Final grasp results](docs/GRASP_FINAL.md) cover seven backends and 280 single-attempt trials.
+The archived planar runs used a 0.10 N stop threshold. With `force_guarded` and `position_or_contact`, current runs use 2 N for GG-CNN and 8 N for GR-ConvNet v2. Check `contact_stop_n` in the run manifest before comparing results.
 Each method starts from a fresh reset with the same reference wrist RGB-D and target mask for each seed.
 The archived AMG row uses the original end-effector interface at `e4e99f3`.
 Current `gpd_amg` also supplies [whole-body MPC references](docs/GRASP_METHODS.md#整机参考与对照).

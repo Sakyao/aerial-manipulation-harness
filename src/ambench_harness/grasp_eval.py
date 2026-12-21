@@ -13,6 +13,7 @@ import random
 from shutil import copyfile
 import subprocess
 import sys
+from time import monotonic
 
 from . import airvla
 from .airvla_grasp import (
@@ -29,6 +30,8 @@ METHODS = GRASP_POSE_BACKENDS
 FINETUNED_METHODS = (FINETUNED, LEMON_FINETUNED)
 ZERO_SHOT_METHODS = (ZERO_SHOT, LEMON_ZERO_SHOT)
 ROOT = Path(__file__).resolve().parents[2]
+INCOMPLETE = {"reset_mismatch", "scene_not_settled", "startup_settling_failed", "simulation_stopped",
+              "pre_handoff_timeout", "scene_start_mismatch", "invalid_reference_already_detached"}
 
 
 def read_json(path):
@@ -178,25 +181,47 @@ def read_positions(positions, dimensions):
 
 
 def worker(path):
-    from .airvla_grasp import GraspTrial
-
     request = read_json(path)
-    if request["config"]["benchmark"] == "ambench":
+    if isinstance(request, list):
+        if not request:
+            raise ValueError("Empty trial batch")
+        request = [read_json(Path(item)) for item in request]
+        first = request[0]
+        if first["method"] not in PLANAR_BACKENDS or any(
+                item["method"] != first["method"] or item["config"] != first["config"]
+                or item["video"] != first["video"] for item in request):
+            raise ValueError("A batch must share one backend and simulation configuration")
+    else:
+        first = request
+    if first["config"]["benchmark"] == "ambench":
         from .ambench_grasp import worker as run_lemon
 
         return run_lemon(request)
-    trial = GraspTrial(request)
-    case = request["case"]
-    config = request["config"]
-    root = Path(config["air_vla"]["root"])
+    root = Path(first["config"]["air_vla"]["root"])
     for entry in (root / "scripts", root / "third_party/amg"):
         sys.path.insert(0, str(entry))
     cache = Path(os.environ.get("AIRVLA_GRASP_KIT_ROOT", Path.home() / ".cache/ambench-harness/grasp-kit"))
     cache.mkdir(parents=True, exist_ok=True)
     # Isaac Lab forwards portable Kit settings from argv, not SimulationApp extra_args.
     sys.argv[:] = [sys.argv[0], "--portable-root", str(cache)]
+    if isinstance(request, list):
+        from amg_airvla.runtime import KitBatch
+        with KitBatch() as kit:
+            for item in request:
+                code = air_worker(item, kit)
+                if code:
+                    return code
+        return 0
+    return air_worker(request)
+
+
+def air_worker(request, kit=None):
+    from .airvla_grasp import GraspTrial
     from run_amg import main as run_native
 
+    trial = GraspTrial(request)
+    case = request["case"]
+    config = request["config"]
     args = ["--robot", "airvla", "--scene", case["scene"], "--task-index", str(case["task_index"]),
             "--tasks-json", config["air_vla"]["task_file"], "--device", config["device"],
             "--duration", str(request["duration"] + trial.approach_budget_s), "--output", str(trial.output)]
@@ -206,7 +231,7 @@ def worker(path):
     if dump_interval > 0:
         faulthandler.dump_traceback_later(dump_interval, repeat=True)
     try:
-        return run_native(args, grasp_trial=trial)
+        return run_native(args, grasp_trial=trial, kit=kit)
     finally:
         if dump_interval > 0:
             faulthandler.cancel_dump_traceback_later()
@@ -243,7 +268,7 @@ def reuse_reference(source, output, case):
     return row
 
 
-def run_trial(output, reference, case, method, config, args):
+def prepare_trial(output, reference, case, method, config, args):
     output.mkdir()
     request = output / "request.json"
     trial_config = {**config, "methods": {"grasp_pose": method} if method in METHODS else {}}
@@ -252,16 +277,44 @@ def run_trial(output, reference, case, method, config, args):
                          "duration": args.duration,
                          "policy_url": args.finetuned_policy_url if method in FINETUNED_METHODS else args.policy_url,
                          **({"finetuned_checkpoint_id": args.finetuned_checkpoint_id} if method in FINETUNED_METHODS else {})})
-    error = None
-    code = None
-    with (output / "worker.log").open("w", encoding="utf-8") as log:
+    return request
+
+
+def wait_for_worker(process, timeout, paths):
+    """Restart the watchdog only when a trial writes its native result."""
+    if not paths:
+        return process.wait(timeout=timeout)
+    deadline = monotonic() + timeout
+    for path in paths:
+        result = path.parent / "result.json"
+        while not result.exists():
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            try:
+                return process.wait(timeout=min(1., remaining))
+            except subprocess.TimeoutExpired:
+                pass
+        deadline = monotonic() + timeout
+    return process.wait(timeout=timeout)
+
+
+def run_worker(request, timeout, paths=None):
+    logfile = request.with_suffix(".log") if paths else request.parent / "worker.log"
+    command = [sys.executable, "-m", "ambench_harness.grasp_eval", "--_worker", str(request)]
+    with logfile.open("w", encoding="utf-8") as log, subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT) as process:
         try:
-            result = subprocess.run([sys.executable, "-m", "ambench_harness.grasp_eval", "--_worker", str(request)],
-                                    stdout=log, stderr=subprocess.STDOUT, timeout=args.worker_timeout)
+            return wait_for_worker(process, timeout, paths), None
         except subprocess.TimeoutExpired:
-            error = "worker_timeout"
-        else:
-            code = result.returncode
+            process.kill()
+            return None, "worker_timeout"
+        except BaseException:
+            process.kill()
+            raise
+
+
+def collect_trial(output, case, method, code, error):
     if (output / "result.json").is_file():
         row = native_row(output, case, method, code)
     else:
@@ -273,15 +326,47 @@ def run_trial(output, reference, case, method, config, args):
     return row
 
 
+def run_trial(output, reference, case, method, config, args):
+    request = prepare_trial(output, reference, case, method, config, args)
+    return collect_trial(output, case, method, *run_worker(request, args.worker_timeout))
+
+
+def run_batches(output, cases, config, args):
+    """Reuse a process within each group, preserving per-case requests and results."""
+    method, = args.methods
+    references, trials = [], []
+    timings = []
+    for i in range(0, len(cases), args.batch_size):
+        group = cases[i:i+args.batch_size]
+        paths = []
+        for case in group:
+            directory = output / case["id"]
+            directory.mkdir()
+            reference = directory / "reference"
+            references.append(reuse_reference(args.references_from, reference, case))
+            paths.append(prepare_trial(directory / method, reference, case, method, config, args))
+        batch = output / f"batch-{i:04d}.json"
+        write_json(batch, [str(p) for p in paths])
+        started = monotonic()
+        code, error = run_worker(batch, args.worker_timeout, paths)
+        timings.append(dict(batch=batch.name, wall_s=monotonic() - started,
+                            cases=[case["id"] for case in group], returncode=code, error=error))
+        write_json(output / "batch-timings.json", timings)
+        for case, request in zip(group, paths):
+            trials.append(collect_trial(request.parent, case, method, code, error))
+        summarize(output, references, trials, args.methods, cases=cases, benchmark=config["benchmark"])
+        if error or any(row.get("infrastructure_error") or row["outcome"] in INCOMPLETE
+                        for row in trials[i:]):
+            return 1
+    return 0 if trials else 1
+
+
 def summarize(output, references, rows, methods, *, cases=None, benchmark="air-vla"):
     lemon = benchmark == "ambench"
     motion_key = "withdrawal_commanded" if lemon else "lift_commanded"
     distance_key = "max_withdrawal_m" if lemon else "max_lift_m"
     motion_label = "撤离" if lemon else "抬升"
-    incomplete = {"reset_mismatch", "scene_not_settled", "startup_settling_failed", "simulation_stopped",
-                  "pre_handoff_timeout", "scene_start_mismatch",
-                  "invalid_reference_already_detached"}
-    excluded = {row["case_id"] for row in rows if row["outcome"] in incomplete
+    excluded = {row["case_id"] for row in rows if row["outcome"] in INCOMPLETE
                 or row.get("infrastructure_error")}
     ready = {row["case_id"] for row in references if row["outcome"] == "reference_ready"}
     eligible = ready - excluded
@@ -408,6 +493,8 @@ def main(argv=None):
     parser.add_argument("--case-limit", type=int, help="Use the first N cases in specification order")
     parser.add_argument("--duration", type=float, default=18.)
     parser.add_argument("--worker-timeout", type=float, default=900.)
+    parser.add_argument("--batch-size", type=int, default=1,
+                        help="Trials per simulator process for one planar method with frozen references")
     parser.add_argument("--video", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--_worker", type=Path, help=argparse.SUPPRESS)
@@ -420,6 +507,9 @@ def main(argv=None):
     if args.references_only and args.references_from is not None:
         parser.error("--references-only captures fresh starts and cannot be combined with --references-from")
     chosen = set(args.methods)
+    if args.batch_size < 1 or (args.batch_size > 1 and (args.references_from is None or
+            len(chosen) != 1 or not chosen <= set(PLANAR_BACKENDS))):
+        parser.error("Use a positive batch size. Batching requires one planar method and --references-from")
     if not args.references_only:
         if chosen.intersection(ZERO_SHOT_METHODS) and not args.policy_url:
             parser.error("--policy-url is required for zero-shot evaluation")
@@ -482,6 +572,15 @@ def main(argv=None):
                 "duration_s": args.duration, "video": args.video, "platform": config["platform"],
                 "controller": "mpc", "success_protocol": "grasp_lift_hold_v1",
                 "motion_profile": "control_tick_quintic", "task_catalogue": task_hash}
+    if os.environ.get("ACADOS_SOURCE_DIR"):
+        acados = Path(os.environ["ACADOS_SOURCE_DIR"]).resolve()
+        threads = acados / "solver-threads"
+        if threads.is_file():
+            manifest["parallel_acados"] = {
+                "path": str(acados),
+                "compiled_threads": int(threads.read_text()),
+                "library_sha256": hashlib.sha256((acados / "lib/libacados.so").read_bytes()).hexdigest(),
+            }
     if not lemon and spec.get("scene_spawn") is not None:
         if not args.references_only and not chosen <= set(VLA_METHODS):
             parser.error("Scene-reset grasp evaluation uses the full-trajectory AIR-VLA policy")
@@ -532,7 +631,13 @@ def main(argv=None):
     if "grconvnet_v2" in chosen:
         manifest["grconvnet_v2_projection_depth"] = config["backends"]["grconvnet_v2"]["projection_depth"]
     manifest["grasp_execution"] = config["grasp_execution"]
+    if not args.references_only and config["grasp_execution"]["approach"] == "force_guarded":
+        from .tools.contact_guard import contact_thresholds
+        manifest["contact_stop_n"] = contact_thresholds(args.methods, config["grasp_execution"])
     manifest["references_only"] = args.references_only
+    if args.batch_size > 1:
+        manifest.update(batch_size=args.batch_size, grasp_mpc_hz=120 if lemon else 50,
+                        render_hz=120 if lemon else "on_demand")
     if chosen.intersection(VLA_METHODS) and any(case["target"] != "/World/meat_can" for case in cases):
         parser.error("Paired AIR-VLA policies currently support the meat-can task")
     for method in args.methods:
@@ -579,6 +684,8 @@ def main(argv=None):
                                 "gpd": {**config.get("backends", {}).get("gpd", {}), "trace": False}}}
         make_episode_registry(options, output, cases[0]["seed"])
     write_json(output / "manifest.json", manifest)
+    if args.batch_size > 1:
+        return run_batches(output, cases, config, args)
     references, trials = [], []
     complete = False
     for case in cases:

@@ -1,7 +1,9 @@
 """Single-environment PhysX task runner, separate from scene/policy/control modules."""
 import importlib
 import json
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 import numpy as np
 from .contract import ARM_JOINTS, FINGERS, action8, task_paths
@@ -73,7 +75,81 @@ def scene_config(root, args, report, task):
     return cfg
 
 
-def run(root, args, task, report, *, grasp_trial=None):
+def offset_pose(pose, original, requested):
+    """Rebase the first seeded rigid pose, never the preceding trial's final pose."""
+    from scipy.spatial.transform import Rotation
+    result = pose.copy()
+    dx, dy, yaw = np.subtract(requested, original)
+    result[0, :2] += (dx, dy)
+    delta = Rotation.from_euler("z", yaw, degrees=True)
+    result[0, 3:] = (delta * Rotation.from_quat(pose[0, 3:])).as_quat()
+    return result
+
+
+class BatchScene:
+    """Live post-warmup state of free props outside Isaac Lab's InteractiveScene."""
+
+    def __init__(self, sim, scene, stage, trial):
+        from .settling import dynamic_scene_views
+        self.sim, self.scene = sim, scene
+        self.target = trial.target
+        self.offset = tuple(trial.case["offset"])
+        self.bodies = {}
+        for path, body in dynamic_scene_views(stage, sim).items():
+            view = body.view
+            self.bodies[path] = (view, view.get_transforms().numpy().copy(),
+                                 view.get_velocities().numpy().copy())
+        if self.target not in self.bodies:
+            raise ValueError(f"Missing dynamic grasp target {self.target}")
+
+    def save_settled_background(self):
+        # Only the target and the robot vary across this paired seed series.
+        # Replaying first-step contacts on clutter can introduce new rocking.
+        # Take this snapshot once, before any grasp, never from a trial end.
+        for path, (view, _, _) in self.bodies.items():
+            if path != self.target:
+                self.bodies[path] = (view, view.get_transforms().numpy().copy(),
+                                      view.get_velocities().numpy().copy())
+
+    def restore(self, trial):
+        import warp as wp
+        device = self.scene["robot"].device
+        indices = wp.array([0], dtype=wp.uint32, device=device)
+        for path, (view, pose, velocity) in self.bodies.items():
+            if path == self.target:
+                pose = offset_pose(pose, self.offset, trial.case["offset"])
+            view.set_transforms(wp.array(pose, dtype=wp.float32, device=device), indices)
+            view.set_velocities(wp.array(velocity, dtype=wp.float32, device=device), indices)
+
+
+class KitBatch(ExitStack):
+    """Reuse one physics scene for compatible seeded planar grasp trials."""
+
+    def __init__(self):
+        super().__init__()
+        self.started = False
+        self.cached = None
+        self.key = None
+
+    def launch(self, cfg, launcher):
+        from isaaclab.app import launch_simulation
+        if not self.started:
+            self.enter_context(launch_simulation(cfg, launcher))
+            self.started = True
+            return
+        import gc
+        import omni.usd
+        from isaaclab.sim import SimulationContext
+        old = SimulationContext.instance()
+        old.stop()
+        old.clear_instance()
+        del old
+        gc.collect()
+        if omni.usd.get_context().new_stage() is False:
+            raise RuntimeError("Could not create a fresh stage for the next trial")
+
+
+def run(root, args, task, report, *, grasp_trial=None, kit=None):
     import torch
     from isaaclab.app import launch_simulation
     from isaaclab.sim import SimulationCfg, SimulationContext
@@ -89,7 +165,20 @@ def run(root, args, task, report, *, grasp_trial=None):
     sim_cfg = SimulationCfg(dt=physics_dt, device=args.device, physics=PhysxCfg(),
                             gravity=(0,0,-9.81), enable_scene_query_support=True,
                             use_fabric=True)
-    with launch_simulation(sim_cfg, launcher):
+    started = perf_counter()
+    cache_key = None
+    if (kit is not None and grasp_trial is not None and args.robot == "airvla"
+            and args.scene == "manipulation_room" and grasp_trial.target == "/World/meat_can"
+            and not grasp_trial.uses_training_views and not grasp_trial.scene_spawn
+            and not grasp_trial.approach and args.video_camera == "overview"):
+        cache_key = (root, args.scene, args.task_index, grasp_trial.target, args.device,
+                     args.cameras, args.video, bool(grasp_trial.guard))
+    reuse = cache_key is not None and kit.key == cache_key and kit.cached is not None
+    if kit is not None and not reuse:
+        kit.cached = None
+        kit.key = cache_key
+        kit.launch(sim_cfg, launcher)
+    with nullcontext() if kit is not None else launch_simulation(sim_cfg, launcher):
         from pxr import UsdGeom
         import omni.usd
         from isaaclab.scene import InteractiveScene
@@ -99,10 +188,11 @@ def run(root, args, task, report, *, grasp_trial=None):
         from .contact_expert import make_expert
         from amg.core.control.loop import MpcSolveError
         from scipy.spatial.transform import Rotation
-        sim = SimulationContext(sim_cfg)
+        sim = kit.cached.sim if reuse else SimulationContext(sim_cfg)
         stage = omni.usd.get_context().get_stage()
-        world = UsdGeom.Xform.Define(stage, '/World')
-        world.GetPrim().GetReferences().AddReference(str(root/'amg_generated'/f'{args.scene}.usda'), '/World')
+        if not reuse:
+            world = UsdGeom.Xform.Define(stage, '/World')
+            world.GetPrim().GetReferences().AddReference(str(root/'amg_generated'/f'{args.scene}.usda'), '/World')
         if grasp_trial is not None:
             task = grasp_trial.start_task(task, report)
         cfg = scene_config(root, args, report, task)
@@ -115,7 +205,8 @@ def run(root, args, task, report, *, grasp_trial=None):
                 for name, camera in training_cameras.items():
                     setattr(cfg, name, camera)
                 grasp_training_views = tuple(training_cameras)
-            grasp_trial.prepare(stage, cfg, task)
+            if not reuse:
+                grasp_trial.prepare(stage, cfg, task)
         video_camera_info=None
         if args.video and args.video_camera=='perspective':
             from .recording import copy_scene_perspective
@@ -130,9 +221,18 @@ def run(root, args, task, report, *, grasp_trial=None):
         if guard_trial or guard_policy:
             from ambench_harness.tools.contact_guard import install, forces
             install(cfg, cfg.robot, "quad_panda", decimation if guard_trial else decimation * max(1, round(.1 / control_dt)))
-        scene = InteractiveScene(cfg)
-        sim.reset()
+        if reuse:
+            scene = kit.cached.scene
+        else:
+            scene = InteractiveScene(cfg)
+            sim.reset()
         scene.reset()
+        if reuse:
+            kit.cached.restore(grasp_trial)
+        elif cache_key is not None:
+            kit.cached = BatchScene(sim, scene, stage, grasp_trial)
+        if kit is not None and grasp_trial is not None:
+            print(f"[batch] reused_physics={reuse} seed={grasp_trial.case['seed']}", flush=True)
         # Explicit one-time robot reset: the source USD has a +1 m authored base pose.
         # Spawning the articulation alone does not apply the desired root/joint state.
         robot = scene['robot']
@@ -147,6 +247,8 @@ def run(root, args, task, report, *, grasp_trial=None):
             robot.write_root_velocity_to_sim_index(root_velocity=torch.zeros((1,6),device=robot.device))
             robot.write_joint_state_to_sim_index(position=joints,velocity=torch.zeros_like(joints))
             robot.actuators.target_command.set_position_index(value=joints,env_ids=[0])
+            if reuse:
+                robot.actuators.target_command.set_effort_index(value=torch.zeros_like(joints),env_ids=[0])
             scene.write_data_to_sim()
             sim.forward()
             scene.update(physics_dt)
@@ -164,6 +266,7 @@ def run(root, args, task, report, *, grasp_trial=None):
             io = AmgRobotIO(scene['robot'], mount=args.arm_mount)
             pipeline = AmgControlPipeline(io, output, arm_preference=task.get('arm_init_deg') if args.scripted else None)
         initial_actual_base = io.getBasePose()[0].copy()
+        settling_started = perf_counter()
         from .settling import wait_until_settled
         try:
             startup = wait_until_settled(stage,sim,scene,pipeline,io,physics_dt,control_dt,output,gui=args.gui)
@@ -172,11 +275,14 @@ def run(root, args, task, report, *, grasp_trial=None):
             (output/'result.json').write_text(json.dumps(failure,indent=2))
             print(json.dumps(failure),flush=True)
             return 1
+        settled_at = perf_counter()
         if not startup['ready']:
             failure=dict(execution_reason='scene_not_settled',success=False,startup_settling=startup)
             (output/'result.json').write_text(json.dumps(failure,indent=2))
             print(json.dumps(failure),flush=True)
             return 1
+        if cache_key is not None and not reuse:
+            kit.cached.save_settled_background()
         if native and grasp_trial is not None and grasp_trial.restore_after_settling:
             restore_robot_start()
             pipeline = NativePipeline(io,output,config_path=getattr(args,'mpc_config',None))
@@ -239,7 +345,7 @@ def run(root, args, task, report, *, grasp_trial=None):
             if args.video_camera=='overview':
                 camera.set_world_poses_from_view((focus+[-2.5,-2.5,1.5]).reshape(1,3),focus.reshape(1,3))
             filename='perspective.mp4' if args.video_camera=='perspective' else 'overview.mp4'
-            video = OverviewVideo(camera,output/filename,physics_dt)
+            video = OverviewVideo(camera, output/filename, physics_dt, async_encode=grasp_trial is not None)
         policy_stride = decimation * max(1, round(.1 / control_dt))
         render_stride = max(1, round(.1 / physics_dt))
         hybrid_action_index = 0
@@ -376,9 +482,11 @@ def run(root, args, task, report, *, grasp_trial=None):
                 trace.write(json.dumps({'error':str(error),'time_s':steps*physics_dt})+'\n')
             finally:
                 if video:
-                    sim.render()
-                    video.capture(steps,force=True)
-                    video.close()
+                    try:
+                        sim.render()
+                        video.capture(steps,force=True)
+                    finally:
+                        video.close()
                 close = getattr(policy,'close',None)
                 if callable(close):close()
                 if grasp_trial is not None:
@@ -407,6 +515,10 @@ def run(root, args, task, report, *, grasp_trial=None):
                        control=pipeline.solver_name if native else 'AMG MPC with selected mount geometry + L1 + local PX4 allocator',
                        initial_base=cfg.robot.init_state.pos, initial_actual_base=initial_actual_base.tolist(),
                        hardware_calibration='Source quad geometry and explicit simulation presets; not measured calibration' if native else 'existing AMG placeholder rotor geometry; not measured calibration')
+        if kit is not None:
+            summary['batch_timing'] = dict(reused_physics=reuse, setup_s=settling_started-started,
+                                           settling_s=settled_at-settling_started,
+                                           execution_s=perf_counter()-settled_at)
         summary['physical_verification'] = judge.report()
         if grasp_trial is not None:
             summary['grasp_trial'] = grasp_trial.report(reason)
@@ -417,6 +529,8 @@ def run(root, args, task, report, *, grasp_trial=None):
             summary['video_camera_info'] = video_camera_info
             summary['video'] = video.path.name
             summary['video_frames'] = video.frames
+            if video.async_encode:
+                summary['video_timing'] = video.writer.metrics()
         (output/'result.json').write_text(json.dumps(summary,indent=2))
         print(json.dumps(summary,indent=2),flush=True)
         return 0 if reason not in ('mpc_failed','controller_failed','simulation_stopped') else 1

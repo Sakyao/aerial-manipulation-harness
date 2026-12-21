@@ -69,8 +69,7 @@ class GraspTrial:
         self.gate = ClosureGate()
         self.execution = request.get("config", {}).get("grasp_execution", {})
         from .tools.contact_guard import ContactGuard
-        planar = self.method in ("ggcnn", "grconvnet_v2") and self.execution.get("closure_check") == "position_or_contact"
-        self.guard = ContactGuard(planar=planar) if self.execution.get("approach") == "force_guarded" else None
+        self.guard = ContactGuard.for_execution(self.method, self.execution)
         self.force_samples = None
         self.initial = None
         self.outcome = None
@@ -456,7 +455,7 @@ class GraspTrial:
     def _arrival(self, step, t, reached):
         if (self.guard and self.guard.planar and getattr(step, "phase", None) == "dock"
                 and (reached or self.guard.frozen is not None)):
-            self.guard.finish_dock(t, self.method, self.diagnostics)
+            self.guard.finish_dock(t, self.diagnostics)
             return True, 0.
         return reached, step.hold_seconds
 

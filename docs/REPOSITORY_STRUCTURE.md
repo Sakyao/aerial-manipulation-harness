@@ -60,8 +60,10 @@ scripts/evaluate.sh
 
 | 位置 | 职责 |
 | --- | --- |
-| `src/ambench_harness/grasp_eval.py` | 生成计划、采集或复用参考帧、逐方法启动独立进程，输出 `manifest.json`、`results.json` 和 `report.md` |
+| `src/ambench_harness/grasp_eval.py` | 生成计划、采集或复用参考帧，默认每轮启动独立进程。单个平面方法可用 [批处理](POLICY_EVALUATION.md#平面抓取批量计时) 复用仿真器和场景 |
 | `ambench_grasp.py`、`airvla_grasp.py` | 柠檬准备与摘取判分、桌面初态与抬升判分，复用抓取回合的数据记录和执行接口 |
+| `video.py`、`benchmarks/air_vla/scripts/amg_airvla/recording.py`、`async_video.py` | 两个场景在仿真主线程渲染并读取图像。独立抓取评测将图像副本交给后台线程编码和写入视频 |
+| `scripts/build-parallel-acados.sh` | 构建[独立的多线程求解器](POLICY_EVALUATION.md#quad-panda-求解器并行测试)，默认评测仍使用原有库 |
 | `tools/backends/__init__.py` | 注册七个抓姿后端，其中 GPD 有论文版和 AMG 迁移版。Geometry 由 `grasp_geometry.py` 注册，`geometry_search.py` 搜索深入位置 |
 | `tools/backends/planar_crop.py`、`depth_grasp.py`、`grasp.py` | 平面裁剪与证据、反投影、公共候选校验与末端路点 |
 | `tools/gripper.py`、`execution.py`、`self_filter.py`、`backends/orientation.py`、`contact_guard.py` | 本体标定、参考点与闭爪判定、点云自滤、朝向检查与接触保护，具体开关由实验配置决定 |

@@ -145,7 +145,7 @@ python3 -c 'import json,sys; spec=json.load(open(sys.argv[1])); spec["seeds"]=[1
 
 ### 七个后端的完整评测计划
 
-下列 Bash 命令按最终执行设置分组，预览两个场景各 140 轮。每组复用相同参考初态。GG-CNN 和 GR-ConvNet v2 使用接触停靠，其他方法按位置抵近。GraspMolmo 使用同一观测上已保存的原始选择。运行时去掉 `--dry-run`，指定新目录。在线推理、依赖与回放限制见 [GraspMolmo](#graspmolmo) 和 [GPD](#两种-gpd-选择方式)。
+下列 Bash 命令按当前执行设置分组，预览两个场景各 140 轮。每组复用相同参考初态。GG-CNN 和 GR-ConvNet v2 使用[新版接触停靠](GRASP_METHODS.md#平面抓取的停靠与闭爪)，其他方法按位置抵近。GPD-AMG 使用整机软参考。复核历史成绩时请先查看[冻结版本说明](GRASP_FINAL.md)。GraspMolmo 使用同一观测上已保存的原始选择。运行时去掉 `--dry-run`，指定新目录。在线推理、依赖与回放限制见 [GraspMolmo](#graspmolmo) 和 [GPD](#两种-gpd-选择方式)。
 
 ```bash
 export GPD_OPENRAVE_ROOT=/home/datasets/sjs-grasp-selection-1216
@@ -175,7 +175,52 @@ done
 
 省略 `--methods` 时默认仅运行 `geometry gpd ggcnn`。首次采集初态可省略 `--references-from` 并使用 `--references-only`，不传回放目录。新观测需重新记录哈希并重新推理。
 
+### 平面抓取批量计时
+
+默认 `--batch-size 1` 每轮启动独立进程。试验性批处理只支持单个平面后端（`ggcnn` 或 `grconvnet_v2`）和已有的 `--references-from`。按场景分别运行。以下命令预览连续三个种子，正式运行时去掉 `--dry-run`，使用未占用的输出目录。
+
+```bash
+./scripts/evaluate-grasps.sh --config configs/ambench-lemon-grasp.json \
+  --cases configs/grasp-lemon-cases.json --methods grconvnet_v2 \
+  --references-from /home/datasets/sjs-grasp-final-200-mNx2Ws/refs/lemon \
+  --case-limit 3 --batch-size 3 --duration 18 --video \
+  --planar-reference contact_center --crop-mode target_center \
+  --approach force_guarded --closure-check position_or_contact \
+  --output-dir runs/lemon-planar-batch --dry-run
+```
+
+肉罐使用 `configs/air-vla.json`、`configs/grasp-meat-can-seeded.json` 和上述参考目录下的 `refs/meat-can`。去掉 `--case-limit` 可运行案例文件中的全部种子。每批首次运行都要启动 Isaac Sim 和创建物理场景。批内后续轮次按以下方式复用。
+
+- 肉罐在同一 Quad Panda 房间配置下保留场景，从抓取前的快照恢复背景物体，按当前种子相对首轮的偏移重新放置目标，重置机器人和控制器，再检查场景稳定性。配置不兼容时重建。
+- 柠檬先解除上一轮的挂接，在墙外暂放果实并推进两步，再按本轮种子重置和重新挂接。两种任务均核对初态，逐轮使用冻结观测、独立计分和保存录像。
+- 批量与单轮使用相同的 MPC 频率，柠檬为 120 Hz，肉罐为 50 Hz。柠檬批量评测按原频率求解，只读出首步控制和末步状态，省去训练所需的梯度与完整轨迹回读。柠檬随物理步渲染，肉罐按需渲染。
+- 抓取阶段录像由后台线程按顺序写入，队列满时主线程等待。每轮结束时等编码完成。原生 `result.json` 的 `video_timing` 记录帧数、入队等待和结束等待，不含相机渲染时间。`batch_timing.reused_physics` 表示是否复用。肉罐的 `setup_s`、`settling_s`、`execution_s` 分别统计场景准备、等待稳定、抓取执行等阶段。比较复用收益应按相同种子对照第二轮及以后，单列冷启动和整批耗时。
+
+每批的进程日志为 `batch-*.log`。批次结束后更新 `batch-timings.json`、`results.json` 和 `report.md`。计时覆盖工作进程启动至退出，不含排队。每个原生 `result.json` 写出后重新计算超时时间。缺少结果的回合列为基础设施异常，不自动重跑。出现初态不匹配或基础设施异常时，当前批次汇总后停止派发下一批。批处理仅用于独立对照，勿覆盖冻结成绩。
+
+### Quad Panda 求解器并行测试
+
+单次求解内部可由多个 CPU 线程分担计算。每次仍先读当前状态、再求解、再把本步指令交给物理引擎。肉罐的控制频率保持 50 Hz，物理频率保持 250 Hz。并行库仅用于单独的计时对照。FA-Hexa 使用不同的动力学模型和预测长度，需另测。
+
+在项目 Linux 环境中使用同版本 acados 源码、已初始化的子模块、可执行的 `bin/t_renderer`、CMake、GNU Make 和支持 OpenMP 的 GCC。构建目录必须尚不存在。示例只预览一轮，首次实际运行还要编译生成的模型。
+
+```bash
+dest="$HOME/.cache/ambench-harness/quad-openmp4"
+./scripts/build-parallel-acados.sh "$dest" 4
+ACADOS_SOURCE_DIR="$dest" ./scripts/evaluate-grasps.sh \
+  --config configs/air-vla.json --cases configs/grasp-meat-can-seeded.json \
+  --methods grconvnet_v2 --case-limit 1 --duration 18 --video \
+  --references-from /home/datasets/sjs-grasp-final-200-mNx2Ws/refs/meat-can \
+  --planar-reference contact_center --crop-mode target_center \
+  --approach force_guarded --closure-check position_or_contact --crop-artifacts \
+  --output-dir runs/quad-openmp4 --dry-run
+```
+
+脚本仅对带有 `solver-threads` 标记的构建校验库文件，并使用独立的 `airvla-cache` 和被动等待。清单中的 `parallel_acados` 记录构建线程数、库路径和哈希。去掉命令前的环境变量即可恢复默认库。另选输出目录，保持相同种子、录像和控制配置，比较每步的推力、力矩、求解状态、超出 20 ms 的比例及整轮时间。多个仿真同时启用线程池可能产生 CPU 竞争。离线求解计时不能代替物理仿真或真机控制延迟。
+
 ### 执行层开关
+
+使用 `force_guarded` 执行抓取时，两种评测入口都在启动前将各方法的停靠阈值（单位 N）写入 `manifest.json` 的 `contact_stop_n`。该值表示配置，实际触发情况查每轮的 `diagnostics.contact_guard`。比较耗时与成功率前请核对停靠规则、批大小和控制频率。
 
 配置中的 `grasp_execution` 与命令行选项对应，实际设置见 `manifest.json`。下表为统一报告采用的参数。单独指定平面方法时也要带上表中的参数，否则默认采用位置抵近。
 
@@ -187,7 +232,9 @@ done
 | `--closure-check` | `position_or_contact` | `legacy` |
 | `--orientation` 和 `--self-filter` | `legacy` | `legacy` |
 
-Geometry-Search 固定按最深可行位置选择。GR-ConvNet v2 使用表面深度。GPD 的 `hand_geometry` 固定为 `robot`。GraspGen 关闭官方可选的 `filter_collisions`。接触停靠的判据与保护见[平面抓取说明](GRASP_METHODS.md#平面抓取的停靠与闭爪)，可用[标定脚本](../scripts/calibrate-grasp-contact.py)核查。诊断选项见 `./scripts/evaluate-grasps.sh --help`。
+Geometry-Search 固定按最深可行位置选择。GR-ConvNet v2 使用表面深度。GPD 的 `hand_geometry` 固定为 `robot`。GraspGen 关闭官方可选的 `filter_collisions`。诊断选项见 `./scripts/evaluate-grasps.sh --help`。
+
+平面方法的命令行参数沿用冻结组。当前[接触停靠](GRASP_METHODS.md#平面抓取的停靠与闭爪)使用 GG-CNN 2 N、GR-ConvNet v2 8 N，额外受力中止改为仅记录。请核对每轮 `diagnostics.contact_guard.touch_n` 并单独归档。冻结表使用 0.10 N 旧逻辑，可在 `4c8f4d0` 核查。[探针脚本](../scripts/calibrate-grasp-contact.py)仅检查仿真接触响应，不能标定末端等效力。
 
 ### 抓取结果与核查
 

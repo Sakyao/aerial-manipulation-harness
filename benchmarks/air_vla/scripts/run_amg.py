@@ -11,7 +11,7 @@ sys.path.insert(0,str(ROOT/'third_party/amg'))
 from amg_airvla.contract import SCENES, load_tasks
 
 
-def main(argv=None, *, grasp_trial=None):
+def main(argv=None, *, grasp_trial=None, kit=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--robot',choices=('amg','airvla'),default='amg')
     p.add_argument('--scene',choices=(*SCENES,'all'),default='manipulation_room')
@@ -92,7 +92,7 @@ def main(argv=None, *, grasp_trial=None):
     if not report_path.exists():p.error('Run --prepare for this scene first')
     from amg_airvla.runtime import run
     return run(ROOT,args,tasks_by_scene[args.scene][args.task_index],json.loads(report_path.read_text()),
-               grasp_trial=grasp_trial)
+               grasp_trial=grasp_trial, kit=kit)
 
 
 if __name__=='__main__':

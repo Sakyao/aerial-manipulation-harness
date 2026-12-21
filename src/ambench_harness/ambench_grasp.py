@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import traceback
+from time import perf_counter
 from types import SimpleNamespace
 
 import numpy as np
@@ -147,45 +148,50 @@ class LemonTrial(GraspTrial):
 def worker(request):
     from isaaclab.app import AppLauncher
 
-    trial = LemonTrial(request)
-    trial.max_withdrawal = 0.
-    config = request["config"]
+    requests = request if isinstance(request, list) else [request]
+    config = requests[0]["config"]
     cache = Path.home() / ".cache/ambench-harness/grasp-kit"
     cache.mkdir(parents=True, exist_ok=True)
     sys.argv[:] = [sys.argv[0], "--portable-root", str(cache)]
     app = AppLauncher(headless=True, enable_cameras=True, physics="physx", device=config["device"],
                       visualizer=["none"], visualizer_explicit=True, multi_gpu=False).app
+    env = None
     try:
-        try:
-            result = evaluate(trial, app)
-        except Exception as error:
-            traceback.print_exc()
-            result = {"execution_reason": "runtime_failed", "error": f"{type(error).__name__}: {error}"}
-        result_file = trial.output / "result.json"
-        temporary = result_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(result, allow_nan=False) + "\n")
-        temporary.replace(result_file)
+        for index, item in enumerate(requests):
+            trial = LemonTrial(item)
+            trial.max_withdrawal = 0.
+            try:
+                started = perf_counter()
+                if env is None:
+                    env = make_environment(trial, batched=isinstance(request, list))
+                result = evaluate(trial, app, env, clear_previous=bool(index))
+                result["wall_s"] = perf_counter() - started
+            except Exception as error:
+                traceback.print_exc()
+                result = {"execution_reason": "runtime_failed", "error": f"{type(error).__name__}: {error}"}
+            result_file = trial.output / "result.json"
+            temporary = result_file.with_suffix(".tmp")
+            temporary.write_text(json.dumps(result, allow_nan=False) + "\n")
+            temporary.replace(result_file)
+            if "grasp_trial" not in result or trial.outcome == "reset_mismatch":
+                break
     finally:
-        app.close()
+        try:
+            if env is not None:
+                env.close()
+        finally:
+            app.close()
     return 0
 
 
-def evaluate(trial, app):
+def make_environment(trial, *, batched):
     import gymnasium as gym
-    import torch
     import ambench.tasks  # noqa: F401
     import isaaclab_tasks  # noqa: F401
-    from ambench.lab3_io import asset_data
     from isaaclab_tasks.utils import parse_env_cfg
-    from ambench_learn.data.action_semantics import resolve_current_absolute_action
     from ambench_learn.eval.common import configure_env_cfg
-    from ambench_learn.policies.vlm_tools.skills import GripperGeometry, motion_action, orientation_error
-
     from .ambench_runtime import prepare_scene_config
     from .tools.backends import GRASP_POSE_BACKENDS
-    from .tools.gripper import ambench_gripper
-    from .lab3_observation import read_robot, read_views, to_numpy
-    from .video import EpisodeVideo
 
     options = trial.request["config"]
     config = {**options, "video_cameras": options["video_cameras"]
@@ -201,22 +207,66 @@ def evaluate(trial, app):
         cfg.robot_profile = profile.replace(ee_camera=camera.replace(
             data_types=[*camera.data_types, SEGMENTATION], colorize_instance_id_segmentation=False))
     if trial.guard and trial.method in GRASP_POSE_BACKENDS:
-        from .tools.contact_guard import install, forces
+        from .tools.contact_guard import install
         install(cfg.scene, cfg.robot_profile.robot.asset, config["platform"], 1)
     if trial.method == "gpd_amg":
         from .tools.backends.gpd.reference import configure_hexa
         configure_hexa(cfg)
     os.chdir(trial.output)
     env = gym.make(env_id, cfg=cfg).unwrapped
+    # Only paired planar trials with frozen inputs opt in. Training uses gradients.
+    if batched and hasattr(env.controller, "control_only"):
+        env.controller.control_only = True
+    return env
+
+
+def clear_attachment(env):
+    """Separate fruit from the wall before PhysX recreates the breakable joint."""
+    import torch
+    from ambench.lab3_io import write_root_pose, write_root_velocity
+    from ambench_learn.data.action_semantics import resolve_current_absolute_action
+    from .lab3_observation import to_numpy
+
+    if not env.sim.stage.RemovePrim("/World/envs/env_0/lemon_wall_fixed_joint"):
+        raise RuntimeError("Could not remove prior lemon attachment")
+    # Temporary staging pose between episodes only. The task samples the next
+    # attachment in reset(). Teleporting without advancing physics is insufficient.
+    pose = torch.tensor([[1.40, -.22, .90, 1., 0., 0., 0.]], device=env.device, dtype=torch.float32)
+    write_root_pose(env.lemon_object, pose, env.all_env_ids)
+    write_root_velocity(env.lemon_object, torch.zeros((1, 6), device=env.device), env.all_env_ids)
+    action = torch.as_tensor(to_numpy(resolve_current_absolute_action(env)),
+                             device=env.device, dtype=torch.float32).reshape(1, 8)
+    for _ in range(2):
+        env.step(action)
+
+
+def evaluate(trial, app, env, *, clear_previous):
+    import torch
+    from ambench.lab3_io import asset_data
+    from ambench_learn.data.action_semantics import resolve_current_absolute_action
+    from ambench_learn.policies.vlm_tools.skills import GripperGeometry, motion_action, orientation_error
+    from .tools.backends import GRASP_POSE_BACKENDS
+    from .tools.contact_guard import forces
+    from .tools.gripper import ambench_gripper
+    from .lab3_observation import read_robot, read_views, to_numpy
+    from .video import EpisodeVideo
+
+    os.chdir(trial.output)
+    cfg = env.cfg
+    config = trial.request["config"]
+    seed = trial.case["seed"]
     video = None
     tick = 0
     try:
         dt = float(env.dt)
-        if config["video_cameras"]:
+        if trial.request["video"] and trial.method != "capture" and config["video_cameras"]:
             video = EpisodeVideo(trial.output / "videos",
                                  {name: env.scene.sensors[name] for name in config["video_cameras"]},
-                                 round(1 / dt))
+                                 round(1 / dt), async_encode=True)
+        if clear_previous:
+            clear_attachment(env)
         raw, _ = env.reset(seed=seed)
+        started = perf_counter()
         limits = to_numpy(env.robot_io.compute_gripper_targets(
             torch.tensor([-1., 1.], device=env.device)))
         spec = cfg.robot_profile.robot
@@ -255,6 +305,7 @@ def evaluate(trial, app):
             else:
                 settled = 0
 
+        ready = perf_counter()
         if detached:
             trial.outcome = "invalid_reference_already_detached"
         elif settled * dt < .20:
@@ -326,11 +377,12 @@ def evaluate(trial, app):
         record.update(max_withdrawal_m=trial.max_withdrawal, official_grasp_and_detach=detached,
                       withdrawal_commanded=record.pop("lift_commanded"))
         return {"grasp_trial": record, "simulation_seconds": tick * dt,
+                "batch_timing": {"reused_physics": clear_previous, "approach_s": ready - started,
+                                 "mpc_control_only": getattr(env.controller, "control_only", False),
+                                 "execution_s": perf_counter() - ready},
+                "video_timing": video.metrics() if video is not None else {},
                 "video": videos.get("base_camera"), "videos": videos}
     finally:
         if video is not None:
             video.close()
-        try:
-            trial.close()
-        finally:
-            env.close()
+        trial.close()
