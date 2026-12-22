@@ -308,8 +308,10 @@ def run(root, args, task, report, *, grasp_trial=None, kit=None):
         evaluator_module.omni = omni
         evaluator_module.R = Rotation
         evaluator_module.XFormPrim = lambda path: ToolView() if path == '/AMGTool' else XFormPrim(path)
-        initial = {p: {'pos':pose(p)[0], 'quat':pose(p)[1]} for p in task_paths(task)}
-        judge = TaskJudge(task, {p: (v['pos'], v['quat']) for p, v in initial.items()})
+        paths = task_paths(task)
+        poses = {path: pose(path) for path in paths}
+        initial = {path: {'pos': p, 'quat': q} for path, (p, q) in poses.items()}
+        judge = TaskJudge(task, poses)
         saver = SimpleNamespace(initial_states=initial)
         evaluator = evaluator_module.Evaluator(saver, '/AMGTool', task.get('safety_objects', []),
                          base_pose_reader=lambda: tuple(v[None] for v in io.getBasePose()))
@@ -386,35 +388,37 @@ def run(root, args, task, report, *, grasp_trial=None, kit=None):
                         command = action8(policy(sensor_observation(io, cameras, task['cmd'], t)))
                         hybrid_action_index += 1
                     if k % decimation == 0:
-                        ee, fk_quat, _ = io.getEEPose(toolOffset=io.kin.toolOffset)
+                        # No physics step between scoring, the decision and its trace.
+                        feedback, fingers = io.read_control_state()
+                        ee, fk_quat = feedback['tool_pos'], feedback['tool_quat_wxyz']
+                        jaw = feedback['gripper_finger_m']
                         measured_ee, measured_quat = io.measured_tool_pose()
                         tool_error = float(np.linalg.norm(ee-measured_ee))
                         angle_error = float(2*np.arccos(np.clip(abs(np.dot(fk_quat,measured_quat))/(np.linalg.norm(fk_quat)*np.linalg.norm(measured_quat)),0,1)))
                         max_tool_position_error_m = max(max_tool_position_error_m,tool_error)
                         max_tool_rotation_error_rad = max(max_tool_rotation_error_rad,angle_error)
                         # The same physical observer judges every controller.
-                        judged = judge.update(t, {p: pose(p) for p in judge.paths},
-                                              measured_ee, io.getGripperPosition())
+                        poses = {path: pose(path) for path in paths}
+                        judged = judge.update(t, poses, measured_ee, jaw)
                         if expert:
-                            command = (expert.advance(t,ee,io.getGripperPosition(),tool_quaternion=measured_quat)
-                                       if native and hasattr(expert,'reference') else expert.advance(t,ee,io.getGripperPosition()))
+                            command = (expert.advance(t,ee,jaw,tool_quaternion=measured_quat)
+                                       if native and hasattr(expert,'reference') else expert.advance(t,ee,jaw))
                         elif grasp_trial is not None:
-                            observation = (sensor_observation(io,cameras,task['cmd'],t)
+                            observation = (sensor_observation(io,cameras,task['cmd'],t,robot=feedback)
                                            if grasp_trial.needs_observation(t)
-                                           else {'time_s': t, 'robot': {'gripper_finger_m': io.getGripperPosition()}})
-                            from .robot_io import array as joint_array
-                            grasp_trial.finger_positions = joint_array(io.robot.data.joint_pos)[0, io.gripperJointIndices].copy()
+                                           else {'time_s': t, 'robot': {'gripper_finger_m': jaw}})
+                            grasp_trial.finger_positions = fingers
                             if guard_trial:
                                 grasp_trial.force_samples = forces(scene)
                             command = action8(grasp_trial.update(
-                                observation, cameras, pose, command, measured_ee, measured_quat))
+                                observation, cameras, lambda p: poses[p] if p in poses else pose(p),
+                                command, measured_ee, measured_quat))
                             if grasp_trial.done:
                                 reason = grasp_trial.outcome
                                 break
                         elif policy and not hybrid_policy and k % policy_stride == 0:
                             if guard_policy or execution.get("closure_check") == "measured_contact_region":
-                                from .robot_io import array as joint_array
-                                policy.finger_positions = joint_array(io.robot.data.joint_pos)[0, io.gripperJointIndices].copy()
+                                policy.finger_positions = fingers
                                 if guard_policy:
                                     policy.force_samples = forces(scene)
                             command = action8(policy(sensor_observation(io,cameras,task['cmd'],t)))
@@ -430,28 +434,29 @@ def run(root, args, task, report, *, grasp_trial=None, kit=None):
                         evaluator.update(task, pipeline.controller.lastGripper < .031)
                         if all(evaluator.subtasks_done) and legacy_scoring_first_step is None:
                             legacy_scoring_first_step = k
+                        linear_world, _, angular_body = io.getBaseVelocity()
                         row = dict(time_s=t, tool=ee.tolist(), measured_tool=measured_ee.tolist(),
                                    action_position_error_m=float(np.linalg.norm(command[:3]-measured_ee)),
                                    action_rotation_error_rad=float(2*np.arccos(np.clip(abs(np.dot(command[3:7],measured_quat)),0,1))),
-                                   tool_position_error_m=tool_error, tool_rotation_error_rad=angle_error, base=io.getBasePose()[0].tolist(),
-                                   base_quat_wxyz=io.getBasePose()[1].tolist(),
-                                   base_linear_velocity_world=io.getBaseVelocity()[0].tolist(),
-                                   base_angular_velocity_body=io.getBaseVelocity()[2].tolist(),
+                                   tool_position_error_m=tool_error, tool_rotation_error_rad=angle_error,
+                                   base=feedback['base_pos'].tolist(), base_quat_wxyz=feedback['base_quat_wxyz'].tolist(),
+                                   base_linear_velocity_world=linear_world.tolist(),
+                                   base_angular_velocity_body=angular_body.tolist(),
                                    tool_quat_wxyz=fk_quat.tolist(),
-                                   arm_joint_velocities=io.getArmJointVelocities().tolist(),
+                                   arm_joint_velocities=feedback['arm_joint_vel'].tolist(),
                                    action=command.tolist(), solver_status=final_mpc_status,
                                    motors=pipeline.platform.lastMotors.tolist(),
-                                   arm_joints=io.getArmJointPositions().tolist(),
+                                   arm_joints=feedback['arm_joint_pos'].tolist(),
                                    arm_targets=pipeline.controller.lastArmCmd.tolist(),
                                    arm_target_velocity=result['arm_target_velocity'].tolist(),
                                    arm_slew_limited=result['arm_slew_limited'].tolist(),
                                    base_force=pipeline.controller.lastForce.tolist(),
                                    base_torque=pipeline.controller.lastTorque.tolist(),
-                                   gripper_finger_m=io.getGripperPosition(),
+                                   gripper_finger_m=jaw,
                                    subtasks=list(judge.subtasks_done),
                                    legacy_subtasks=list(evaluator.subtasks_done),
-                                   objects={p:pose(p)[0].tolist() for p in task_paths(task)},
-                                   object_quaternions={p:pose(p)[1].tolist() for p in task_paths(task)})
+                                   objects={p: pos.tolist() for p, (pos, _) in poses.items()},
+                                   object_quaternions={p: quat.tolist() for p, (_, quat) in poses.items()})
                         if native:
                             row['mpc_status']=final_mpc_status
                             row['arm_mpc_targets']=result['arm_mpc_targets'].tolist()

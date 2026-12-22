@@ -3,7 +3,7 @@ import numpy as np
 from .contract import action8
 
 
-def sensor_observation(io, cameras, instruction, time_s):
+def sensor_observation(io, cameras, instruction, time_s, *, robot=None):
     from .robot_io import array
     output = {}
     for name, camera in cameras.items():
@@ -14,7 +14,8 @@ def sensor_observation(io, cameras, instruction, time_s):
                             position_m=array(data.pos_w)[0], optical_quat_wxyz=q[[3,0,1,2]])
         if 'distance_to_image_plane' in data.output:
             output[name]['depth_m'] = array(data.output['distance_to_image_plane'])[0].squeeze(-1)
-    return dict(instruction=instruction, time_s=float(time_s), robot=io.observation(), cameras=output)
+    return dict(instruction=instruction, time_s=float(time_s),
+                robot=io.observation() if robot is None else robot, cameras=output)
 
 
 class PlaceDiagnostic:

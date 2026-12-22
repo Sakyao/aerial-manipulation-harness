@@ -68,27 +68,27 @@ class LemonHarvesting(BaseEnv):
 
     def _get_success(self) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         """Return lemon-delivery success and subtask criteria."""
-        in_goal_region = self._is_lemon_in_container()
+        lemon_pos = asset_data(self.lemon_object, "root_pos_w")
+        in_goal_region = self._is_lemon_in_container(lemon_pos)
         gripper_width = asset_data(self.robot, "joint_pos")[:, self.gripper_joint_ids].sum(dim=1)
         gripper_open = gripper_width > self.cfg.gripper_open_threshold
         lemon_delivered_released = in_goal_region & gripper_open
         return lemon_delivered_released, {
-            "lemon_grasped_and_detached": self._update_lemon_grasped_and_detached(),
+            "lemon_grasped_and_detached": self._update_lemon_grasped_and_detached(lemon_pos, gripper_width),
             "lemon_delivered_released": lemon_delivered_released,
         }
 
-    def _is_lemon_in_container(self) -> torch.Tensor:
-        lemon_pos = asset_data(self.lemon_object, "root_pos_w")
+    def _is_lemon_in_container(self, lemon_pos: torch.Tensor) -> torch.Tensor:
         container_pos = asset_data(self.container, "root_pos_w")
         goal_region_min = container_pos + self._container_goal_region_min_offset
         goal_region_max = container_pos + self._container_goal_region_max_offset
         return ((lemon_pos >= goal_region_min) & (lemon_pos <= goal_region_max)).all(dim=1)
 
-    def _update_lemon_grasped_and_detached(self) -> torch.Tensor:
-        lemon_pos = asset_data(self.lemon_object, "root_pos_w")
+    def _update_lemon_grasped_and_detached(
+        self, lemon_pos: torch.Tensor, gripper_width: torch.Tensor
+    ) -> torch.Tensor:
         ee_state = asset_data(self.robot, "body_link_state_w")[:, self.ee_link_idx, :]
         gripper_tip_pos = self.robot_io.compute_tool_tip_pos_w(ee_state)
-        gripper_width = asset_data(self.robot, "joint_pos")[:, self.gripper_joint_ids].sum(dim=1)
 
         gripper_closed = gripper_width < self.cfg.gripper_closed_threshold
         lemon_near_gripper = torch.norm(lemon_pos - gripper_tip_pos, dim=-1) < self.cfg.grasp_distance_threshold
@@ -120,8 +120,10 @@ class LemonHarvesting(BaseEnv):
 
     def _get_observations(self) -> dict:
         """Compute per-environment policy observations."""
-        ee_state = asset_data(self.robot, "body_link_state_w")[:, self.ee_link_idx, :]
-        base_state = asset_data(self.robot, "body_link_state_w")[:, self.base_link_idx, :]
+        # Observation generation may follow a reset. Read fresh tensors here.
+        links = asset_data(self.robot, "body_link_state_w")
+        ee_state = links[:, self.ee_link_idx, :]
+        base_state = links[:, self.base_link_idx, :]
         lemon_pos = asset_data(self.lemon_object, "root_pos_w")
         container_pos = asset_data(self.container, "root_pos_w")
 
@@ -133,10 +135,11 @@ class LemonHarvesting(BaseEnv):
         base_quat = base_state[:, 3:7]
         base_lin_vel = base_state[:, 7:10]
         base_ang_vel = base_state[:, 10:13]
-        gripper_widths = asset_data(self.robot, "joint_pos")[:, self.gripper_joint_ids].sum(dim=1)
+        joints = asset_data(self.robot, "joint_pos")
+        gripper_widths = joints[:, self.gripper_joint_ids].sum(dim=1)
 
         if self.robot_io.has_arm:
-            arm_joint_pos = asset_data(self.robot, "joint_pos")[:, self.arm_joint_ids]
+            arm_joint_pos = joints[:, self.arm_joint_ids]
             arm_joint_vel = asset_data(self.robot, "joint_vel")[:, self.arm_joint_ids]
         else:
             arm_joint_pos = None

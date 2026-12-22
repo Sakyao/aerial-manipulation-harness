@@ -50,9 +50,16 @@ class AmgRobotIO(Uam):
         rotation = self.kin.quaternionToMatrix(quat)
         return state[:3] + rotation @ np.array([self.kin.toolOffset,0.,0.]), quat
 
-    def observation(self):
+    def read_control_state(self):
+        """Take one independent sample for the current decision and its trace."""
         pos, quat = self.getBasePose()
-        ee, eq, _ = self.getEEPose(toolOffset=self.kin.toolOffset)
-        return dict(base_pos=pos, base_quat_wxyz=quat, tool_pos=ee, tool_quat_wxyz=eq,
-                    arm_joint_pos=self.getArmJointPositions(), arm_joint_vel=self.getArmJointVelocities(),
-                    gripper_finger_m=self.getGripperPosition())
+        joints = self.getJointPositions()
+        arm, fingers = joints[self.armJointIndices], joints[self.gripperJointIndices]
+        ee, eq, _ = self.kin.forwardKinematics(pos, quat, arm, self.kin.toolOffset)
+        robot = dict(base_pos=pos, base_quat_wxyz=quat, tool_pos=ee, tool_quat_wxyz=eq,
+                     arm_joint_pos=arm, arm_joint_vel=self.getArmJointVelocities(),
+                     gripper_finger_m=float(np.mean(fingers)))
+        return robot, fingers
+
+    def observation(self):
+        return self.read_control_state()[0]
