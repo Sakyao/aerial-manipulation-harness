@@ -1,0 +1,204 @@
+"""Sensor-only X650 tabletop experiment. No expert masks, routes or placement points."""
+import argparse
+from collections import Counter
+import fcntl
+import hashlib
+from itertools import product
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from ambench_harness.x650 import tabletop_policy as skills, tabletop_trial as trial, tabletop_wire as wire
+from scripts import x650_benchmark as batch, x650_parallel as parallel
+
+MODULE = "scripts.x650_tabletop"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _load(path):
+    return json.loads(path.read_text())
+
+
+def _assert(test, reason):
+    if not test:
+        raise ValueError(reason)
+
+
+def _axes(modes, responses, conditions, jobs, seeds):
+    for selected, allowed in ((modes, skills.MODES), (responses, skills.RESPONSES),
+                              (conditions, trial.CONDITIONS), (jobs, trial.JOBS)):
+        _assert(selected and set(selected) <= set(allowed) and len(selected) == len(set(selected)), "Bad run axes")
+    _assert(seeds and len(seeds) == len(set(seeds)) and
+            all(type(s) is int and s >= 0 for s in seeds), "Bad seed list")
+    return [["-".join((mode, response, condition)), job, seed]
+            for seed, condition, mode, response, job in product(seeds, conditions, modes, responses, jobs)]
+
+
+def _sources():
+    folder = Path(trial.__file__).parent
+    paths = [folder/(s+".py") for s in (
+        "tabletop_policy", "tabletop_trial", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
+        "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight")]
+    return {f.name:digest(f) for f in [*paths, Path(__file__)]}
+
+
+def _files(folder):
+    return {p.name:digest(p) for p in sorted(folder.iterdir())
+            if p.is_file() and p.name != "exit.json"}
+
+
+def _command(mode, root, cell, kit):
+    return [sys.executable, "-uB", "-m", MODULE, mode, str(root), *map(str, cell), str(kit)]
+
+
+def _point(root, plan, rgb, instruction):
+    with (root/".grounding.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        index = plan["model_gpu"]
+        # A separate card, only for a pending image. No background model or GPU reservation.
+        limit = time.monotonic()+240
+        while True:
+            ram, pressure, free, cards = parallel.resources(root)
+            gpu, available = cards[index]
+            if available >= 19500 and ram >= 20 and free >= plan["min_disk_gib"]:
+                break
+            if time.monotonic() >= limit:
+                raise RuntimeError("No free GPU for the model. No substitute policy was used.")
+            time.sleep(4)
+        return wire.ground(rgb, instruction, plan["model"], gpu)
+
+
+def _worker(args):
+    root, cell = args.root, [args.arm, args.job, args.seed]
+    plan = _load(root/"plan.json")
+    _assert(cell in plan["cells"] and _sources() == plan["sources"], "Unexpected worker or source change")
+    out = parallel.folder(root, cell)
+    if args.cmd == "_flight":
+        return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
+                         lambda rgb, instruction:_point(root, plan, rgb, instruction), plan["video"])
+    with (args.kit/".x650-benchmark.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        receipt = digest(root/"plan.json")
+        child = subprocess.run(_command("_flight", root, cell, args.kit), pass_fds=(lock.fileno(),))
+        if out.is_dir():
+            batch._save(out/"exit.json", dict(returncode=child.returncode, plan_sha256=receipt, files=_files(out)))
+        return child.returncode
+
+
+def inspect(root, cell, track=None):
+    folder = parallel.folder(root, cell)
+    receipt = _load(folder/"exit.json")
+    _assert(type(receipt["returncode"]) is int and receipt["returncode"] == 0 and
+            receipt["plan_sha256"] == digest(root/"plan.json") and receipt["files"] == _files(folder)
+            and not (folder/"failure.txt").exists(), "Changed flight files or abnormal worker exit")
+    plan = _load(root/"plan.json")
+    arm, job, seed = cell
+    if arm.startswith("vlm-"):
+        meta = _load(folder/"grounding.json")
+        _assert(meta["config_sha256"] == plan["model_config_sha256"] and
+                meta["checkpoint"] == Path(plan["model"]).name and meta["dtype"] == "bfloat16",
+                "Different model checkpoint")
+    row = trial.verify(folder, arm.split("-"), job, seed, video=plan["video"])
+    return dict(json.loads(wire._json(row)), method=arm)
+
+
+def report(root):
+    plan = _load(root/"plan.json")
+    expected = _axes(*(plan[k] for k in ("modes", "responses", "conditions", "jobs", "seeds")))
+    _assert(expected == plan["cells"] and plan["sources"] == _sources()
+            and plan["protocol"] == trial.PROTOCOL, "Mismatched protocol or schedule")
+    rows = [inspect(root, c) for c in expected]
+    summary = {}
+    for arm in sorted(set(c[0] for c in expected)):
+        for job in plan["jobs"]:
+            group = [r for r in rows if r["job"] == job and r["method"] == arm]
+            summary[arm+"/"+job] = dict(
+                planned=len(group), completed=sum(r["success"] for r in group),
+                grasped=sum(r["stages"]["grasp"] is True for r in group),
+                replanned=sum(r["replans"] > 0 for r in group),
+                attempted=sum(r["manipulation_attempts"] for r in group),
+                reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
+                decisions=sum(r["model_calls"] for r in group))
+    return dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = cli.add_subparsers(dest="cmd", required=True)
+    for name in ("_launch", "_flight"):
+        worker = commands.add_parser(name)
+        worker.add_argument("root", type=Path)
+        worker.add_argument("arm")
+        worker.add_argument("job")
+        worker.add_argument("seed", type=int)
+        worker.add_argument("kit", type=Path)
+    commands.add_parser("verify").add_argument("--input", required=True, type=Path)
+    run = commands.add_parser("run")
+    run.add_argument("--output", required=True, type=Path)
+    run.add_argument("--jobs", choices=trial.JOBS, nargs="+", default=list(trial.JOBS))
+    run.add_argument("--seed", type=int, nargs="+", required=True)
+    run.add_argument("--modes", choices=skills.MODES, nargs="+", default=["depth"])
+    run.add_argument("--responses", choices=skills.RESPONSES, nargs="+", default=["feedback"])
+    run.add_argument("--conditions", choices=trial.CONDITIONS, nargs="+", default=["nominal"])
+    run.add_argument("--gpu", type=int, nargs="+", required=True)
+    run.add_argument("--min-disk-gib", type=float, default=8.)
+    run.add_argument("--per-gpu", type=int, default=2)
+    run.add_argument("--kit-roots", type=Path, nargs="+", required=True)
+    run.add_argument("--arc-solver", type=Path, required=True)
+    run.add_argument("--model", type=Path)
+    run.add_argument("--model-gpu", type=int)
+    run.add_argument("--video", action="store_true")
+    run.add_argument("--dry-run", action="store_true")
+    args = cli.parse_args(argv)
+    if args.cmd.startswith("_"):
+        return _worker(args)
+    if args.cmd == "verify":
+        fresh = report(args.input)
+        _assert(fresh == _load(args.input/"summary.json"), "Stored summary differs from replay")
+        print(json.dumps(fresh["summary"], indent=2))
+        return 0
+
+    cells = _axes(args.modes, args.responses, args.conditions, args.jobs, args.seed)
+    args.output = root = args.output.resolve()
+    args.kit_roots = [p.resolve() for p in args.kit_roots]
+    if (len(set(args.kit_roots)) != len(args.kit_roots) or len(set(args.gpu)) != len(args.gpu)
+            or min(args.gpu) < 0 or args.per_gpu < 1 or not 0 < args.min_disk_gib < float("inf")
+            or any(k.is_relative_to(root) or root.is_relative_to(k) for k in args.kit_roots)):
+        cli.error("Use distinct GPU IDs and independent Kit caches")
+    plan = dict(protocol=trial.PROTOCOL, cells=cells, jobs=args.jobs, seeds=args.seed,
+                modes=args.modes, responses=args.responses, conditions=args.conditions,
+                video=args.video, solver=str(args.arc_solver.resolve()),
+                min_disk_gib=args.min_disk_gib, sources=_sources())
+    if "vlm" in args.modes:
+        if (args.model is None or args.model_gpu is None or args.model_gpu in args.gpu
+                or args.model_gpu < 0):
+            cli.error("VLM requires a local checkpoint and a separate GPU")
+        plan.update(model=str(args.model.resolve()), model_gpu=args.model_gpu,
+                    model_config_sha256=digest(args.model/"config.json"))
+    if args.dry_run:
+        print(json.dumps(plan))
+        return 0
+    _assert(args.arc_solver.is_dir() and set(args.gpu) <= set(parallel.resources(root.parent)[3]),
+            "Unavailable solver or GPU")
+    root.mkdir(exist_ok=False)
+    batch._save(root/"plan.json", plan)
+    for folder in [*args.kit_roots, *(root/arm for arm in set(c[0] for c in cells))]:
+        folder.mkdir(exist_ok=True, parents=True)
+    status = parallel.schedule(args, cells, launch_command=lambda a,c,k:_command("_launch", root, c, k),
+                               inspect_result=inspect)
+    if status:
+        return status
+    verified = report(root)
+    batch._save(root/"summary.json", verified)
+    print(json.dumps(verified["summary"], indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

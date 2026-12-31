@@ -142,7 +142,7 @@ def test_original_verdict_independent_of_video_and_motion_evidence():
     verified = dict(success=True, stages={"grasp": True}, video="verified", audit_passed=True)
     result = dict(ticks=5040, video_frames=1008)
     motion = dict(hold_consistent=True, release_consistent=True, extraction_100mm=True,
-                  v5_gap_conflict=False)
+                  jaw_stop_conflict=False)
     assert audit._evidence(verified, result, motion)["successful_delivery_video"]
     for key in motion:
         flagged = audit._evidence(verified, result, dict(motion, **{key: not motion[key]}))

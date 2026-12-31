@@ -16,7 +16,7 @@ from .adapters.ambench_ee_policy import METHODS as LEMON_VLA_METHODS
 from .tools import ToolContext, ToolUnavailable, make_episode_registry
 from .tools.backends.grasp import quintic_blend
 from .tools.contracts import GraspStep, Observation, Step, TargetObservation
-from .tools.gripper import CalibratedGripper
+from .tools.gripper import CalibratedGripper, held_width
 
 CAMERA = "wrist"
 SEGMENTATION = "instance_id_segmentation_fast"
@@ -266,8 +266,7 @@ class GraspTrial:
     def _observe_hold(self, t, target, measured, width, rise):
         self.max_lift = max(self.max_lift, rise)
         relative = _rotation(measured[3:7]).inv().apply(target - measured[:3])
-        held = (rise >= LIFT_M and self.adapter.gripper.closed_width + .002 < width
-                < self.adapter.gripper.open_width - .002
+        held = (rise >= LIFT_M and held_width(self.adapter.gripper, width)
                 and np.linalg.norm(relative - self.adapter.gripper.tip_offset) < .10)
         if not held:
             self.hold_started = None

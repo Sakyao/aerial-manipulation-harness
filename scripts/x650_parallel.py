@@ -10,10 +10,10 @@ import subprocess
 import sys
 import time
 
-from ambench_harness.x650 import benchmark, benchmark_insert_probe
+from ambench_harness.x650 import benchmark, benchmark_insert_probe, benchmark_sequence
 from scripts import x650_benchmark as batch
 
-RUNNERS = {"full": benchmark, "insertion": benchmark_insert_probe}
+RUNNERS = {"full": benchmark, "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
 
 
 def resources(root):
@@ -146,7 +146,7 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous tasks or a separate insertion diagnostic")
+    cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous tasks, insertion or independent-order diagnostic")
     cli.add_argument("--gpu", type=int, nargs="+", required=True)
     cli.add_argument("--per-gpu", type=int, default=2)
     cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)
@@ -155,13 +155,15 @@ def main(argv=None):
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--jobs", choices=batch.JOBS, nargs="+", default=batch.JOBS)
     cli.add_argument("--seed", nargs="+", type=int, required=True)
-    cli.add_argument("--methods", choices=benchmark.VERSIONS, nargs="+", default=["geometry"])
+    cli.add_argument("--methods", choices=sorted({m for r in RUNNERS.values() for m in r.VERSIONS}), nargs="+", default=["geometry"])
     cli.add_argument("--resume", action="store_true")
     cli.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
     batch._validate(args.jobs, args.seed)
     if any(m not in RUNNERS[args.track].VERSIONS for m in args.methods):
         cli.error("Method unavailable on this track")
+    if args.track == "sequence" and not set(args.jobs) <= set(benchmark_sequence.JOBS):
+        cli.error("Sequence diagnostic requires independent orders")
     if args.track == "insertion" and not set(args.jobs) <= set(benchmark_insert_probe.JOBS):
         cli.error("Use only insertion orders for the separate diagnostic")
     args.output = root = args.output.resolve()

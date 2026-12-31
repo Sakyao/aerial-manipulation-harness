@@ -3,6 +3,7 @@
 import numpy as np
 
 from ..tools.contracts import Step
+from ..tools.gripper import JAW_STOP_MARGIN_M, held_width
 from . import HZ
 from .stages import Prefix, STAGES, START_PHASE, arrays, compare, digest
 from .trial import StationTrial
@@ -79,14 +80,15 @@ class PlacementJudge:
     def observe(self, phase, t, point, tool, width, hand):
         tip = tool[:3] + missions.rotation(tool[3:7]).apply(hand.tip_offset)
         inside, supported, clear = self.conditions(point, tip)
-        opened = width >= hand.open_width - .005
+        # A stationary wide grasp must not become an open hand at a phase boundary.
+        opened = width >= hand.open_width - JAW_STOP_MARGIN_M
         if phase in ("carry", "lower") and self.stages["grasp"]:
             relative = missions.rotation(tool[3:7]).inv().apply(point - tool[:3])
             if self.held_transform is None:
                 self.held_transform = relative
             self.lost |= bool(np.linalg.norm(relative-self.held_transform) > .05
                               or np.linalg.norm(relative-hand.tip_offset) > .10
-                              or width <= hand.closed_width + .002 or opened)
+                              or not held_width(hand, width))
         if phase in ("open", "retreat") and self.stages["transport"]:
             if self.stages["release"] is None:
                 self.stages["release"] = False
@@ -226,8 +228,7 @@ class TransferTrial(StationTrial):
         if self.phase == "pick":
             if self.grasp_retries:
                 hand = self.adapter.gripper
-                if (self.measured_width <= hand.closed_width + .002
-                        or self.measured_width >= hand.open_width - .002):
+                if not held_width(hand, self.measured_width):
                     self.outcome = "empty_gripper"
                     return
             if self.selected[-1] == "grasp":

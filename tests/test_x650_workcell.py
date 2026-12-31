@@ -65,7 +65,7 @@ def sample():
     return case, report, a, phases
 
 
-def test_delivery_requires_all_v5_stages():
+def test_delivery_requires_all_stages():
     result = score(*sample())
     assert result["success"] and result["outcome"] == "delivery_success"
     assert result["stages"] == dict(grasp=True, transport=True, place=True, release=True, retreat=True)
@@ -198,3 +198,32 @@ def test_no_lift_is_reportable_in_audit():
     assert not report["grasp_consistent"] and not report["transport_consistent"]
     assert not report["windows"]["before_lift"]["observed"]
     json.dumps(report, allow_nan=False)
+
+
+@pytest.mark.parametrize("travel", [.057, .0571, .059, .05999])
+@pytest.mark.parametrize("fault,reason", [
+    ("none", "delivery_success"), ("slip", "dropped_in_transit"),
+    ("premature_open", "dropped_in_transit"), ("empty", "dropped_in_transit"),
+    ("never_opened", "not_released")])
+def test_wide_hold_requires_real_delivery_and_release(travel, fault, reason):
+    case, report, a, phases = sample()
+    a[:480, 15:] = travel/2
+    if fault == "slip":
+        a[301:, 3] -= .12
+    if fault == "empty":
+        a[301, 15:] = 0.
+    if fault == "premature_open":
+        a[301, 15:] = .031
+    if fault == "never_opened":
+        a[480:, 15:] = travel/2
+    result = score(case, report, a, phases)
+    assert result["success"] == (fault == "none")
+    assert result["outcome"] == reason
+
+
+@pytest.mark.parametrize("travel", [.002, .060, .062])
+def test_jaw_stop_cannot_be_scored_as_grip(travel):
+    case, report, a, phases = sample()
+    a[:480, 15:] = travel/2
+    result = score(case, report, a, phases)
+    assert not result["success"] and not result["stages"]["grasp"]

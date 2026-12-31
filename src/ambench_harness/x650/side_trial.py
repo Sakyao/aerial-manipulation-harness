@@ -134,7 +134,7 @@ class Recorder:
         return {k:np.asarray(v) for k,v in self.rows.items()}
 
 
-def run(plant, model, case, solver, out, video, selector="stable", fast_control=False):
+def run(plant, model, case, solver, out, video, selector="stable", fast_control=False, *, dispatch=None):
     from PIL import Image
     offset, arm = plan.posture(model)
     report = plant.report
@@ -153,6 +153,7 @@ def run(plant, model, case, solver, out, video, selector="stable", fast_control=
     if video:
         Image.fromarray(rgbd.overview_frame(plant.sim, plant.scene)).save(out / "overview.png")
     refusal = None
+    decisions = []
     try:
         for i, name in enumerate(plan.targets(case)):
             access = plan.access(case, report, i, last)
@@ -165,6 +166,15 @@ def run(plant, model, case, solver, out, video, selector="stable", fast_control=
             if refusal:
                 break
             if i+1 < len(plan.targets(case)):
+                if dispatch is not None:
+                    action = dispatch(rec.rows["cycle"], rec.rows["phase"], rec.rows["fingers"],
+                                      i, len(plan.targets(case))-i-1)
+                    decisions.append(action)
+                    if action["skill"] == "stop":
+                        break
+                    if action["skill"] != "next":
+                        raise ValueError("Expected a decision for the next independent order")
+                    continue
                 partial = side_score.score(case, report, rec.arrays(), at_boundary=True)
                 save_json(out / f"boundary_{i+1}.json", partial)
                 if not side_score.boundary_passed(case, partial):
@@ -173,7 +183,9 @@ def run(plant, model, case, solver, out, video, selector="stable", fast_control=
         rec.close()
         info = control.controller.save(out)
     data = rec.arrays()
-    score = side_score.score(case, report, data, refusal=refusal)
+    score = side_score.score(case, report, data, refusal=refusal, independent_orders=dispatch is not None)
+    if dispatch is not None:
+        save_json(out / "dispatch.json", decisions)
     return dict(score, job=case["job"], seed=case["seed"], platform="x650_tilt", engine="isaac_lab_physx",
                 task_version=case.get("version", missions.PROTOCOL), controller="arc_nmpc",
                 method=selector+"_side_expert", route_version=plan.VERSION, retries=0,

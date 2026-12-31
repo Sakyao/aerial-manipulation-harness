@@ -25,7 +25,7 @@ REASONS = {"incomplete":"未收齐", "upstream_failed":"未共同抓稳至交接
 FAILURES = {"no_grasp":"未得到抓姿", "extraction_not_held":"提取后未抓稳", "dropped_in_transit":"运输中失物",
             "transport_missed_zone":"未到达接收区", "not_released":"未释放", "placement_not_stable":"放稳失败",
             "disturbed_on_retreat":"撤离扰动物体", "outside_tray":"落在托盘外"}
-FLAGS = {"nmpc_failures":"求解器失败", "v5_gap_conflict":"夹爪开度触及失物阈值但轨迹仍共同运动",
+FLAGS = {"nmpc_failures":"求解器失败", "jaw_stop_conflict":"夹爪开度触及失物阈值但轨迹仍共同运动",
          "extraction_100mm":"未独立确认提取 100 mm", "audit_passed":"整段运动复查未通过",
          "hold_consistent":"未独立确认持物", "release_consistent":"未独立确认释放"}
 # Sign convention for the upstream, route and difference-in-differences comparisons.

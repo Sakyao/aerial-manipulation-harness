@@ -7,6 +7,8 @@ attachment or certify placement. The benchmark judge and its scores are unchange
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from ..tools.gripper import JAW_STOP_MARGIN_M
+
 from .delivery import HZ, PHASES
 from .model import X650Model
 from .search import calibrated_hand
@@ -31,8 +33,8 @@ def conflicts(verified, motion):
     success = verified["success"] is True
     if verified.get("nmpc", {}).get("failures"):
         flags.append("nmpc_failures")
-    if motion and motion.get("v5_gap_conflict"):
-        flags.append("v5_gap_conflict")
+    if motion and motion.get("jaw_stop_conflict"):
+        flags.append("jaw_stop_conflict")
     if success or verified.get("stages", {}).get("grasp") is True:
         if not motion or motion.get("extraction_100mm") is not True:
             flags.append("extraction_100mm")
@@ -89,12 +91,12 @@ def audit(states, flight, phases, *, anchor=(0., 0., 0.), axis=(0., 0., 1.)):
     command = 2 * b[:, 20] + residual
     pick = phase == "pick"
     transit = np.isin(phase, ["carry", "lower"])
-    v5_open = transit & (travel >= hand.open_width - .005)
+    at_open_limit = transit & (travel >= hand.open_width - JAW_STOP_MARGIN_M)
     events = {}
-    metrics = dict(v5_open_gap_mm=float(1000 * (opened - .005)),
-                   v5_open_ticks=int(v5_open.sum()))
+    metrics = dict(open_limit_gap_mm=float(1000 * (opened - JAW_STOP_MARGIN_M)),
+                   open_limit_ticks=int(at_open_limit.sum()))
     result = dict(status="not_attempted", hold_consistent=None, release_consistent=None,
-                  extraction_100mm=None, v5_gap_conflict=False, contact_verified=None,
+                  extraction_100mm=None, jaw_stop_conflict=False, contact_verified=None,
                   evidence="kinematics_only", events_s=events, measurements=metrics)
 
     def mark(name, tick):
@@ -190,7 +192,7 @@ def audit(states, flight, phases, *, anchor=(0., 0., 0.), axis=(0., 0., 1.)):
     elif not (phase == "open").any():
         result.update(status="incomplete", hold_consistent=None)
     else:
-        result.update(status="hold_consistent", hold_consistent=True, v5_gap_conflict=bool(v5_open.any()))
+        result.update(status="hold_consistent", hold_consistent=True, jaw_stop_conflict=bool(at_open_limit.any()))
         # Require actual jaw opening, then separation during withdrawal.
         # Width alone cannot prove release of a wide object.
         commanded = command >= opened - .001

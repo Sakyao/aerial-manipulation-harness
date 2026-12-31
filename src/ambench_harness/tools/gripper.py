@@ -9,6 +9,15 @@ from scipy.spatial.transform import Rotation
 
 from .contracts import GripperGeometry
 
+# Judge tolerance is on the sum of joint travel, independent of residual pad gap.
+# Grasp, transport and release must use the same mechanical end stops.
+JAW_STOP_MARGIN_M = .002
+
+
+def held_width(hand, travel):
+    return hand.closed_width + JAW_STOP_MARGIN_M < travel < hand.open_width - JAW_STOP_MARGIN_M
+
+
 CALIBRATED_METHODS = {"geometry", "ggcnn"}
 # The on-board arm controls the tool frame 65 mm ahead of panda_hand.
 # Shared tool axes are hand +Z, +Y and -X.

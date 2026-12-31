@@ -193,7 +193,7 @@ def orchard_batch(root, args):
             raise RuntimeError(f"A1-{seed} ended without a valid result")
 
 
-def main(argv=None, *, trial=None, station=None):
+def main(argv=None, *, trial=None, station=None, sensor_setup=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", choices=workcell.JOBS, default="I1")
     parser.add_argument("--seed", type=int, nargs="+", default=[101])
@@ -276,7 +276,7 @@ def main(argv=None, *, trial=None, station=None):
             if plant is None:
                 def setup(cfg, sim_utils):
                     report = workcell.add_scene(cfg, sim_utils, case, out, prepared=prepared)
-                    rgbd.configure(cfg, overview=video)
+                    (sensor_setup or rgbd.configure)(cfg, overview=video)
                     return report
 
                 plant = IsaacPlant(model, usd, DT, args.device, setup_scene=setup, start_pos=home,

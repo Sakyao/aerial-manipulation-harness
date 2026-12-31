@@ -6,7 +6,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650.model import WORK_ARM, X650Model
-from ambench_harness.x650.targets import base_for_pad_center, base_for_v5_goal, finger_travel
+from ambench_harness.x650.targets import base_for_pad_center, base_for_tool_goal, finger_travel
 
 
 @pytest.mark.parametrize("variant", ["quad", "tilt"])
@@ -42,13 +42,13 @@ def test_level_target_matches_collision_faces(variant, arm, yaw, gap):
 
 
 @pytest.mark.parametrize("jaw,travel", [(-1., 0.), (0., .0155), (1., .031)])
-def test_v5_tool_offset_and_quaternion_order(jaw, travel):
+def test_tool_offset_and_quaternion_order(jaw, travel):
     model = X650Model("tilt")
     yaw, arm = .9, [-.95, .15, -.1]
     rot = Rotation.from_euler("ZY", [yaw, -sum(arm)])
     goal = np.r_[.27, .41, 1.2, np.roll(rot.as_quat(), 1), jaw]
     offset = [.18, 0., 0.]
-    base, grip = base_for_v5_goal(model, goal, source_offset_m=offset, yaw=yaw, arm=arm)
+    base, grip = base_for_tool_goal(model, goal, source_offset_m=offset, yaw=yaw, arm=arm)
     assert grip == pytest.approx(travel)
     np.testing.assert_allclose(base, base_for_pad_center(
         model, goal[:3] + rot.apply(offset), yaw=yaw, arm=arm))
@@ -65,4 +65,4 @@ def test_reject_unreachable_or_invalid_commands():
             base_for_pad_center(model, [0., 0., 1.2], **kw)
     for quat, jaw in (([0., 1., 0., 0.], 1.), ([0., 0., 0., 0.], 1.), ([1., 0., 0., 0.], 1.1)):
         with pytest.raises(ValueError):
-            base_for_v5_goal(model, [0., 0., 1.2, *quat, jaw], source_offset_m=[0.] * 3, yaw=0.)
+            base_for_tool_goal(model, [0., 0., 1.2, *quat, jaw], source_offset_m=[0.] * 3, yaw=0.)

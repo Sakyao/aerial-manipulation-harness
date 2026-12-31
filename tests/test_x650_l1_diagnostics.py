@@ -33,9 +33,9 @@ def sample(job="A1"):
 def test_measures_center_in_moving_tcp_frame(job):
     result = metrics(*sample(job))
     np.testing.assert_allclose(result["initial_center_m"], [.2, -.1, .96])
-    assert result["lift"]["samples"] == 2 and not result["lift"]["v5_open_reached"]
-    assert result["phases"]["pick"]["v5_open_reached"]
-    assert result["phases"]["open"]["first_v5_open_s"] == pytest.approx(9/HZ)
+    assert result["lift"]["samples"] == 2 and not result["lift"]["open_limit_reached"]
+    assert result["phases"]["pick"]["open_limit_reached"]
+    assert result["phases"]["open"]["first_open_limit_s"] == pytest.approx(9/HZ)
     assert result["transport"]["max_relative_drift_mm"] == pytest.approx(0.)
     assert result["transport"]["max_relative_turn_rad"] == pytest.approx(0.)
     assert result["transport"]["min_lift_mm"] == pytest.approx(0.)
@@ -64,10 +64,8 @@ def test_open_thresholds_use_joint_travel_and_no_lift_is_nullable():
     a[:3, 15:] = [.028, .0295]
     result = metrics(case, report, a[:3], phases[:3])
     assert result["lift"] is result["transport"] is None
-    assert result["v5_open_gap_mm"] == pytest.approx(58.4)
-    assert result["v5_pick_upper_gap_mm"] == pytest.approx(61.4)
-    assert result["phases"]["pick"]["v5_open_reached"]
-    assert not result["phases"]["pick"]["v5_pick_upper_reached"]
+    assert result["open_limit_gap_mm"] == pytest.approx(61.4)
+    assert not result["phases"]["pick"]["open_limit_reached"]
     json.dumps(result, allow_nan=False)
     report["anchors"][case["target"]][0] = np.nan
     with pytest.raises(ValueError, match="anchor"):

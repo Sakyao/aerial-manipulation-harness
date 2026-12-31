@@ -11,6 +11,8 @@ from pathlib import Path
 import secrets
 
 import numpy as np
+
+from ..tools.gripper import JAW_STOP_MARGIN_M
 from scipy.spatial.transform import Rotation
 
 from ..airvla_grasp import HOLD_S, LIFT_M
@@ -49,7 +51,7 @@ def screen(states, flight, anchor, axis, *, grasp, eligible):
     audit = hold_audit.audit(a, b, ["pick"]*len(a), anchor=anchor, axis=axis)
     events = audit["events_s"]
     hand = calibrated_hand(X650Model("tilt"))
-    close = hand.closed_width+.002
+    close = hand.closed_width+JAW_STOP_MARGIN_M
     width = a[-WINDOW:, 15:].sum(axis=1)
     gap = width + hand.aperture(-1.) - hand.closed_width
     obj = Rotation.from_quat(a[:, 4:8])
@@ -65,7 +67,7 @@ def screen(states, flight, anchor, axis, *, grasp, eligible):
     displacement = np.linalg.norm(delta[-WINDOW:], axis=1).max()
     closed = events.get("close") is not None and np.all(2*b[-WINDOW-1:-1, 20] <= close)
     stable = (events.get("co_motion") is not None and drift <= .020 and turn <= .1
-              and np.all((width > close) & (width < hand.open_width-.002) & (distance < .10)))
+              and np.all((width > close) & (width < hand.open_width-JAW_STOP_MARGIN_M) & (distance < .10)))
     measurements = dict(max_lift_mm=float(1000*lift.max()), handoff_lift_mm=float(1000*lift[-1]),
                         gap_mm=float(1000*gap[-1]), drift_mm=float(1000*drift),
                         turn_rad=float(turn), max_displacement_mm=float(1000*displacement),

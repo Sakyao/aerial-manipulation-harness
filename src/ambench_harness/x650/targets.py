@@ -40,7 +40,7 @@ def base_for_pad_center(model, center_m, *, yaw, arm=WORK_ARM):
     return _vector(center_m, 3, "center_m") - _level_tcp(model, yaw, arm)[:, 3]
 
 
-def base_for_v5_goal(model, goal, *, source_offset_m, yaw, arm=WORK_ARM):
+def base_for_tool_goal(model, goal, *, source_offset_m, yaw, arm=WORK_ARM):
     """Return base_link XYZ and per-finger travel for [XYZ, wxyz, jaw] goals.
 
     source_offset_m is the chosen operation point in the source tool frame.

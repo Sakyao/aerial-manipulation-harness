@@ -74,9 +74,11 @@ def _validate(case, report, data):
         raise ValueError("Out-of-order cycles")
 
 
-def score(case, report, data, *, at_boundary=False, refusal=None):
+def score(case, report, data, *, at_boundary=False, refusal=None, independent_orders=False):
     _validate(case, report, data)
     job = case["job"]
+    if independent_orders and job != "A3":
+        raise ValueError("Independent orders require the continuous multi-pick judge")
     if job.startswith("I"):
         scored = high_score.evaluate(case, data["t"], data["tcp"], data["fingers"],
                             data.get("new_lamp"), data.get("old_lamp"))
@@ -91,6 +93,9 @@ def score(case, report, data, *, at_boundary=False, refusal=None):
     for index, name in enumerate(names):
         ids = np.flatnonzero(data["cycle"] == index)
         if not len(ids):
+            if independent_orders:
+                failure = failure or "decision_stopped"
+                break
             if at_boundary:
                 failure = "cycle_pending"
                 break
@@ -139,8 +144,10 @@ def score(case, report, data, *, at_boundary=False, refusal=None):
                 delivered = [item for item in delivered if item not in orchard["displaced_targets"]]
         cycles.append(trial)
         if not trial["success"]:
-            failure = trial["outcome"]
-            break
+            # Scoring may measure each later order. No missing delivery is erased.
+            failure = failure or trial["outcome"]
+            if not independent_orders:
+                break
     return dict(success=failure is None and len(delivered) == len(names),
                 outcome=failure or "delivery_success", access=pre, cycles=cycles,
                 required=len(names), delivered=delivered, grasps=sum(r["stages"]["grasp"] for r in cycles))

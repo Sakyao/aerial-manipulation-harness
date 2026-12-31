@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from ..tools.gripper import JAW_STOP_MARGIN_M
+
 from .model import X650Model
 from .search import calibrated_hand
 from .workcell import _observations
@@ -31,8 +33,7 @@ def metrics(case, report, trace, phases):
     travel = a[:, 15] + a[:, 16]
     residual = hand.aperture(-1.) - hand.closed_width
     gap = (travel + residual) * 1000
-    open_limit = hand.open_width - .005
-    pick_limit = hand.open_width - .002
+    open_limit = hand.open_width - JAW_STOP_MARGIN_M
 
     def describe(rows):
         if not len(rows):
@@ -45,13 +46,11 @@ def metrics(case, report, trace, phases):
                     max_relative_drift_mm=float(1000*drift.max()), max_relative_turn_rad=float(turn.max()),
                     min_lift_mm=float(1000*height[rows].min()), max_lift_mm=float(1000*height[rows].max()),
                     min_gap_mm=float(gap[rows].min()), max_gap_mm=float(gap[rows].max()),
-                    v5_open_reached=bool(len(opened)), first_v5_open_s=float(a[opened[0], 0]) if len(opened) else None,
-                    v5_pick_upper_reached=bool(np.any(travel[rows] >= pick_limit)))
+                    open_limit_reached=bool(len(opened)), first_open_limit_s=float(a[opened[0], 0]) if len(opened) else None)
 
     risen = np.flatnonzero((phase == "pick") & (height > .003))
     return dict(initial_center_m=center[0].tolist(), final_center_m=center[-1].tolist(),
-                v5_open_gap_mm=float(1000*(open_limit + residual)),
-                v5_pick_upper_gap_mm=float(1000*(pick_limit + residual)),
+                open_limit_gap_mm=float(1000*(open_limit + residual)),
                 phases={name: describe(np.flatnonzero(phase == name)) for name in dict.fromkeys(phases)},
                 lift=describe(np.arange(risen[0], np.count_nonzero(phase == "pick"))) if len(risen) else None,
                 transport=describe(np.flatnonzero(np.isin(phase, ["carry", "lower"]))))

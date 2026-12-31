@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from ..tools.gripper import JAW_STOP_MARGIN_M
 from ..unified import missions
 from . import cloud_execution, cloud_grasp, entry_bank, expert_view, grasp_safety
 from . import high_lamp, l1, scene_evidence as assets, shelf, side_plan, side_trial
@@ -89,7 +90,8 @@ def evidence(folder, job, seed, method, *, live=False):
 
 
 def _labels(method):
-    return dict(edition=VERSIONS[method], proposal_method=cloud_grasp.POLICIES[SELECTORS[method]],
+    return dict(edition=VERSIONS[method], transfer_jaw_margin_m=JAW_STOP_MARGIN_M,
+                proposal_method=cloud_grasp.POLICIES[SELECTORS[method]],
                 safety_rule=grasp_safety.RULE, pickup_motion=cloud_execution.MOTION)
 
 
@@ -126,7 +128,8 @@ def _worker(method, argv):
 
 def protocol(method="geometry"):
     labels = _labels(method)
-    return dict(version=VERSIONS[method], method=method, controller="arc_nmpc", solver_interface="native",
+    return dict(version=VERSIONS[method], method=method, transfer_jaw_margin_m=JAW_STOP_MARGIN_M,
+                controller="arc_nmpc", solver_interface="native",
                 fast_control=True, observation_policy=labels["proposal_method"], selector=SELECTORS[method],
                 route_version=side_plan.VERSION, station_jitter=list(LAMPS), retries=0, require_exit=True,
                 viewpoint_mode="single", safety_rule=grasp_safety.RULE, proposal_method=labels["proposal_method"],

@@ -127,7 +127,7 @@ def _physical(row, case, scene, result):
     evidence = dict(eligible=eligible, grasp=prefix["stages"]["grasp"], at_pick_end=snap,
                     hold_evidence=motion["status"], dropped=result["dropped_in_transit"],
                     conflicts=hold_audit.conflicts(verdict, motion), event_ticks=events,
-                    open_gap_ticks=motion["measurements"]["v5_open_ticks"],
+                    open_gap_ticks=motion["measurements"]["open_limit_ticks"],
                     placement=_placement(row["object"], case["destination"], events))
     row["events"] = {"transport_handoff":snap} if eligible else {}
     row["segments"] = stage_trace.segments(starts, events, TICKS)

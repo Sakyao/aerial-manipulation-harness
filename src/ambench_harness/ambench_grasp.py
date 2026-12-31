@@ -13,6 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .adapters.ambench_ee_policy import FINETUNED, METHODS as AMBENCH_EE_METHODS, make_ambench_ee_policy, run_grasp
+from .tools.gripper import held_width
 from .airvla_grasp import (
     HOLD_S, LEMON_VLA_PROMPT, MIN_DEPTH_PIXELS,
     SEGMENTATION, GraspTrial, instance_mask, matches_reset,
@@ -60,8 +61,8 @@ class LemonTrial(GraspTrial):
                                   self.initial["poses"][self.target][0] - float(target[0]))
         geometry = self.adapter.gripper
         relative = _rotation(measured.pose[3:7]).inv().apply(target - measured.pose[:3])
-        held = (detached and geometry.closed_width + .002 < measured.jaw_width <
-                geometry.open_width - .002 and np.linalg.norm(relative - geometry.tip_offset) < .10)
+        held = (detached and held_width(geometry, measured.jaw_width)
+                and np.linalg.norm(relative - geometry.tip_offset) < .10)
         if not held:
             self.hold_started = None
         else:

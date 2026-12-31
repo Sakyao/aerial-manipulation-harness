@@ -19,7 +19,7 @@ def wrist_intrinsics():
     return np.array([[f, 0., c], [0., f, c], [0., 0., 1.]])
 
 
-def configure(cfg, *, overview=False):
+def configure(cfg, *, overview=False, instance=True):
     """Add sensors to an InteractiveSceneCfg before constructing the scene."""
     from isaaclab.sensors import CameraCfg
     from isaaclab.sim import PinholeCameraCfg
@@ -28,7 +28,7 @@ def configure(cfg, *, overview=False):
     # until real wrist-camera intrinsics have been calibrated.
     cfg.wrist = CameraCfg(
         prim_path="/World/envs/env_0/WristRGBD", update_period=0., width=WRIST_SIZE, height=WRIST_SIZE,
-        data_types=["rgb", "distance_to_image_plane", SEGMENTATION],
+        data_types=["rgb", "distance_to_image_plane"] + ([SEGMENTATION] if instance else []),
         depth_clipping_behavior="zero", colorize_instance_id_segmentation=False,
         update_latest_camera_pose=True,
         spawn=PinholeCameraCfg(focal_length=FOCAL_MM, horizontal_aperture=APERTURE_MM,

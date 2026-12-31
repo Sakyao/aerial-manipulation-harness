@@ -24,3 +24,18 @@
 - 独立抓取、连续任务、局部替换、恢复试验、仅模型答题各自成表。无输入、未进入、主动拒绝、物理失败和基础设施故障分别报告。缺失或未复核的回合不能当作已完成矩阵。
 
 [批量运行](X650_PARALLEL.md) · [独立阶段](X650_GRASP_STAGE.md) · [指标定义](X650_BENCHMARK_METRICS.md)
+
+## 抓取和运输的共同判据
+
+在通用转运裁判里，开度使用两指关节行程之和。夹持时它必须严格处于闭合与完全张开两端各留 2 毫米的区间。X650 总行程为 62 毫米，上界为 60 毫米。真实指面间另有残余间隙，不能把指面间距与关节行程混用。空间相对位移、升起或抽出、连续持有时间、到达、释放、落稳、撤离和超时要求保持独立。工业插接使用单独的插深、方向和持物裁判。
+
+曾有转运的张开判据比抓取提前 3 毫米触发，宽物体在保持同样夹持状态时可能被记作丢失。当前输出包含 `transfer_jaw_margin_m`。跨判据的历史数据分别报告，原始结果原样保留。可用[转运核验](../scripts/x650_transfer_audit.py)对现有侧抓记录做离线对照。`cycle_pending` 只说明还有目标没执行。任何需要新动作的结论都要重新飞行验证。
+
+~~~bash
+python -B -m scripts.x650_transfer_audit --input "$OUT/results/geometry" \
+  --jobs A2 A3 --seed {1701..1710} --output "$REVIEW/transfer.tsv"
+python -B -m scripts.x650_insert_audit --baseline "$OUT/results" \
+  --diagnostic "$PROBE/results" --seed {1701..1710} --output "$REVIEW/insert.tsv"
+~~~
+
+插接对照会验证两边任务、场景、观测与抓取参考，复算抓取截面给出的横向修正量并比较释放前后几何值。离线人为改变抓点的敏感性列不计入物理回合。

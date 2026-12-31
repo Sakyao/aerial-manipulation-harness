@@ -162,7 +162,7 @@ def _continuous(data, model):
                 peak_tool_angle_deg=float(np.rad2deg(angle.max())))
 
 
-def check(out, *, video=False):
+def check(out, *, video=False, dispatch=None):
     out = Path(out)
     if (out/"failure.txt").exists():
         raise ValueError("Simulator setup or runtime error")
@@ -192,7 +192,25 @@ def check(out, *, video=False):
     for key, pose in settled["settled"].items():
         _timeline("first "+key, data[key][0], np.asarray(pose))
     observed, refusal = _verify_route(model, case, report, data, out, selector)
-    score = side_score.score(case, report, data, refusal=refusal)
+    if dispatch is not None:
+        if list(out.glob("boundary_*.json")):
+            raise ValueError("Unrequested judge at order boundary")
+        records = _raw(out/"dispatch.json")
+        expected = []
+        last = int(data["cycle"][-1])
+        for i in range(min(last+1, len(plan.targets(case))-1)):
+            if i == last and refusal:
+                break
+            action = dispatch(data["cycle"], data["phase"], data["fingers"],
+                              i, len(plan.targets(case))-i-1)
+            if (action["skill"] == "next") != (last > i):
+                raise ValueError("Missing or unrequested next order")
+            expected.append(action)
+        if json.dumps(records, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError("Decision trace differs from measured feedback")
+    elif (out/"dispatch.json").exists():
+        raise ValueError("Unexpected continuation protocol")
+    score = side_score.score(case, report, data, refusal=refusal, independent_orders=dispatch is not None)
     _match("result.json", result, dict(score, job=case["job"], seed=case["seed"], hz=HZ,
             platform="x650_tilt", engine="isaac_lab_physx", controller="arc_nmpc", retries=0, ticks=count,
             seconds=count/HZ, method=selector+"_side_expert", task_version=case.get("version", missions.PROTOCOL),

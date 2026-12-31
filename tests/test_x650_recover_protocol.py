@@ -69,7 +69,7 @@ def test_path_preserves_initial_commands_and_both_have_same_budget():
 
 
 @pytest.mark.parametrize("condition,agent", list(itertools.product(p.CONDITIONS, p.AGENTS)))
-def test_measured_handoff_and_final_v5_judge(condition, agent):
+def test_measured_handoff_and_final_delivery_judge(condition, agent):
     short = condition == "short"
     case, scene, raw = trace(short)
     history = raw["states"][:p.HANDOFF+1]

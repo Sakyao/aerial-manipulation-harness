@@ -26,7 +26,7 @@ def trace(gap_mm=60., extraction=.14):
     return a, b, np.asarray(PHASES)[phase]
 
 
-@pytest.mark.parametrize("gap,conflict", [(45., False), (58.3, False), (58.5, True), (60., True)])
+@pytest.mark.parametrize("gap,conflict", [(45., False), (58.3, False), (58.5, False), (60., False), (61.5, True)])
 def test_stable_transfer_and_real_opening(gap, conflict):
     a, b, phases = trace(gap)
     # Root is off-centre. Tool and object turn together across phase boundaries.
@@ -38,10 +38,10 @@ def test_stable_transfer_and_real_opening(gap, conflict):
     x = audit(a, b, phases, anchor=anchor)
     assert x["hold_consistent"] and x["release_consistent"] and x["extraction_100mm"]
     assert x["contact_verified"] is None and x["evidence"] == "kinematics_only"
-    assert x["v5_gap_conflict"] is conflict
+    assert x["jaw_stop_conflict"] is conflict
     m = x["measurements"]
-    assert m["v5_open_gap_mm"] == pytest.approx(58.4)
-    assert m["v5_open_ticks"] == (2 * HZ if conflict else 0)
+    assert m["open_limit_gap_mm"] == pytest.approx(61.4)
+    assert m["open_limit_ticks"] == (2 * HZ if conflict else 0)
     assert m["initial_gap_mm"] == pytest.approx(gap)
     assert m["max_relative_drift_mm"] < 1.e-8
     assert x["events_s"]["opened"] == 4.
@@ -71,7 +71,7 @@ def test_wide_gap_alone_never_excuses_anomaly(gap, fault):
     x = audit(a, b, phases)
     assert x["status"] == fault
     assert x["extraction_100mm"] and not x["hold_consistent"]
-    assert not x["v5_gap_conflict"] and x["release_consistent"] is None
+    assert not x["jaw_stop_conflict"] and x["release_consistent"] is None
     assert (x["events_s"]["fall"] is not None) == (fault == "drop_pattern")
 
 
@@ -178,7 +178,8 @@ def test_only_passed_milestones_are_checked_against_motion_evidence():
     success = dict(later_loss, success=True, stages={"grasp": True, "transport": True})
     assert set(conflicts(success, dropped)) == {"audit_passed", "hold_consistent", "release_consistent"}
     assert conflicts(dict(success, audit_passed=True), audit(*trace(45.))) == []
-    assert conflicts(later_loss, audit(*trace(60.))) == ["v5_gap_conflict"]
+    assert conflicts(later_loss, audit(*trace(60.))) == []
+    assert conflicts(later_loss, audit(*trace(61.5))) == ["jaw_stop_conflict"]
     assert conflicts(dict(failed, nmpc={"failures": 1}), None) == ["nmpc_failures"]
 
 

@@ -94,7 +94,7 @@ def test_missed_grasp_reset_mismatch_and_conflicts_keep_separate_counts(evidence
                   refusal="no_target_depth", placement={}, stages=dict(grasp=False))
     first["pairs"]["feedback"] = dict(matched=False,reason="no_common_transport_start")
     second.update(same_reset=False, matched=False, excluded="reset_mismatch")
-    third["cells"]["feedback-standard"].update(conflicts=["v5_gap_conflict"], open_gap_ticks=7)
+    third["cells"]["feedback-standard"].update(conflicts=["jaw_stop_conflict"], open_gap_ticks=7)
     result = report.build(evidence, partial=False)
     first_job = result["jobs"]["K1"]
     assert first_job["shared"]["count"] == 9 and first_job["matched"]["count"] == 8
