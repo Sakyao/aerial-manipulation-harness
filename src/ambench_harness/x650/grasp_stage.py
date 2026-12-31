@@ -20,7 +20,9 @@ from .mpc import LoadCompensation
 
 
 METHODS = dict(cloud_grasp.POLICIES, stable=cloud_strips.POLICY,
-               pointed="rgb_point_depth_component_then_strips")
+               pointed="rgb_point_depth_component_then_strips",
+               segmented="rgb_point_sam_max_score_then_strips")
+RGB_METHODS = ("pointed", "segmented")
 TOP = tuple(j for j in workcell.JOBS if j not in high.LAMPS)
 EXPERT_ROUTE = "mesh_clearance"
 SIDE_MARGIN_M = .004
@@ -176,14 +178,25 @@ def isolated_score(case, scene, data, index, refusal):
 def execute(model, method, packet, case, report, index, prefix_ticks, move, receipt, top_run, *,
             isolated=False, answer=None):
     """No stage metadata, actor poses, landmarks or outcomes enter the policy."""
-    if (answer is not None) != (method == "pointed"):
+    if (answer is not None) != (method in RGB_METHODS):
         raise ValueError("Expected exactly one independent RGB answer for the pointed method")
-    if method == "pointed":
+    if method in RGB_METHODS:
         camera = {k:np.array(packet[k], copy=True) for k in ("rgb","depth","K","camera_to_world")}
-        if (set(answer) != {"rgb_sha256", "raw"} or
+        fields = {"rgb_sha256", "raw"} | ({"segmentation"} if method=="segmented" else set())
+        if (set(answer) != fields or
                 sha256(camera["rgb"].tobytes()).hexdigest() != answer["rgb_sha256"]):
             raise ValueError("Mismatched RGB observation")
-        frame, receipt["perception"] = point_object.predict(camera, answer["raw"], 2*plan.OPEN)
+        if method == "pointed":
+            frame, receipt["perception"] = point_object.predict(camera, answer["raw"], 2*plan.OPEN)
+        else:
+            from . import click_segment
+            rgb = camera["rgb"]
+            status, pixel = point_object.parse(answer["raw"], *rgb.shape[1::-1])
+            mask = click_segment.region(rgb, pixel, answer["segmentation"])
+            frame = dict(camera, mask=mask)
+            receipt["perception"] = dict(status=status, pixel=pixel, raw=answer["raw"],
+                region_sha256=sha256(mask.tobytes()).hexdigest(), pixels=int(mask.sum()),
+                method=click_segment.PROTOCOL)
         method = "stable"
     else:
         frame = {k: np.array(packet[k], copy=True) for k in qa.SENSOR}
@@ -229,7 +242,7 @@ class Flight:
     """One fresh Kit process with no retry and no post-reset teleports."""
     def __init__(self, method=None, target=None, source=None, hashes=None, *, expert_route=EXPERT_ROUTE,
                  assignment=None, answer=None):
-        if (answer is not None) != (method == "pointed"):
+        if (answer is not None) != (method in RGB_METHODS):
             raise ValueError("Wrong prediction policy")
         self.answer = answer
         if expert_route not in (None, EXPERT_ROUTE):

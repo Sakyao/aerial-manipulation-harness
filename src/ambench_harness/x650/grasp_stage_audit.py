@@ -254,9 +254,14 @@ def inspect_flight(root, cell, plan_data):
 
 def answer_for(plan, cell, target):
     group, job, seed = cell
-    if not group.startswith("pointed-"):
+    method = group.split("-",1)[0]
+    if method not in stage.RGB_METHODS:
         return None
-    return plan["answers"][f"{job}-{seed}-{target}"]
+    key = f"{job}-{seed}-{target}"
+    answer = plan["answers"][key]
+    if method == "segmented":
+        return dict(answer,segmentation=plan["segments"][key])
+    return answer
 
 
 def assignment_for(plan_data, cell, target):

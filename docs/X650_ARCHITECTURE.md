@@ -28,8 +28,9 @@
 | [顶部复核](../src/ambench_harness/x650/check_l1.py)、[侧面复核](../src/ambench_harness/x650/check_side.py)和[工业判分](../src/ambench_harness/x650/high_score.py) | 用封存的状态、图层、观测和命令判断成功，重新生成候选和控制参考。复核可使用真值。 |
 | [恢复决策](../src/ambench_harness/x650/recovery_decision.py)与[通用策略](../src/ambench_harness/policy.py) | 决策层选择可执行技能与预算。通用策略、X650 的局部实验和专家辅助的九任务跑分各自独立。 |
 
-## 两条已接入的决策路径
+## 已接入的决策路径
 
+- [独立抓取](X650_GRASP_STAGE.md)在同一观测上隔离输入质量、指点、分割、姿态生成和抓稳。模型看不到专家的实例掩码。两种分割工具使用同一个预先封存的 RGB 点答复，图像中心基线不得替模型纠错。
 - [自主桌面](X650_TABLETOP.md)中，Harness 按预算调度模型和策略进程。模型用指令及腕部 RGB 定位目标与接收区。策略进程依据 RGB-D 执行几何关联、抵近、检查、重新规划或拾取交付。多余传感器字段会被拒绝。真实物体轨迹只交给裁判。
 - [连续目标](X650_SEQUENCE_DECISION.md)与[推门中断](X650_RECOVERY_DECISION.md)保留专家执行器，把有限的决策单独交给策略。两种试验中的机器人都不会因策略请求下一步而重置。此类实验不能报作自主全程。
 

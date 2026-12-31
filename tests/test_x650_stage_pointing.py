@@ -264,3 +264,123 @@ def test_gate_rejects_partial_or_non_disjoint_evidence(prepared):
     for dst in (root,root/"sub",out/"sub"):
         with pytest.raises(ValueError,match="fresh"):
             gate.main(["--input",str(root),"--grounding",str(out),"--output",str(dst)])
+
+
+def test_sam_single_click_no_scene_and_no_second_choice(monkeypatch):
+    from ambench_harness.x650 import click_segment as segment
+    image=scene()["rgb"]
+    alternatives=np.zeros((3,384,384),bool)
+    alternatives[0,160:170,90:95]=True
+    alternatives[1]=True
+    alternatives[2,192,192]=True
+
+    def model(rgb,pixel):
+        assert np.array_equal(rgb,image) and pixel==[192,192]
+        return alternatives,[.9,.1,.9]
+
+    def invoke(data,cmd,**kw):
+        dst=BytesIO()
+        segment.serve(BytesIO(data),dst,model)
+        return b"{}\n"+dst.getvalue()
+
+    monkeypatch.setattr(wire,"_invoke",invoke)
+    _,records=segment.batch([(image,[192,192])],"model","gpu")
+    reply=records[0]
+    assert reply["selected"]==0 and reply["pixels"]==50
+    assert np.array_equal(segment.region(image,[192,192],reply),alternatives[0])
+    # Selection is made once by the model, even if the chosen mask misses the click.
+    assert not segment.region(image,None,None).any()
+    for change in (dict(selected=2),dict(pixel=[191,192]),dict(mask=""),dict(pixels=5),
+                   dict(scores=[.01,.9,.1]),dict(ground_truth=1),dict(mask_sha256="wrong"),
+                   dict(scores=[0.,float("nan"),.3]),dict(inference_s=float("inf"))):
+        with pytest.raises(ValueError):
+            segment.region(image,[192,192],dict(reply,**change))
+    with pytest.raises(ValueError):
+        segment.region(image,None,reply)
+    with pytest.raises(ValueError):
+        segment.region(scene(3)["rgb"],[192,192],reply)
+    for extra,items in ((dict(pixel=[192,192],task="name"),dict(rgb=image)),
+                        (dict(pixel=[192,192]),dict(rgb=image,mask=alternatives[0]))):
+        raw=wire._pack(extra,items)
+        with pytest.raises(ValueError,match="request"):
+            segment.serve(BytesIO(len(raw).to_bytes(4,"big")+raw),BytesIO(),model)
+
+
+def test_sam_batch_and_stage_bind_every_mask(prepared,monkeypatch):
+    from ambench_harness.x650 import click_segment as segment
+    from scripts import x650_stage_masks as masks
+    root,plan,slots,out,args=prepared
+    model=root.parent/"segmenter"
+    model.mkdir()
+    for f in masks.FILES:
+        (model/f).write_bytes(f.encode())
+    (root/"report.json").write_text(json.dumps(dict(mode="prepare",ready=True,issues=[],slots=slots)))
+    files=root.parent/"masks"
+    monkeypatch.setattr(masks.parallel,"resources",lambda _p:(100,0,20,{3:("gpu",23000)}))
+
+    def predict(pairs,checkpoint,device):
+        assert checkpoint==model and device=="gpu" and len(pairs)==3
+        proposals=np.zeros((3,384,384),bool)
+        proposals[1,186:202,185:205]=True
+        return dict(torch="test",transformers="test",dtype="float32",gpu=device),[
+            segment.output(rgb,pixel,proposals,[.1,.8,.2],.02) for rgb,pixel in pairs]
+
+    monkeypatch.setattr(segment,"batch",predict)
+    points_file=out/"responses.json"
+    args=["--input",str(root),"--pointing",str(points_file),"--output",str(files)]
+    masks.main(["run",*args,"--model",str(model),"--model-gpu","3"])
+    masks.main(["verify",*args])
+    evidence=files/"predictions.json"
+    result=entry.run_plan(root,["segmented","pointed","midpoint"],"solver",
+                          pointing=points_file,segmentation=evidence)
+    item=audit.answer_for(result,("segmented-1","K1",16),1)
+    assert item["segmentation"]["pixels"]==320
+    assert audit.answer_for(result,("segmented-1","A3",17),1)["segmentation"] is None
+    assert "segmentation" not in audit.answer_for(result,("pointed-1","K1",16),1)
+    for methods,src,options in ((["pointed"],points_file,evidence),(["segmented"],None,evidence),
+                                (["segmented"],points_file,None),(["midpoint"],None,evidence)):
+        with pytest.raises(ValueError):
+            entry.run_plan(root,methods,"solver",pointing=src,segmentation=options)
+    seen=[]
+    def take(_model,sensor,_view,method):
+        assert set(sensor)=={"mask","rgb","depth","camera_to_world","K"} and method=="stable"
+        seen.append(sensor["mask"].sum())
+        return "measured",None,"refused"
+    monkeypatch.setattr(cloud_execution,"top",take)
+    for job,seed,tint in [("K1",16,1),("A3",17,2)]:
+        answer=audit.answer_for(result,("segmented-1",job,seed),1)
+        sensor=dict(scene(tint),view=np.zeros(3))
+        receipt={}
+        stage.execute(None,"segmented",sensor,{}, {},0,0,None,receipt,lambda _:None,answer=answer)
+        assert receipt["perception"]["method"]==segment.PROTOCOL
+    assert seen==[320,0]
+    changed=audit.read(evidence)
+    changed["rows"][0]["vlm"]["pixels"]+=1
+    evidence.write_text(json.dumps(changed))
+    with pytest.raises(ValueError):
+        masks.main(["verify",*args])
+    with pytest.raises(ValueError):
+        entry.run_plan(root,["segmented"],"solver",pointing=points_file,segmentation=evidence)
+
+
+def test_offline_sam_center_is_an_independent_arm(monkeypatch):
+    from ambench_harness.x650 import click_segment as segment
+    from scripts import x650_stage_gate as gate
+    rgb=scene()["rgb"]
+    alternatives=np.zeros((3,384,384),bool)
+    alternatives[1,182:202,182:202]=True
+    sha=sha256(rgb.tobytes()).hexdigest()
+    proposal=segment.output(rgb,[192,192],alternatives,[.01,.2,.1],.5)
+    point=dict(raw="NOT_VISIBLE",rgb_sha256=sha,segmentation=None)
+    frame=dict(scene(),view=np.zeros(3))
+    monkeypatch.setattr(cloud_execution,"top",lambda *a:("measured",None,"refused"))
+    def measured(name,answer):
+        return gate.choose(None,name,frame,{"job":"K1"},{},0,False,answer)
+    assert measured("segmented",point)["perception"]["pixels"]==0
+    center=measured("segmented_center",dict(point,segmentation=proposal))
+    assert center["perception"]["pixels"]==400
+    assert center["perception"]["pixel"]==[192,192] and point["raw"]=="NOT_VISIBLE"
+    with pytest.raises(ValueError):
+        measured("segmented",dict(point,segmentation=proposal))
+    with pytest.raises(ValueError):
+        measured("segmented_center",point)

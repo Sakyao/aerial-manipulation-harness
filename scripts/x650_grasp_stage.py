@@ -102,7 +102,7 @@ def _expected_preparation(plan):
                         calibration=bank.get("path"), replica=bank.get("replica", 0))
 
 
-def run_plan(root, methods, solver, *, pointing=None):
+def run_plan(root, methods, solver, *, pointing=None, segmentation=None):
     if (not methods or len(set(methods)) != len(methods)
             or any(method not in stage.METHODS for method in methods)):
         raise ValueError("Expected distinct registered methods")
@@ -118,8 +118,10 @@ def run_plan(root, methods, solver, *, pointing=None):
         j, s, i = row["job"], row["seed"], row["index"]
         hashes[f"{j}-{s}"][i-1] = row["sha256"]
         cells.extend([[f"{m}-{i}", j, s] for m in methods])
-    if (pointing is not None) != ("pointed" in methods):
-        raise ValueError("The pointed method requires frozen RGB responses only")
+    if (pointing is not None) != any(m in stage.RGB_METHODS for m in methods):
+        raise ValueError("Image-based methods require frozen RGB responses")
+    if (segmentation is not None) != ("segmented" in methods):
+        raise ValueError("The segmented method requires frozen segmentation outputs")
     if pointing is not None:
         from scripts import x650_stage_pointing as points
         scores = audit.read(pointing.with_name("pointing.json"))
@@ -127,6 +129,15 @@ def run_plan(root, methods, solver, *, pointing=None):
             raise ValueError("Unverified or changed model responses")
         source.update(pointing=str(pointing.resolve()), response_sha256=digest(pointing),
                       answers=points.validate(pointing, root, source, admitted["slots"]))
+    if segmentation is not None:
+        from scripts import x650_stage_masks as masks
+        summary = audit.read(segmentation.with_name("segments.json"))
+        if summary.get("predictions_sha256") != digest(segmentation):
+            raise ValueError("Changed prompt mask record")
+        bound = masks.validate(segmentation, root, source, admitted["slots"], pointing)
+        # Only predictions from the registered public point may go to this arm.
+        source.update(segmentation=str(segmentation.resolve()), predictions_sha256=digest(segmentation),
+                      segments={k:v["vlm"] for k,v in bound.items()})
     return dict(source, mode="run", solver=str(solver), methods=list(methods),
                 identities={m:stage.METHODS[m] for m in methods}, input=str(root),
                 source_plan_sha256=digest(root/"plan.json"), cells=cells, hashes=hashes)
@@ -183,7 +194,8 @@ def verify(root):
         _confirm_calibration(plan)
     elif plan["mode"] == "run":
         expected = run_plan(Path(plan["input"]), plan["methods"], plan["solver"],
-                            pointing=Path(plan["pointing"]) if plan.get("pointing") else None)
+                            pointing=Path(plan["pointing"]) if plan.get("pointing") else None,
+                            segmentation=Path(plan["segmentation"]) if plan.get("segmentation") else None)
     else:
         raise ValueError("Unknown stage protocol")
     if expected != plan:
@@ -252,7 +264,8 @@ def main(argv=None):
     collect.add_argument("--seed", nargs="+", type=int, required=True)
     run = sub.add_parser("run")
     run.add_argument("--input", type=Path, required=True)
-    run.add_argument("--pointing", type=Path, help="Verified precomputed RGB responses for pointed")
+    run.add_argument("--pointing", type=Path, help="Verified precomputed RGB responses")
+    run.add_argument("--segmentation", type=Path, help="Verified SAM predictions for segmented")
     run.add_argument("--methods", choices=stage.METHODS, nargs="+", required=True)
     for parser in (collect, run):
         parser.add_argument("--gpu", type=int, nargs="+", required=True)
@@ -298,7 +311,7 @@ def main(argv=None):
         source = args.input.resolve()
         if any(p.is_relative_to(source) or source.is_relative_to(p) for p in [root, *args.kit_roots]):
             cli.error("Keep input, output and Kit paths separate")
-        plan = run_plan(source, args.methods, solver, pointing=args.pointing)
+        plan = run_plan(source, args.methods, solver, pointing=args.pointing, segmentation=args.segmentation)
     if args.dry_run:
         print(json.dumps(plan, indent=2))
         return 0

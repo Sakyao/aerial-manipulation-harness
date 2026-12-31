@@ -16,6 +16,7 @@ from ambench_harness.x650.model import X650Model
 from scripts import x650_stage_pointing as points
 
 METHODS = ("stable","midpoint","pointed","center")
+RGB_MASKS = {"segmented":"vlm", "segmented_center":"center"}
 
 
 def require(condition, message):
@@ -24,28 +25,31 @@ def require(condition, message):
 
 
 def choose(model, method, frame, case, scene, index, independent, answer):
-    require(method in METHODS, "Unknown matched decision")
+    require((method in METHODS or method in RGB_MASKS), "Unknown matched decision")
     origin = case["job"]
     top = origin in stage.TOP
     receipt = {}
     if method == "center":
         answer = dict(rgb_sha256=answer["rgb_sha256"],raw="[500,500]")
         method = "pointed"
+    elif method == "segmented_center":
+        answer = dict(answer,raw="[500,500]")
+        method = "segmented"
     before = 0
     if not (independent or top):
         view = stage.plan.station(case,scene,index)
         before = sum(map(len,stage.observation_prefix(case,view)))
     stage.execute(model,method,frame,case,scene,index,before,lambda route:None,receipt,
                   (lambda grasp:None) if top else None, isolated=independent,
-                  answer=answer if method == "pointed" else None)
+                  answer=answer if method in stage.RGB_METHODS else None)
     require("refusal" in receipt or "decision" in receipt,"Missing decision")
     return receipt
 
 
 def row(method,result,slot,measured):
-    require(method in METHODS and ("refusal" in result or "decision" in result), "Missing decision")
+    require((method in METHODS or method in RGB_MASKS) and ("refusal" in result or "decision" in result), "Missing decision")
     require("refusal" not in result or bool(result["refusal"]), "Missing rejection reason")
-    expected = {"center":"center","pointed":"vlm"}.get(method)
+    expected = {"center":"center","pointed":"vlm",**RGB_MASKS}.get(method)
     region = measured[expected] if expected else None
     if region is not None:
         require(result["perception"]["region_sha256"]==region["region_sha256"] and
@@ -57,7 +61,7 @@ def row(method,result,slot,measured):
                 proposed="decision" in result, commanded=reason is None,reason=reason)
 
 
-def analyze(root,outputs):
+def analyze(root,outputs,segmentation=None):
     plan,report=(audit.read(root/f) for f in ("plan.json","report.json"))
     slots=report["slots"]
     require(len(plan["jobs"]) == len(set(plan["jobs"])) and len(plan["seeds"]) == len(set(plan["seeds"]))
@@ -70,6 +74,22 @@ def analyze(root,outputs):
     measurements=points.score(root,plan,slots,outputs)
     require(measurements==audit.read(outputs/"pointing.json"),"Non-reproducing offline scores")
     replies=points.validate(outputs/"responses.json",root,plan,slots)
+    methods=METHODS
+    extra={}
+    if segmentation is not None:
+        from scripts import x650_stage_masks as masks
+        path=segmentation/"predictions.json"
+        summary=masks.score(path,root,plan,slots,outputs/"responses.json")
+        require(summary==audit.read(segmentation/"segments.json"), "Changed segmentation scores")
+        segments=masks.validate(path,root,plan,slots,outputs/"responses.json")
+        extra["predictions_sha256"]=digest(path)
+        methods=tuple(RGB_MASKS)
+        for item,new in zip(measurements["rows"],summary["rows"],strict=True):
+            require(item["key"]==new["key"],"Mismatched predictions")
+            for arm in masks.ARMS:
+                require(item[arm]["pixel"]==new[arm]["pixel"] and item[arm]["hit"]==new[arm]["hit"],
+                        "Point or judge changed")
+                item[arm]=dict(new[arm],status=item[arm]["status"])
     model=X650Model("tilt")
     rows=[]
     for slot,measured in zip(slots,measurements["rows"],strict=True):
@@ -86,11 +106,14 @@ def analyze(root,outputs):
                 "Mismatched job or seed")
         independent=f"{slot['job']}-{slot['seed']}" in plan.get("wall_starts",{})
         with benchmark.scene(slot["job"],"geometry"):
-            for method in METHODS:
-                result=choose(model,method,frame,case,scene,slot["index"]-1,independent,replies[key])
+            for method in methods:
+                answer=replies[key]
+                if method in RGB_MASKS:
+                    answer=dict(answer,segmentation=segments[key][RGB_MASKS[method]])
+                result=choose(model,method,frame,case,scene,slot["index"]-1,independent,answer)
                 rows.append(row(method,result,slot,measured))
     totals=[]
-    for method in METHODS:
+    for method in methods:
         for job in [*plan["jobs"],"all"]:
             group=[r for r in rows if r["method"]==method and job in ("all",r["job"])]
             totals.append(dict(method=method,job=job,observed=len(group),
@@ -98,18 +121,21 @@ def analyze(root,outputs):
                                command_on_miss=sum(r["commanded"] and r["hit"] is False for r in group),
                                refusals=dict(Counter(r["reason"] for r in group if not r["commanded"]))))
     return dict(mode="offline_command_decisions",plan_sha256=digest(root/"plan.json"),
-                responses_sha256=measurements["response_sha256"],totals=totals,rows=rows)
+                responses_sha256=measurements["response_sha256"],totals=totals,rows=rows,**extra)
 
 
 def main(argv=None):
     cli=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     for name in ("input","grounding","output"):
         cli.add_argument("--"+name,type=Path,required=True)
+    cli.add_argument("--segmentation",type=Path,help="Evaluate only the two frozen SAM mask conditions")
     args=cli.parse_args(argv)
     root,ground,out=[p.resolve() for p in (args.input,args.grounding,args.output)]
     require(not out.exists() and all(not out.is_relative_to(p) for p in (root,ground)),
             "Expected a separate, fresh output")
-    result=analyze(root,ground)
+    alternative=args.segmentation.resolve() if args.segmentation else None
+    require(alternative is None or not out.is_relative_to(alternative),"Keep segmentation inputs separate")
+    result=analyze(root,ground,alternative)
     out.mkdir()
     (out/"decisions.json").write_text(json.dumps(result,allow_nan=False,indent=2)+"\n")
     with (out/"decisions.tsv").open("x",newline="") as fp:

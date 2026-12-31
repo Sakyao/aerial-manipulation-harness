@@ -94,3 +94,21 @@ python -B -m scripts.x650_stage_gate --input "$src" --grounding "$dst" --output 
 ~~~
 
 保存 `decisions.tsv` 与 `decisions.json`，并核对输入、标定、原答及输出区域的摘要。离线过程不调用仿真、夹持裁判或模型。不得将可发令数当作安全飞行数或抓稳数。
+
+## 相同点提示下的分割工具
+
+[单点分割](../src/ambench_harness/x650/click_segment.py)是独立的候选工具。使用配置齐全的本地 SAM ViT-H 权重。模型进程每次只接收一张原始腕部 RGB 和一个正点，按模型自身的质量分选取三候选中的最高者。分数相同就取最先返回的一个。指点不可见或格式错误时保持空掩码，禁止把图像中心当成后备答案。中心实验是单列的离线基线。按预测掩码的原始边界做与其他方法相同的几何选择和路径检查。
+
+~~~bash
+python -B -m scripts.x650_stage_masks run --input "$src" --pointing "$dst/responses.json" \
+  --model "$LOCAL_SAM" --model-gpu 3 --output "$ROOT/regions"
+python -B -m scripts.x650_stage_masks verify --input "$src" --pointing "$dst/responses.json" \
+  --output "$ROOT/regions"
+python -B -m scripts.x650_stage_gate --input "$src" --grounding "$dst" \
+  --segmentation "$ROOT/regions" --output "$ROOT/region-commands"
+python -B -m scripts.x650_grasp_stage run "${args[@]}" --input "$src" --methods segmented \
+  --pointing "$dst/responses.json" --segmentation "$ROOT/regions/predictions.json" --output "$ROOT/segmented"
+python -B -m scripts.x650_grasp_stage verify --input "$ROOT/segmented"
+~~~
+
+原始点提示先冻结。推理进程无深度、实例掩码、物体状态或场景标识。记录中有输入哈希、评分次序、选中的二值区域、权重文件摘要和调用时间。离线复核会比对图像、点提示与区域，并重新计算定位指标，不再次推理。物理入口会另行复查准备批次并重新执行运动，只允许读取该模型答复产生的分割。不同方法均按全体指定目标计算，不能在得知哪个方法成功后择优拼接。
