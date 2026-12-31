@@ -24,10 +24,10 @@ def archive(tmp_path, monkeypatch):
     monkeypatch.setattr(bench.assets, "LEMON_POINTS", sha256(np.rint(points*1e9).astype("<i8").tobytes()).hexdigest())
 
     monkeypatch.setattr(bench.shelf, "evidence", lambda *a: {"target": bench.shelf.TARGET})
-    def make(label, method="geometry", jobs=export.JOBS, seeds=report.DEFAULT_SEEDS):
+    def make(label, method="geometry", jobs=export.JOBS, seeds=report.DEFAULT_SEEDS, suite=bench):
         root = tmp_path/label
         root.mkdir()
-        with bench.audit_context(method) as batch:
+        with suite.audit_context(method) as batch:
             plan = dict(jobs=jobs, seeds=seeds, protocol=batch.PROTOCOL, video="all")
             dump(root/"manifest.json", plan)
             for job, seed in product(jobs, seeds):
@@ -163,3 +163,22 @@ def test_no_publication_on_broken_evidence_and_no_context_leak(tmp_path, archive
 def test_ten_unique_nonnegative_seeds_required(seeds):
     with pytest.raises(ValueError), report._grid(seeds):
         pytest.fail("Accepted invalid seed plan")
+
+
+def test_aligned_results_are_paired_and_do_not_mix_with_nominal(tmp_path, archive):
+    aligned = report.benchmark_assembly
+    primary = archive("observed", suite=aligned)
+    second = archive("center", "mask", suite=aligned)
+    out = tmp_path/"paired"
+    args = ["--primary",str(primary),"--baseline",str(second),"--output",str(out)]
+    with pytest.raises(SystemExit):
+        report.main(args)
+    assert not out.exists()
+    assert report.main(["--track","aligned",*args]) == 0
+    document = (out/"report.md").read_text()
+    assert "截面对位" in document and all(v in document for v in aligned.VERSIONS.values())
+    nominal = archive("nominal", "mask")
+    with pytest.raises(SystemExit):
+        report.main(["--track","aligned","--primary",str(primary),"--baseline",str(nominal),
+                     "--output",str(tmp_path/"invalid")])
+    assert export.batch.PROTOCOL["version"] == bench.VERSIONS["geometry"]

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ambench_harness.x650 import benchmark, benchmark_insert_probe as probe, cloud_grasp
+from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe as probe, cloud_grasp
 from ambench_harness.x650 import high_score, insertion
 from ambench_harness.x650.model import X650Model
 
@@ -62,9 +62,10 @@ def estimate(scene, grasp, axis, perturbation=0.):
     return None if shift is None else np.asarray(shift)*1000
 
 
-def audit(model, baseline, diagnostic, job, seed):
+def audit(model, baseline, diagnostic, job, seed, *, track="insertion"):
+    protocol = {"insertion":probe, "aligned":benchmark_assembly}[track]
     a, x = _flight(baseline, job, seed, benchmark.VERSIONS["geometry"])
-    b, y = _flight(diagnostic, job, seed, probe.VERSIONS["geometry"])
+    b, y = _flight(diagnostic, job, seed, protocol.VERSIONS["geometry"])
     case = _read(a/"case.json")
     _require(case == _read(b/"case.json") and _read(a/"scene.json") == _read(b/"scene.json")
              and x["edition_evidence"]["layer_sha256"] == y["edition_evidence"]["layer_sha256"]
@@ -119,13 +120,14 @@ def audit(model, baseline, diagnostic, job, seed):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--baseline", type=Path, required=True)
+    cli.add_argument("--track", choices=("insertion","aligned"), default="insertion")
     cli.add_argument("--diagnostic", type=Path, required=True)
     cli.add_argument("--seed", type=int, nargs="+", required=True)
     cli.add_argument("--output", type=Path, required=True)
     args = cli.parse_args(argv)
     _require(len(args.seed) == len(set(args.seed)), "Repeated seeds")
     model = X650Model("tilt")
-    rows = [audit(model, args.baseline, args.diagnostic, j, s) for j in probe.JOBS for s in args.seed]
+    rows = [audit(model, args.baseline, args.diagnostic, j, s, track=args.track) for j in probe.JOBS for s in args.seed]
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with args.output.open("x", encoding="utf-8", newline="") as stream:
         table = csv.DictWriter(stream, fieldnames=keys, delimiter="\t", lineterminator="\n")

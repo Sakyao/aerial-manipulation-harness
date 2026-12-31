@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import benchmark_insert_probe as pilot, benchmark as full
+from ambench_harness.x650 import benchmark_insert_probe as pilot, benchmark as full, benchmark_assembly as aligned
 from ambench_harness.x650 import cloud_execution, high_lamp, insertion, side_plan
 from scripts import x650_parallel
 
@@ -92,3 +92,81 @@ def test_diagnostic_does_not_leak_into_main_suite(tmp_path, capsys):
     assert len(json.loads(capsys.readouterr().out)["cells"]) == 2
     with pytest.raises(SystemExit):
         x650_parallel.main(cmd+["I1"])
+
+
+def test_shared_assembly_profile_has_two_methods_and_no_overlap(tmp_path, capsys):
+    assert set(full.VERSIONS.values()).isdisjoint(aligned.VERSIONS.values())
+    assert set(pilot.VERSIONS.values()).isdisjoint(aligned.VERSIONS.values())
+    original = cloud_execution.after_observation
+    for method in ("geometry","mask"):
+        standard = full.protocol(method)
+        with aligned.audit_context(method) as b:
+            assert b.PROTOCOL["insertion"] == insertion.METHOD
+            assert b.PROTOCOL["assembly_axis"] == "provided"
+            assert b.PROTOCOL["missing_section"] == "nominal_reference"
+            assert b.PROTOCOL["retries"] == 0 and not b.PROTOCOL["diagnostic"]
+            assert b.JOBS == full.JOBS
+            for key in standard.keys()-{"version"}:
+                assert b.PROTOCOL[key] == standard[key]
+        assert cloud_execution.after_observation is original and full.protocol(method) == standard
+    cmd = ["--track","aligned","--gpu","0","--kit-roots",str(tmp_path/"kit"),
+           "--arc-solver",str(tmp_path),"--seed","2101","--output",str(tmp_path/"run"),
+           "--dry-run","--methods","geometry","mask"]
+    assert x650_parallel.main(cmd) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["versions"] == aligned.VERSIONS and len(plan["cells"]) == 18
+    with pytest.raises(ValueError):
+        aligned.main(["mixed","run"])
+
+
+def test_offset_allowed_only_for_transverse_assembly():
+    order = high_lamp.make_case("I3", 2101)
+    assert side_plan.assembly_axis({},0) is None
+    assert side_plan.assembly_axis(order,0) is None
+    np.testing.assert_array_equal(side_plan.assembly_axis(order,1), [1.,0.,0.])
+    for i, offset in ((0,[0.,.001,0.]),(1,[.001,0.,0.]),(1,[np.inf,0.,0.]),(1,[0.])):
+        with pytest.raises(ValueError, match="transverse"):
+            side_plan.transfer(order, np.array(order["seat"]), np.array(order["supply"]),
+                               i, insertion_offset=offset)
+
+
+@pytest.mark.parametrize("method", ["stable","midpoint"])
+@pytest.mark.parametrize("fit", [True,False])
+def test_no_change_to_measurement_pick_or_removal(monkeypatch, method, fit):
+    case = high_lamp.make_case("I3", 2101)
+    seen = []
+    shift = np.array([0., -.0002, .0025]) if fit else None
+    def calculate(model, image, decision, axis):
+        assert model is None and image == {"sensor":True}
+        np.testing.assert_equal(axis, [1.,0.,0.])
+        seen.append(dict(decision))
+        return shift, dict(method=insertion.METHOD, fit=fit,
+                           tool_offset_m=shift.tolist() if fit else None)
+    monkeypatch.setattr(insertion, "observed_correction", calculate)
+
+    for index, source in enumerate(("seat","supply")):
+        point = np.array(case[source])
+        def pick(model, image, policy, view, direction):
+            assert method == policy and image == {"sensor":True}
+            return dict(center=point, yaw=0., width=.04, diagnostics={"approach_world":[0.,0.,-1.]}), None
+        monkeypatch.setattr(cloud_execution,"side",pick)
+        view = point+[0.,0.,.22]
+        routes, receipts = [], []
+        for use_alignment in (False,True):
+            log = {}
+            receipts.append(log)
+            _, refusal = cloud_execution.after_observation(
+                None, case, {}, index, method, routes.append, view, {"sensor":True}, log, 0, align=use_alignment)
+            assert refusal is None
+        assert len(seen) == index
+        base, tested = routes
+        assert "insertion" not in receipts[0]["decision"]["diagnostics"]
+        observed = receipts[1]["decision"]["diagnostics"]
+        assert ("insertion" in observed) == bool(index)
+        if not index or not fit:
+            np.testing.assert_array_equal(base.tcp, tested.tcp)
+        else:
+            assert observed["insertion"]["tool_offset_m"] == shift.tolist()
+            np.testing.assert_array_equal(base.tcp[base.phases=="pick"], tested.tcp[tested.phases=="pick"])
+            diff = tested.tcp[tested.segments=="insert"][-1] - base.tcp[base.segments=="insert"][-1]
+            np.testing.assert_allclose(diff,shift,atol=1.e-10)

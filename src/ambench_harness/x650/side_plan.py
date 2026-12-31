@@ -214,6 +214,13 @@ def withdrawal_direction(case, index):
     return axis
 
 
+def assembly_axis(case, index):
+    """Expert work order only. The tool receives the unit direction, never this record."""
+    if "socket" in case and targets(case)[index].endswith("/new_lamp"):
+        return np.asarray(case["axis"], dtype=float)
+    return None
+
+
 def side_view(view, reframe):
     """One continuous, pre-closure lateral observation at a measured yaw."""
     route = Route(view)
@@ -232,11 +239,19 @@ def side_view(view, reframe):
     return route.finish()
 
 
-def transfer(case, view, point, index=0, *, view_yaw=0., yaw=0., shelf_release=(.06, .055), pickup=None):
+def transfer(case, view, point, index=0, *, view_yaw=0., yaw=0., shelf_release=(.06, .055), pickup=None,
+             insertion_offset=None):
     """One grasp per target and one release, no resets or corrective attempts."""
     route = Route(view, yaw=view_yaw) if pickup is None else pickup
     job = case["job"]
     point = np.asarray(point, dtype=float)
+    if insertion_offset is not None:
+        axis = assembly_axis(case, index)
+        delta = np.asarray(insertion_offset, dtype=float)
+        if (axis is None or delta.shape != (3,) or not np.isfinite(delta).all()
+                or abs(delta @ axis) > 1.e-9):
+            raise ValueError("Expected a transverse correction for an assembly order")
+        return _lamp(route, case, point, index, insertion_offset=delta)
     if job.startswith("I"):
         return _lamp(route, case, point, index)
     x, y, z = case["destination"]
@@ -274,9 +289,9 @@ def transfer(case, view, point, index=0, *, view_yaw=0., yaw=0., shelf_release=(
     return plan
 
 
-def _lamp(route, case, point, index):
+def _lamp(route, case, point, index, *, insertion_offset=None):
     from . import high_lamp
-    return high_lamp.transfer(route, case, point, index)
+    return high_lamp.transfer(route, case, point, index, insertion_offset=insertion_offset)
 
 
 def _expert_side_pick(route, point, axis, shelf, view_yaw, yaw):

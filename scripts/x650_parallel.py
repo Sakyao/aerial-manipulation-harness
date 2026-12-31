@@ -10,10 +10,11 @@ import subprocess
 import sys
 import time
 
-from ambench_harness.x650 import benchmark, benchmark_insert_probe, benchmark_sequence
+from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence
 from scripts import x650_benchmark as batch
 
-RUNNERS = {"full": benchmark, "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
+RUNNERS = {"full": benchmark, "aligned": benchmark_assembly,
+           "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
 
 
 def resources(root):
@@ -146,7 +147,7 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous tasks, insertion or independent-order diagnostic")
+    cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous nominal/aligned tasks or a dedicated diagnostic")
     cli.add_argument("--gpu", type=int, nargs="+", required=True)
     cli.add_argument("--per-gpu", type=int, default=2)
     cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)

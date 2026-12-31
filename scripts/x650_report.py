@@ -15,7 +15,7 @@ if not __package__:
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
 from scripts import compare_x650_benchmark as paired, x650_difficulty as difficulty
-from ambench_harness.x650 import benchmark
+from ambench_harness.x650 import benchmark, benchmark_assembly
 
 export = paired.export
 _require = export._require
@@ -84,6 +84,11 @@ def _document(report):
     labels = [paired.LABEL[arm["protocol"]["observation_policy"]] for arm in arms]
     versions = "、".join(f"{label} `{arm['protocol']['version']}`" for label, arm in zip(labels, arms))
     seeds = "、".join(map(str, report["seeds"]))
+    revision = REVISION
+    if arms[0]["protocol"].get("insertion"):
+        revision += (" 本批采用截面对位工序。仅在工单要求插入时，使用单帧可见点云估计横向修正。"
+                     "工序提供配合轴和目标工位，截面证据不足时按原参考轨迹执行一次。"
+                     "各组共享此工序，结果单列。")
     if dual:
         header = "双方法配对复核"
         content = paired._text(report)
@@ -93,7 +98,7 @@ def _document(report):
         if labels[0] == paired.LABEL[paired.BASELINE]:
             content = content.replace("用于几何抓取", "用于生成掩码中点候选")
     lines = [f"# X650 九任务 {header}", "", f"复核协议为{versions}。每项采用相同的十个种子 {seeds}。",
-             "", REVISION, "", content.split("\n", 1)[1].strip(), "", "## 整回合损失分解", "",
+             "", revision, "", content.split("\n", 1)[1].strip(), "", "## 整回合损失分解", "",
              "每个种子在每项任务内只计一次。前四类损失和完整成功相加为十。"
              "未获首个有效判分包括未进入及入口无效。首抓通过后未抓齐也可能由前序交付失败造成。"
              "这些计数描述任务在哪一步中断，不能当作各阶段的独立成功概率。", "",
@@ -123,6 +128,7 @@ def write(report, output):
 def main(argv=None, *, edition=benchmark, default_seeds=DEFAULT_SEEDS):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      allow_abbrev=False)
+    parser.add_argument("--track", choices=("full", "aligned"), default="full")
     parser.add_argument("--primary", type=Path, nargs="+", required=True, action="extend")
     parser.add_argument("--baseline", type=Path, nargs="+", action="extend")
     parser.add_argument("--seed", type=int, nargs="+", action="extend", help=f"Ten distinct seeds, default {default_seeds[0]}–{default_seeds[-1]}")
@@ -130,6 +136,10 @@ def main(argv=None, *, edition=benchmark, default_seeds=DEFAULT_SEEDS):
     parser.add_argument("--map-root", type=Path, nargs=2, action="append", default=[], metavar=("OLD", "NEW"))
     parser.add_argument("--texture-proof", type=Path, help="Optional paired texture relocation proof")
     args = parser.parse_args(argv)
+    if args.track == "aligned":
+        if edition is not benchmark:
+            parser.error("Conflicting audit protocols")
+        edition = benchmark_assembly
     try:
         _require(not args.output.exists() and not args.output.is_symlink(), "Use a fresh output directory")
         _require(not args.texture_proof or args.baseline, "Texture proof requires a paired comparison")

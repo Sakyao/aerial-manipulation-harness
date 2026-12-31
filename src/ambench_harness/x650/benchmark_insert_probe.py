@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import sys
 from unittest.mock import patch
 
-from . import benchmark, cloud_execution, cloud_grasp, high_lamp, insertion, side_plan
+from . import benchmark, cloud_execution, high_lamp, insertion, side_plan
 
 MODULE = "ambench_harness.x650.benchmark_insert_probe"
 VERSIONS = {"geometry": "x650-round-section-diagnostic"}
@@ -25,14 +25,8 @@ def installed():
             nonlocal shift
             decision, refusal = select(robot, image, policy, start, direction)
             if decision is not None:
-                scene = cloud_grasp.measure(robot, cloud_grasp.Observation.capture(image))
-                fit = insertion.estimate(scene, decision)
-                # Only the assembly reference uses a correction. Old-part removal
-                # and every pickup retain their exact original commands.
-                shift = insertion.correction(fit, case["axis"])
-                decision["diagnostics"]["insertion"] = dict(
-                    method=insertion.METHOD, fit=fit,
-                    tool_offset_m=None if shift is None else shift.tolist())
+                shift, log = insertion.observed_correction(robot, image, decision, case["axis"])
+                decision["diagnostics"]["insertion"] = log
             return decision, refusal
 
         def transfer(route, order, pick, cycle):

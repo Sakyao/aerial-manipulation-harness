@@ -234,7 +234,7 @@ def transfer(route, case, point, index, *, insertion_offset=None):
         route.move("lower", "seat", goal+[0., 0., .002], .065, hold=.6)
     else:
         if insertion_offset is not None:
-            # Optional diagnostic changes only the commanded tool path.
+            # Optional alignment changes only the commanded tool path.
             # The receiver, collision shapes and scoring frame never move.
             goal = goal + insertion_offset
         route.move("carry", "above_cart", route.point+[0., 0., .23], .12)

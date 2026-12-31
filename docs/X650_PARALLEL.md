@@ -34,3 +34,27 @@ python -u -m scripts.x650_parallel "${opts[@]}" --track insertion \
 ~~~
 
 本组只改握持偏差估计到装配参考的传递。逐种子对照原始 I2、I3 的夹持、插入、松开与撤离。记录接收端先验、入口误差、最小深度与撤离后保持。禁止用这一组的成功覆盖主组失败。两组方法和协议由源证据强制区分。
+
+## 共享对位工序的九任务配对
+
+这组试验的自变量仍然是抓取方法。操作层只在执行同轴插入时提供方向。对位工具读取一次公开腕部点云、掩码、标定与所选抓姿，在指腹接触范围内拟合可见圆弧。拟合成立且轴线一致时，把估计的工具到截面中心的偏移投影到装配轴的垂直平面，再反向修正运送末段。拟合条件不成立时记录空偏移，按名义参考执行一次。不修改夹取动作、轴向深度、场景、装配公差或裁判。
+
+这里的目标工位与操作方向仍为专家条件。不能从一个圆柱工件的结果推断非圆截面、偏心连接器或未知插孔的对位能力。工具在[测量模块](../src/ambench_harness/x650/insertion.py)，工单转换在[专家规划模块](../src/ambench_harness/x650/side_plan.py)，[对位实验](../src/ambench_harness/x650/benchmark_assembly.py)与默认的名义工序分别记录协议。被测候选器和安全检查没有新增任何任务条件。
+
+~~~bash
+common=(--gpu 0 1 --per-gpu 1 --kit-roots "$KIT_A" "$KIT_B"
+        --min-disk-gib 8 --arc-solver "$X650_ARC_BUILD" --seed {2101..2110})
+python -B -m scripts.x650_parallel "${common[@]}" --track aligned --methods geometry mask \
+  --output "$ROOT/assembly"
+python -B -m scripts.x650_report --track aligned --seed {2101..2110} \
+  --primary "$ROOT/assembly/geometry/"*/ --baseline "$ROOT/assembly/mask/"*/ --output "$ROOT/paired"
+~~~
+
+单独估计对位工序的作用，可冻结同一源码和种子，再运行名义工序的 I2 和 I3。保留两边的状态文件。只有两组实测抓姿、曝光、抓取参考均匹配才能作此对照。
+
+~~~bash
+python -B -m scripts.x650_parallel "${common[@]}" --track full --methods geometry \
+  --jobs I2 I3 --output "$ROOT/nominal"
+python -B -m scripts.x650_insert_audit --track aligned --seed {2101..2110} \
+  --baseline "$ROOT/nominal" --diagnostic "$ROOT/assembly" --output "$ROOT/offsets.tsv"
+~~~

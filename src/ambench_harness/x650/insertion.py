@@ -72,3 +72,17 @@ def correction(section, insertion_axis):
     if offset.shape != (3,) or not np.isfinite(offset).all():
         raise ValueError("Invalid section translation")
     return np.dot(axis, offset)*axis - offset
+
+
+def observed_correction(robot, image, decision, direction):
+    """An optional, single-exposure tool correction for a public coaxial insertion operation.
+
+    The measurement is made before motion. There is no receiver position, target
+    name, scene state or post-contact signal in this tool's interface.
+    """
+    from . import cloud_grasp
+    scene = cloud_grasp.measure(robot, cloud_grasp.Observation.capture(image))
+    section = estimate(scene, decision)
+    shift = correction(section, direction)
+    return shift, dict(method=METHOD, fit=section,
+                       tool_offset_m=None if shift is None else shift.tolist())

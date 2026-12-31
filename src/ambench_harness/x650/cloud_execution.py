@@ -144,11 +144,18 @@ def cycle(model, case, report, index, method, move, observe, replay_command):
 
 
 def after_observation(model, case, report, index, method, move, view, frame, receipt,
-                      before, replay_command=None):
+                      before, replay_command=None, *, align=False):
     """Shared execution after a single exposure, including time already spent."""
     direction = side_plan.withdrawal_direction(case, index)
     decision, refusal = side(model, frame, method, view, direction)
     if decision is not None:
+        delivery_options = {}
+        axis = side_plan.assembly_axis(case, index) if align else None
+        if axis is not None:
+            from . import insertion
+            offset, log = insertion.observed_correction(model, frame, decision, axis)
+            decision["diagnostics"]["insertion"] = log
+            delivery_options["insertion_offset"] = offset
         decision["diagnostics"].update(motion=MOTION, withdrawal_world=direction.tolist())
         receipt["decision"] = decision
         if replay_command is not None:
@@ -160,7 +167,7 @@ def after_observation(model, case, report, index, method, move, view, frame, rec
         else:
             try:
                 plan = side_plan.transfer(case, view, decision["center"], index,
-                                          yaw=decision["yaw"], pickup=pickup)
+                                          yaw=decision["yaw"], pickup=pickup, **delivery_options)
             except ValueError as error:
                 if str(error) != "Transfer exceeds the time budget":
                     raise
