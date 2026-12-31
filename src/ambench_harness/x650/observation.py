@@ -3,7 +3,7 @@ import numpy as np
 
 from ..tools.backends.geometry_search import CLEARANCE_M, SEARCH_STEP_M
 
-POLICY = "depth_evidence_v3"
+POLICY = "surface_depth"
 
 
 def surface_profile(frame):
@@ -44,17 +44,17 @@ def surface_profile(frame):
     return "curved"
 
 
-def evaluate(model, frame, *, previous=None, legacy_profile=None):
+def evaluate(model, frame, *, previous=None):
     """Return the method actually used and either a proposal or a refusal."""
     from .search import search
 
-    profile = legacy_profile or surface_profile(frame)
+    profile = surface_profile(frame)
     if profile == "unknown":
         reason = "no_target_depth" if np.any(frame["mask"]) else "requires_target_mask"
         return profile, None, "geometry_search_" + reason
     try:
         grasp = search(model, frame["depth"], frame["mask"], frame["K"], frame["camera_to_world"],
-                       profile=profile, previous=previous, evidence=legacy_profile is None)
+                       profile=profile, previous=previous, evidence=True)
     except ValueError as exc:
         if not str(exc).startswith("geometry_search_") or str(exc).startswith("geometry_search_invalid_"):
             raise

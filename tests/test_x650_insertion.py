@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import benchmark_insert_probe as pilot, benchmark_observed as full
+from ambench_harness.x650 import benchmark_insert_probe as pilot, benchmark as full
 from ambench_harness.x650 import cloud_execution, high_lamp, insertion, side_plan
 from scripts import x650_parallel
 
@@ -86,7 +86,7 @@ def test_diagnostic_does_not_leak_into_main_suite(tmp_path, capsys):
     assert cloud_execution.after_observation is standard
     with full.audit_context("geometry") as b:
         assert original == b.PROTOCOL
-    cmd = ["--edition","insert_probe","--gpu","0","--kit-roots",str(tmp_path/"kit"),
+    cmd = ["--track","insertion","--gpu","0","--kit-roots",str(tmp_path/"kit"),
            "--arc-solver",str(tmp_path),"--seed","1501","--output",str(tmp_path/"run"),"--dry-run","--jobs"]
     assert x650_parallel.main(cmd+["I2","I3"]) == 0
     assert len(json.loads(capsys.readouterr().out)["cells"]) == 2

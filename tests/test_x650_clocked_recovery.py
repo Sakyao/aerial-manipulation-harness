@@ -61,7 +61,7 @@ def test_schedule_must_be_complete_and_immutable(tmp_path,arm):
                  processor=dict(files=2,sha256="2"*64))
     plan = c.schedule(arm,"a"*64,*((info,check) if arm=="model" else ()))
     assert len(plan["episodes"])==(24 if arm=="rules" else 12)
-    assert plan["config"]["observation_policy"]=="depth_evidence_v4"
+    assert plan["config"]["observation_policy"]=="feedback_depth"
     f=tmp_path/"schedule.json"
     f.write_text(json.dumps(plan))
     assert c.read_plan(tmp_path)==plan

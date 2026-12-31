@@ -27,8 +27,8 @@ STUDIES = {
     "transfer": (("A1", "I1"), range(701, 706), {
         "rules": ("x650-l1-transfer-recovery-v1", RULES),
         "preview": ("x650-l1-transfer-recovery-v1", ("preview",))}),
-    "agent": (("K1", "A1", "I1"), range(911, 914), {
-        "agent": ("x650-rgb-agent-v2", ("continue", "preview", "compact"))}),
+    "agent": (("K1", "A1"), range(911, 914), {
+        "agent": ("x650-rgb-agent", ("continue", "preview", "compact"))}),
 }
 # Independent exact checks and their intersection. Never redefine the original tolerance.
 MOTION = ("state", "reference")

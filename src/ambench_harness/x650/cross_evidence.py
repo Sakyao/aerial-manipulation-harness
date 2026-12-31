@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from ..unified import stages
 from . import arc_ocp, check_l1, compare_carry as carry, control_replay, delivery, l1, l1_diagnostics
-from . import hold_audit, observation_v4, stage_trace, workcell
+from . import hold_audit, feedback_observation, stage_trace, workcell
 from .cross_study import PROTOCOL, UPSTREAM, CARRY, HANDOFF, CENTER_POLICY, center_grasp, schedule, load
 from .delivery import ARM, HZ, TICKS, PHASES
 from .model import X650Model
@@ -148,7 +148,7 @@ def _episode(path, item, video):
            nmpc=dict(interface="native", solver="acados", algorithm="SQP_RTI", qp="PARTIAL_CONDENSING_HPIPM",
                      horizon_steps=arc_ocp.N, horizon_s=arc_ocp.TF)))
     if not expert:
-        _match("visual settings", result, dict(observation_policy=observation_v4.POLICY, viewpoint_mode="on_rejection"))
+        _match("visual settings", result, dict(observation_policy=feedback_observation.POLICY, viewpoint_mode="on_rejection"))
         check_l1.check_episode(path, video=True)
     n = result.get("ticks", 0)
     if ((path/"overview.mp4").is_file() != bool(video and n)
@@ -236,7 +236,7 @@ def _pair(first, second):
 
 
 def _contrast(first, second):
-    """Signed v4 minus expert metrics, with no imputation for unreachable events."""
+    """Signed feedback minus expert metrics, with no imputation for unreachable events."""
     left,right = first["record"],second["record"]
     result = dict(handoff=stage_trace.delta(left["at_pick_end"],right["at_pick_end"]),
                   delivery_delta=int(left["success"])-int(right["success"]),
@@ -265,7 +265,7 @@ def _group(job, seed, cells):
     if group["complete"]:
         group["matched"] = group["same_reset"] and all(m["matched"] for m in group["pairs"].values())
         if group["matched"]:
-            group["between_upstream"] = {c:_contrast(cells["v4",c], cells["center",c]) for c in CARRY}
+            group["between_upstream"] = {c:_contrast(cells["feedback",c], cells["center",c]) for c in CARRY}
         elif not all(r["record"]["eligible"] for r in rows):
             group["excluded"] = "upstream_failed"
         elif not group["same_reset"]:
@@ -296,7 +296,7 @@ def summarize(groups):
         passed = sum(group[key]["success"] for group in matched)
         conditional[key] = dict(n=len(matched), successful=passed, delivery_rate=rate(passed,len(matched)))
     def contrast(carry_name):
-        difference = sum(int(g["v4-"+carry_name]["success"])-int(g["center-"+carry_name]["success"])
+        difference = sum(int(g["feedback-"+carry_name]["success"])-int(g["center-"+carry_name]["success"])
                          for g in matched)
         return rate(difference,len(matched))
     standard, bend = contrast("standard"), contrast("bend")
@@ -309,7 +309,7 @@ def summarize(groups):
     process = {}
     for c in CARRY:
         diffs = [r["between_upstream"][c] for r in groups if r["matched"]]
-        process[c] = dict(v4_only=sum(row["delivery_delta"]==1 for row in diffs),
+        process[c] = dict(feedback_only=sum(row["delivery_delta"]==1 for row in diffs),
                           center_only=sum(row["delivery_delta"]==-1 for row in diffs),
                           object_in_tcp_distance_mm=carry._range([r["handoff"]["object_in_tcp_mm"] for r in diffs]))
         for k in ("max_drift_delta_mm","carry_end_radius_delta_mm","arrived_radius_delta_mm",
@@ -317,9 +317,9 @@ def summarize(groups):
             process[c][k] = carry._range([r[k] for r in diffs if r[k] is not None])
     return dict(planned=len(groups), complete=sum(g["complete"] for g in groups), matched=len(matched),
                 excluded=dict(Counter(g["excluded"] for g in groups if not g["matched"])),
-                matched_bend_minus_standard=by_upstream, matched_v4_minus_center=process,
-                all_starts=all_starts, conditional=conditional, v4_minus_center_standard=standard,
-                v4_minus_center_bend=bend, interaction=bend-standard if matched else None)
+                matched_bend_minus_standard=by_upstream, matched_feedback_minus_center=process,
+                all_starts=all_starts, conditional=conditional, feedback_minus_center_standard=standard,
+                feedback_minus_center_bend=bend, interaction=bend-standard if matched else None)
 
 
 def verify(root, *, partial=False):
@@ -328,7 +328,7 @@ def verify(root, *, partial=False):
     jobs, seeds = plan["jobs"], plan["seeds"]
     items = schedule(jobs, seeds)
     if (plan["protocol"] != PROTOCOL or plan["items"] != items or plan["hz"] != HZ
-            or plan["handoff_tick"] != HANDOFF or plan["observation_policy"] != observation_v4.POLICY
+            or plan["handoff_tick"] != HANDOFF or plan["observation_policy"] != feedback_observation.POLICY
             or type(plan["video"]) is not bool):
         raise ValueError("Unrecognized or incomplete H2 schedule")
     schedule_hash = stages.digest(root/"schedule.json")

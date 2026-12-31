@@ -80,7 +80,7 @@ def test_lamp_recycle_and_install_do_not_share_an_extraction_axis(tmp_path):
     old,new=[diag._lamp(case,data,item) for item in items]
     assert old["axis"]=="-X" and new["axis"]=="+Z"
     assert not old["final_inserted"] and new["final_inserted"]
-    assert new["final_depth_mm"]==pytest.approx(30.)
-    assert new["final_channel_clearance_mm"]==pytest.approx(7.)
-    assert old["peak_extraction_in_pick_mm"]==pytest.approx(160.)
+    assert new["final_depth_mm"]==pytest.approx(14.8)
+    assert new["final_channel_clearance_mm"]==pytest.approx(5.)
+    assert old["peak_extraction_in_pick_mm"]==pytest.approx(140.)
     assert new["peak_extraction_in_pick_mm"]==pytest.approx(140.)

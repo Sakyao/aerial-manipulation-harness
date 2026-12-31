@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ..unified import missions
-from . import lamp, side_plan as plan, workcell
+from . import high_score, side_plan as plan, workcell
 from .flight import HZ
 
 
@@ -28,7 +28,7 @@ def _center(report, target, pose):
 
 
 def _orchard(case, report, data, end, delivered):
-    """Use the same 10 mm end-of-cycle and prior-delivery rules as V5."""
+    """Use the same 10 mm end-of-cycle and prior-delivery rules as the benchmark."""
     changed, outside, peak = [], [], {}
     for name in case["protected_fruit"]:
         center = _center(report, name, data[path_key(name)][:end])
@@ -78,7 +78,7 @@ def score(case, report, data, *, at_boundary=False, refusal=None):
     _validate(case, report, data)
     job = case["job"]
     if job.startswith("I"):
-        scored = lamp.score(case, data["t"], data["tcp"], data["fingers"],
+        scored = high_score.evaluate(case, data["t"], data["tcp"], data["fingers"],
                             data.get("new_lamp"), data.get("old_lamp"))
         if refusal is not None:
             if scored["success"]:

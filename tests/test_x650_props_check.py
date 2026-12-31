@@ -30,8 +30,8 @@ def mock(job, seed=301):
     inventory = props._objects(case)
     scene, geometry = {}, {}
     for path in inventory:
-        actor = View(.005, [.01]*3 if path=="/World/cabinet_can" else [1.e-6]*3)
-        key = "stock" if job in props.workcell.JOBS else props.side_score.path_key(path)
+        actor = View(.005, [.01]*3 if path=="/World/meat_can" else [1.e-6]*3)
+        key = "stock" if job in props.TOP else props.side_score.path_key(path)
         scene[key] = (SimpleNamespace(root_physx_view=actor) if key=="stock" else
                       SimpleNamespace(root_view=actor))
         geometry[path] = dict(meters_per_unit=1., kg_per_unit=1., world_aabb_size_m=[.04,.04,.064],
@@ -47,21 +47,21 @@ def test_full_inventory_includes_every_protected_fruit_two_lamps_and_door():
         counts.update(v["role"] for v in data["objects"].values())
         if job in ("A2","A3"):
             assert len(data["objects"]) == 9
-        if job in props.lamp.JOBS:
+        if job in props.high_lamp.ORDERS:
             assert props._case(job,301)["station_jitter"] is True
         if job == "I3":
             assert set(data["objects"]) == {"/World/old_lamp", "/World/new_lamp"}
-        if job in props.workcell.JOBS:
+        if job in props.TOP:
             assert next(iter(data["objects"].values()))["scene_key"] == "stock"
     assert counts == {"target":12, "protected":14, "door":1}
 
 
 def test_original_and_cylindrical_inertia_separated_without_mutation():
-    target = "/World/cabinet_can"
+    target = "/World/meat_can"
     raw = mock("K2")["objects"][target]
     assert raw["largest_over_bound"] > 200
     assert raw["flags"] == ["inertia_exceeds_mass_times_diameter_squared"]
-    measured = props.can_study._observe(View(.005,props.can_study.cylinder()))
+    measured = props._read_properties(View(.005,[1.1e-6, 1.1e-6, 1.0e-6]))
     assert props._diagnose(raw["usd"],measured)["flags"] == []
     assert raw["physx_kg_m2"] == np.diag([.01]*3).tolist()
 
@@ -90,7 +90,7 @@ def test_missing_or_tampered_observation_rejected(field):
 
 
 def test_malformed_runtime_tensor_and_mass_mismatch_flagged():
-    raw = mock("I1")["objects"]["/World/stock"]
+    raw = mock("I1")["objects"]["/World/old_lamp"]
     raw["physx_kg"] *= 2
     raw["physx_kg_m2"][0][0] *= 3
     raw["physx_local_com_pose"][-1] = 0.
@@ -101,15 +101,15 @@ def test_malformed_runtime_tensor_and_mass_mismatch_flagged():
 def test_actual_lamp_layers_and_optional_cabinet_without_edits():
     pytest.importorskip("pxr")
     from pxr import Usd, UsdGeom, UsdPhysics
-    from ambench_harness.x650 import lamp_asset
+    from ambench_harness.x650 import high_lamp
     case = props._case("I3",301)
-    stage = lamp_asset.build(case)
+    stage = high_lamp.build(case)
     before = stage.GetRootLayer().ExportToString()
     for path in props._objects(case):
         report = props._usd(stage,path)
         assert report["root_mass_kg"] == pytest.approx(.085)
-        assert len(report["collision_prims"]) == 4
-        assert "diagonalInertia" not in report["authored"][path]
+        assert len(report["collision_prims"]) >= 5
+        assert "diagonalInertia" in report["authored"][path]
         json.dumps(report,allow_nan=False)
     assert stage.GetRootLayer().ExportToString() == before
 
@@ -123,7 +123,7 @@ def test_optional_cabinet_attributes_in_reference_stack():
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageMetersPerUnit(stage,1.)
     UsdPhysics.SetStageKilogramsPerUnit(stage,1.)
-    target = "/World/cabinet_can"
+    target = "/World/meat_can"
     body = stage.DefinePrim(target)
     assert body.GetReferences().AddReference(str(path),"/can")
     report = props._usd(stage,target)
@@ -149,7 +149,7 @@ def test_serial_workers_no_kit_or_solver_in_test(tmp_path,monkeypatch,failure):
     assert calls == ["K2","I1","A3"]
     report = json.loads((out/"summary.json").read_text())
     assert report["complete"] is not failure and ("I1" in report["errors"]) == failure
-    assert report["flagged_objects"] == [{"job":"K2","path":"/World/cabinet_can"}]
+    assert report["flagged_objects"] == [{"job":"K2","path":"/World/meat_can"}]
     assert report["control_ticks"] == 0 and str(tmp_path) not in json.dumps(report)
     with pytest.raises(SystemExit):
         props.main(args)

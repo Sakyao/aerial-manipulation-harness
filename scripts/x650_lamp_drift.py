@@ -8,7 +8,7 @@ import sys
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import high_lamp, lamp_score, side_score
+from ambench_harness.x650 import high_lamp, high_score, side_score
 from ambench_harness.x650.flight import HZ
 from ambench_harness.x650.model import X650Model
 
@@ -26,9 +26,8 @@ def rows(folder):
             or entry["outcome"] != result["outcome"] or result["engine"] != "isaac_lab_physx"
             or result["task_version"] != case["version"] or result["retries"] != 0):
         raise ValueError(f"Inconsistent episode {folder}")
-    high = case["version"] == high_lamp.VERSION
-    if not high and case["version"] != "lamp-v4":
-        raise ValueError("Expected high service or the earlier workbench")
+    if case["version"] != high_lamp.VERSION:
+        raise ValueError("Expected the high service station")
     with np.load(folder/"states.npz", allow_pickle=False) as archive:
         data = dict(archive)
     side_score._validate(case, case, data)
@@ -60,13 +59,13 @@ def rows(folder):
         extraction = (lamp[:, :3]-lamp[tick, :3]) @ ([-1., 0., 0.] if old else [0., 0., 1.])
         goal = np.asarray(case["recycle" if old or job == "I1" else "seat"])
         # A diagnostic for the physical stage after approach, independent of official validity.
-        direction = 2 if high else 0
+        direction = 2
         window = slice(end, pick+1)
-        during = lamp_score._first(extraction[window] >= .100, count=HZ//2+1)
+        during = high_score._first(extraction[window] >= .100, count=HZ//2+1)
         yield dict(protocol=audit["protocol"]["version"], job=job, seed=case["seed"],
                    target=target, outcome=result["outcome"],
                    grasp=result["stages"][target.removesuffix("_lamp")+"_grasp"],
-                   tcp_axis="z" if high else "x", gate_mm=11 if high else 14,
+                   tcp_axis="z", gate_mm=11,
                    offset_close_mm=round(1000*abs(local[end, direction]), 3),
                    min_offset_to_pick_end_mm=round(1000*abs(local[window, direction]).min(), 3),
                    extraction_mm=round(1000*extraction[pick], 3),

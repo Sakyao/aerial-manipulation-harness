@@ -1,4 +1,4 @@
-"""Prepare, verify and compare single-exposure X650 grasp entries on the high V6 suite."""
+"""Prepare, verify and compare single-exposure X650 grasp entries on the high-fixture suite."""
 import argparse
 from collections import Counter
 import csv
@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from ambench_harness.unified.stages import digest
-from ambench_harness.x650 import benchmark_high as high, entry_bank, expert_view as qa
+from ambench_harness.x650 import benchmark as high, entry_bank, expert_view as qa
 from ambench_harness.x650 import grasp_stage as stage, grasp_stage_audit as audit
 from scripts import x650_benchmark as batch, x650_parallel as parallel
 
@@ -85,8 +85,13 @@ def _confirm_calibration(plan):
     ref = plan["calibration"]
     path = Path(ref["path"])
     bank = audit.read(path)
-    if (digest(path) != ref["sha256"] or
-            calibrate(Path(bank["source"]), bank["jobs"]) != bank):
+    if digest(path) != ref["sha256"]:
+        raise ValueError("Changed expert calibration or source")
+    if ref["sha256"] == high.BANK_SHA256:
+        # Published calibration is content-bound and has no server-local source path.
+        if bank != high.calibration():
+            raise ValueError("Changed bundled calibration")
+    elif not bank.get("source") or calibrate(Path(bank["source"]), bank["jobs"]) != bank:
         raise ValueError("Changed expert calibration or source")
 
 
@@ -271,8 +276,12 @@ def main(argv=None):
         source = args.reuse_unaffected.resolve() if args.reuse_unaffected else None
         if source and any(p.is_relative_to(source) or source.is_relative_to(p) for p in [root, *args.kit_roots]):
             cli.error("Keep input, output and Kit paths separate")
+        calibration = args.fruit_calibration
+        if calibration is None and set(args.jobs).intersection(entry_bank.WALL_JOBS):
+            high.calibration()
+            calibration = high.BANK
         plan = prepare_plan(args.jobs, args.seed, solver, reuse=source,
-                            calibration=args.fruit_calibration, replica=args.replica)
+                            calibration=calibration, replica=args.replica)
         _confirm_calibration(plan)
     else:
         source = args.input.resolve()
@@ -293,7 +302,7 @@ def main(argv=None):
     parallel.schedule(args, plan["cells"],
         launch_command=lambda args,cell,kit: _command("_launch", root, cell, kit),
         inherited=lambda c: c[0] == "expert" and f"{c[1]}-{c[2]}" in plan.get("reuse", {}).get("receipts", {}),
-        inspect_result=lambda root,cell,edition: audit.inspect_flight(root, cell, plan))
+        inspect_result=lambda root,cell,track: audit.inspect_flight(root, cell, plan))
     report = verify(root)
     batch._save(root/"report.json", report)
     with (root/"slots.tsv").open("x", newline="") as stream:

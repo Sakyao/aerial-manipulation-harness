@@ -8,13 +8,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ambench_harness.x650 import side_handoff as study, side_handoff_audit as audit
+from ambench_harness.x650 import benchmark, side_handoff as study, side_handoff_audit as audit
 from ambench_harness.unified.stages import digest
 
 
 PROTOCOL = "x650-side-handoff-matrix-v1"
 TARGETS = {"A3": [2, 3], "I3": [2]}
-SEEDS = tuple(range(301, 311))
+SEEDS = benchmark.SEEDS
 STRATEGIES = list(study.STRATEGIES)
 
 
@@ -31,7 +31,7 @@ def _save(path, data):
 
 def _plan(ref, job, seeds, implementation):
     manifest = audit._raw(ref/"manifest.json")
-    _require(manifest["protocol"]["version"] == "x650-nine-v1" and manifest["video"] == "all"
+    _require(manifest["protocol"] == benchmark.protocol() and manifest["video"] == "all"
              and job in TARGETS and job in manifest["jobs"], "Need a frozen main shard with --video-all")
     _require(seeds and all(type(s) is int and s in SEEDS and s in manifest["seeds"] for s in seeds)
              and len(set(seeds)) == len(seeds), "Invalid or duplicate requested seed")

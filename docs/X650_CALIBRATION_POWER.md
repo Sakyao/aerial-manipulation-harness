@@ -4,7 +4,7 @@
 
 ## 复现
 
-[规划脚本](../scripts/x650_calibration_power.py)只需 Python、NumPy 和 SciPy。它不导入 Isaac，不读取实验目录，不修改[现行校准器](../src/ambench_harness/x650/calibration.py)或[双组报告](X650_DIFFICULTY.md)。在仓库根目录执行，输出目录必须未存在。
+[规划脚本](../scripts/x650_calibration_power.py)只需 Python、NumPy 和 SciPy。它不导入 Isaac，不读取实验目录，不修改[现行校准器](../src/ambench_harness/x650/calibration.py)或[双组报告](X650_DIAGNOSTICS.md)。在仓库根目录执行，输出目录必须未存在。
 
 ```bash
 python scripts/x650_calibration_power.py \
@@ -45,7 +45,7 @@ python scripts/x650_calibration_power.py \
 
 当真实差异符合要检验的主张时，检出概率才可解释为该主张的单对功效。若输入前级真实成功率不高于后级，或两地真实差距已超出候选容差，程序仍计算同样的判定事件，此时应按误判概率解读。有限样本的区间和饱和条件都是离散的，概率未必随 n 严格单调。
 
-**正式验证前**应从实际可接受的整单损失确定容差，说明希望检出的最小等级差异和目标功效。真实协议中相同种子、共用布局和跨对共享任务可能产生相关性。单对概率不能直接相乘，也不能用其中一行宣称全局功效。若要规划全局样本，须另建包含这些相关性的联合抽样模型。预先锁定样本量和新布局，不按中途成绩挑选样本。每十个种子用 [v2 双组入口](../scripts/x650_v2_report.py)独立复核，再用[多批汇总](X650_POOL_DIFFICULTY.md)按不同种子重新计算区间。
+**正式验证前**应从实际可接受的整单损失确定容差，说明希望检出的最小等级差异和目标功效。真实协议中相同种子、共用布局和跨对共享任务可能产生相关性。单对概率不能直接相乘，也不能用其中一行宣称全局功效。若要规划全局样本，须另建包含这些相关性的联合抽样模型。预先锁定样本量和新布局，不按中途成绩挑选样本。每十个种子用 [双组入口](../scripts/x650_report.py)独立复核，再用[多批汇总](X650_DIAGNOSTICS.md)按不同种子重新计算区间。
 
 ## 回归核验
 
@@ -53,5 +53,5 @@ python scripts/x650_calibration_power.py \
 
 ```bash
 python -m pytest -q -p no:cacheprovider tests/test_x650_calibration_power.py \
-  tests/test_x650_calibration.py tests/test_x650_v2_difficulty.py
+  tests/test_x650_calibration.py tests/test_x650_paired_difficulty.py
 ```

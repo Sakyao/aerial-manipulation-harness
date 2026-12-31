@@ -126,7 +126,7 @@ def test_first_angular_violation_within_position_budget():
 def test_seed_scope_and_distinct_denominators():
     original = dict(items=x.h2.schedule(x.JOBS, x.SEEDS))
     selected = x._selection(original, x.JOBS, x.SEEDS)
-    assert len(selected) == 60 and {r["upstream"] for _,r in selected} == {"v4"}
+    assert len(selected) == 60 and {r["upstream"] for _,r in selected} == {"feedback"}
     assert len(x._selection(original, ["A1"], x.SEEDS)) == 20
     for jobs, seeds in [(["K1","K1"], [401]), (["I2"],[402]), (["I1"],[511]), (["K1"], [401,401])]:
         with pytest.raises(ValueError):
@@ -193,7 +193,7 @@ def test_child_activates_only_the_new_reference(tmp_path, monkeypatch):
 
     def stop():
         assert x.l1.make_control is not old_factory and x.delivery.trajectory is not old_plan
-        assert {"--video","--fast-control","--timing","--arc-native","--active-view","v4"} <= set(sys.argv)
+        assert {"--video","--fast-control","--timing","--arc-native","--active-view","feedback"} <= set(sys.argv)
         assert float(sys.argv[sys.argv.index("--carry-offset-m")+1]) == x.h2.CARRY[plan["items"][0]["item"]["carry"]]
         raise RuntimeError("Stop before Isaac")
 

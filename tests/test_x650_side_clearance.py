@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import lamp, side_clearance as audit
+from ambench_harness.x650 import high_lamp, side_clearance as audit
 from ambench_harness.x650.model import X650Model
 
 
@@ -139,9 +139,10 @@ def test_broad_phase_retains_nearest_and_every_intersection():
 def test_log_validation_and_no_success_inference(tmp_path, issue):
     pytest.importorskip("pxr")
     pytest.importorskip("mujoco")
-    case = lamp.make_case("I2")
+    case = high_lamp.make_case("I2", 101)
     (tmp_path/"case.json").write_text(json.dumps(dict(case, platform="x650_tilt")))
-    (tmp_path/"scene.json").write_text(json.dumps(dict(case, seed=102 if issue == "wrong_scene" else 101)))
+    _, report = high_lamp.compose(case, tmp_path)
+    (tmp_path/"scene.json").write_text(json.dumps(dict(report, seed=102 if issue == "wrong_scene" else 101)))
     a = _states()
     T = X650Model("tilt").fk(arm=np.zeros(3))["gripper_tcp_link"]
     a["tcp"] = np.tile(np.r_[T[:3, 3], Rotation.from_matrix(T[:3, :3]).as_quat()], (3, 1))

@@ -17,7 +17,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import x650_agent_trial as agent
-from ambench_harness.x650 import (delivery, observation_v4, recover_isolated as ipc,
+from ambench_harness.x650 import (delivery, feedback_observation, recover_isolated as ipc,
     recover_protocol as p, recover_run as runner, recover_vlm_worker as worker,
     transfer_recovery as transfer)
 from ambench_harness.x650.model import X650Model
@@ -59,7 +59,7 @@ def context(seed):
     def route(plan, condition, delta=(0.,0.)):
         return path(seed, plan, condition, delta)
     adapted = SimpleNamespace(**dict(vars(p), path=route, classify=clock))
-    with patch.object(runner,"protocol",adapted), patch.object(runner,"observation",observation_v4):
+    with patch.object(runner,"protocol",adapted), patch.object(runner,"observation",feedback_observation):
         yield
 
 

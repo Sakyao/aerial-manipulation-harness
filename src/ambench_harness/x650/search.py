@@ -1,7 +1,7 @@
 """X650 top-down Geometry Search for a visible target.
 
 The wrist camera is oblique. Estimate the narrow axis on the measured horizontal
-face, then use V5's insertion, swept collision and visibility checks in the
+face, then use benchmark's insertion, swept collision and visibility checks in the
 original optical image. Inputs are a single calibrated view with the hand open.
 """
 import numpy as np

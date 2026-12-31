@@ -7,11 +7,11 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650 import cloud_grasp as g, cloud_execution as execution, grasp_safety as gate
-from ambench_harness.x650 import delivery, side_plan, side_policy, side_vision, side_yaw, lamp_vision
+from ambench_harness.x650 import delivery, side_plan, side_policy
 from ambench_harness.x650.model import X650Model
 from ambench_harness.x650.targets import base_for_pad_center
 from test_x650_search import render as overhead
-from test_x650_side_vision import render as lateral
+from side_depth import render as lateral
 
 
 @pytest.fixture(scope="module")
@@ -141,9 +141,7 @@ def test_top_path_uses_real_reference_and_single_view(model, strategy):
 
 @pytest.mark.parametrize("strategy", g.POLICIES)
 def test_side_path_no_class_dispatch_and_exactly_one_exposure(model, frame, strategy, monkeypatch):
-    for mod, key in [(side_vision, "evaluate"), (side_yaw, "evaluate"), (lamp_vision, "evaluate"),
-                     (side_plan, "nominal_pick")]:
-        monkeypatch.setattr(mod, key, Mock(side_effect=AssertionError("legacy path")))
+    monkeypatch.setattr(side_plan, "nominal_pick", Mock(side_effect=AssertionError("privileged path")))
     # A synthetic station and target with no class, role or work-order ID.
     monkeypatch.setattr(side_plan, "station", lambda *args: np.zeros(3))
     monkeypatch.setattr(side_plan, "targets", lambda *args: ["unlabelled"])
@@ -168,15 +166,15 @@ def test_side_path_no_class_dispatch_and_exactly_one_exposure(model, frame, stra
 
 
 def test_pickup_prefix_cannot_depend_on_lamp_or_shelf_scripts(monkeypatch):
-    from ambench_harness.x650 import benchmark_v5 as v5, side_trial
-    for entry in ("_historical_side_pick", "_historical_lamp_pick", "nominal_pick"):
+    from ambench_harness.x650 import benchmark, side_trial
+    for entry in ("_expert_side_pick", "nominal_pick"):
         monkeypatch.setattr(side_plan, entry, Mock(side_effect=AssertionError(entry)))
     # Two work orders can ask for the same physical motion in unrelated scenes.
     # Give each pair the identical reference start and measured contact pose.
     for jobs, xyz, axis in (
-        ([("K2", 0), ("K3", 0), ("I1", 0), ("I2", 0), ("I3", 1)],
+        ([("K2", 0), ("K3", 0), ("I2", 0), ("I3", 1)],
          [2.31, -1.33, 1.46], [0., 0., 1.]),
-        ([("A2", 0), ("A3", 0), ("A3", 1), ("A3", 2), ("I3", 0)],
+        ([("A2", 0), ("A3", 0), ("A3", 1), ("A3", 2), ("I1", 0), ("I3", 0)],
          [1.50, -.18, 1.3], [-1., 0., 0.]),
     ):
         point = np.array(xyz)
@@ -184,7 +182,7 @@ def test_pickup_prefix_cannot_depend_on_lamp_or_shelf_scripts(monkeypatch):
         decision = dict(center=point, yaw=0.)
         expected = execution.side_pickup(view, decision, axis).finish()
         for job, index in jobs:
-            with v5.scene(job, "geometry"):
+            with benchmark.scene(job, "geometry"):
                 case = side_trial.make_case(job, 1301)
                 outward = side_plan.withdrawal_direction(case, index)
                 np.testing.assert_array_equal(outward, axis)

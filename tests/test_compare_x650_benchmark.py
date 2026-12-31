@@ -25,34 +25,34 @@ def matrix():
 
 
 def test_only_shared_opportunities_contribute_to_paired_grasp_rate():
-    x = sample("A3", 301)
-    y = sample("A3", 301, [True], False)  # first fruit grasped, lost during delivery
+    x = sample("A3", 1501)
+    y = sample("A3", 1501, [True], False)  # first fruit grasped, lost during delivery
     pairs = study._pair(x, y)
     assert pairs["shared_gsr"] == [1, 1, 1, 0, 0]
     assert pairs["coverage"] == pairs["yield_rate"] == [3, 1, 3, 2, 0]
     assert pairs["tsr"] == [1, 0, 1, 1, 0]
-    y = sample("I3", 301, [False], False)
-    assert study._pair(sample("I3", 301), y)["shared_gsr"] == [1, 0, 1, 1, 0]
+    y = sample("I3", 1501, [False], False)
+    assert study._pair(sample("I3", 1501), y)["shared_gsr"] == [1, 0, 1, 1, 0]
     y["spans"][0]["target"] = "wrong"
     with pytest.raises(ValueError, match="target order"):
-        study._pair(sample("I3", 301), y)
+        study._pair(sample("I3", 1501), y)
 
 
 def test_i3_entered_spare_has_no_final_verdict_if_old_lamp_is_disturbed(tmp_path):
     from test_x650_side_stages import lamp_exchange
     from ambench_harness.x650 import side_score
-    folder = tmp_path/"I3-301"
+    folder = tmp_path/"I3-1501"
     folder.mkdir()
-    case, data, records = lamp_exchange(folder)
-    case.update(seed=301)
+    case, data, records = lamp_exchange(folder, seed=1501)
+    case.update(seed=1501)
     data["old_lamp"][-10:,1] += .025
     result = side_score.score(case, case, data)
     assert result["outcome"] == "old_disturbed_after_release" and result["stages"]["new_grasp"] is None
     dump(folder/"case.json", case)
-    dump(folder/"result.json", dict(result, seed=301))
+    dump(folder/"result.json", dict(result, seed=1501))
     dump(folder/"observations.json", records)
     np.savez(folder/"states.npz", **data)
-    source = dict(job="I3",seed=301,score=result,success=False,outcome=result["outcome"],
+    source = dict(job="I3",seed=1501,score=result,success=False,outcome=result["outcome"],
                   video="not_recorded",video_requested=False)
     actual = export._episode(folder, source)
     assert actual["exposed"] == 2 and actual["unscored"] == actual["entered"] == actual["grasped"] == 1
@@ -64,7 +64,7 @@ def test_i3_entered_spare_has_no_final_verdict_if_old_lamp_is_disturbed(tmp_path
     assert study._pair(actual,other)["shared_gsr"] == [1,1,1,0,0]
     result.update(outcome="no_grasp",detail="missing_support")
     source.update(outcome="no_grasp")
-    dump(folder/"result.json", dict(result, seed=301))
+    dump(folder/"result.json", dict(result, seed=1501))
     with pytest.raises(ValueError, match="no adjudicated verdict"):
         export._episode(folder, source)
     records[-1].update(refusal=result["detail"])
@@ -96,8 +96,8 @@ def test_only_the_middle_95_percent_can_be_degenerate_and_envelope_rounds_outwar
 def test_seed_clustering_does_not_pretend_to_have_30_independent_draws():
     x, y = matrix(), matrix()
     for i,r in enumerate(y["records"]):
-        if r["job"] == "A3" and r["seed"] == 301:
-            y["records"][i] = sample("A3", 301, [False], False)
+        if r["job"] == "A3" and r["seed"] == 1501:
+            y["records"][i] = sample("A3", 1501, [False], False)
     out = study.compare(x, y)
     gs = next(r for r in out["metrics"] if r["metric"] == "shared_gsr" and r["job"] == "A3")
     assert gs["denominator"] == 28 and gs["sampled_seeds"] == 10 and gs["delta"] == pytest.approx(1/28)
@@ -127,45 +127,28 @@ def test_missing_or_duplicate_seed_never_counts_as_a_new_pair():
         study.compare(matrix(), y)
 
 
-def test_untextured_lamps_require_both_complete_matching_layers(tmp_path):
-    dirs = [tmp_path/"a",tmp_path/"b"]
-    for d in dirs:
-        d.mkdir()
-    files = [d/"lamp-v1-I3-301.usda" for d in dirs]
-    case = dict(version="lamp-v1", job="I3",seed=301)
-    files[0].write_bytes(b"#usda 1.0\n")
-    with pytest.raises(ValueError,match="Missing lamp"):
-        study._layer_pair(dirs,case,{}, {}, None)
-    files[1].write_bytes(files[0].read_bytes())
-    info = study._layer_pair(dirs,case,{}, {}, None)
-    assert info["recorded_at_creation"] is False and info["raw"] == [info["normalized"]]*2
-    files[1].write_bytes(b"#usda 1.0\nmodified")
-    with pytest.raises(ValueError,match="Different lamp"):
-        study._layer_pair(dirs,case,{}, {}, None)
-
-
 def create_folder(root, job, seed, method):
     data = row(root, job, seed)
     folder = Path(data["directory"])
     case = export._load(folder/"case.json")
     case.update(scene=f"{job}-layout")
     dump(folder/"case.json", case)
-    dump(folder/(case["scene"]+".json" if job.endswith("1") else "scene.json"), dict(layout=[0., 0., 1.]))
+    dump(folder/(case["scene"]+".json" if export.batch.top_entry(job) else "scene.json"), dict(layout=[0., 0., 1.]))
     raw = export._load(folder/"result.json")
     raw.update(controller="arc_nmpc", hz=120, task_version="mock", platform="x650_tilt",
-               engine="isaac_lab_physx", perception="depth_and_mask", retries=0, fast_control=True)
-    if method == study.BASELINE:
-        data["proposal_method"] = raw["proposal_method"] = method
+               engine="isaac_lab_physx", perception=study.benchmark.cloud_execution.PERCEPTION, retries=0, fast_control=True)
+    data["proposal_method"] = raw["proposal_method"] = method
+    raw["safety_rule"] = study.benchmark.grasp_safety.RULE
     dump(folder/"result.json", raw)
     pose = [0., 0., 0., 0., 0., 0., 1.]
     dump(folder/"settle.json", dict(initial=pose, settled=pose))
-    if not job.endswith("1"):
+    if not export.batch.top_entry(job):
         with np.load(folder/"states.npz") as f:
             arrays = dict(f)
         n = len(arrays["phase"])
         np.savez(folder/"states.npz", **arrays, base=np.tile(pose,(n,1)), arm=np.zeros((n,3)),
                  tilt=np.zeros((n,4)), fingers=np.zeros((n,2)))
-    path = "wrist.npz" if job.endswith("1") else "wrist_1.npz"
+    path = "wrist.npz" if export.batch.top_entry(job) else "wrist_1.npz"
     np.savez(folder/path, depth=np.ones((2, 2)), mask=np.ones((2, 2),bool), K=np.eye(3),
              camera_to_world=np.eye(4), frame=np.array(1))
     return data
@@ -176,7 +159,7 @@ def test_input_matching_does_not_erase_real_physics_differences(tmp_path, error)
     folders = [tmp_path/"primary", tmp_path/"baseline"]
     for folder in folders:
         folder.mkdir()
-    a, b = (create_folder(root, "K2", 301, method) for root,method in zip(folders,[study.PRIMARY,study.BASELINE]))
+    a, b = (create_folder(root, "K2", 1501, method) for root,method in zip(folders,[study.PRIMARY,study.BASELINE]))
     folder = Path(b["directory"])
     raw = export._load(folder/"result.json")
     if error == "scene":
@@ -209,7 +192,7 @@ def test_complete_cli_reaudits_both_arms_and_restores_protocol(tmp_path, monkeyp
 
     monkeypatch.setattr(export.batch, "_replay", replay)
     original = dict(export.batch.PROTOCOL)
-    with study.mask_study.audit_context() as api:
+    with study.benchmark.audit_context("mask") as api:
         baseline = dict(api.PROTOCOL)
     for protocol in (original, baseline):
         method = protocol["observation_policy"]
@@ -220,7 +203,7 @@ def test_complete_cli_reaudits_both_arms_and_restores_protocol(tmp_path, monkeyp
         for job,seed in export.GRID:
             data = create_folder(folder, job, seed, method)
             checks[Path(data["directory"])] = {k:v for k,v in data.items() if k not in
-                ("status", "verified", "video_requested", "log", "directory", "proposal_method")}
+                ("status", "verified", "video_requested", "log", "directory")}
             rows[job].append(data)
         dump(folder/"audit.json", dict(jobs=rows, seeds=export.SEEDS, protocol=protocol, inputs=[str(folder)],
                                        errors=[], verified=True, planned=90, checked=90))
@@ -233,7 +216,7 @@ def test_complete_cli_reaudits_both_arms_and_restores_protocol(tmp_path, monkeyp
         with (output/(name+".tsv")).open(encoding="utf-8-sig") as stream:
             assert len(list(csv.DictReader(stream,delimiter="\t"))) == n
     assert "不作同级等难认定" in (output/"report.md").read_text()
-    path = tmp_path/study.BASELINE/"K1-301"/"result.json"
+    path = tmp_path/study.BASELINE/"K1-1501"/"result.json"
     data = export._load(path)
     del data["proposal_method"]
     dump(path,data)

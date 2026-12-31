@@ -1,5 +1,7 @@
 # X650 原生非线性控制的同输入加速实验
 
+本页是单独的飞控校准。校准用台架和试件不参与高位灯具任务的统计，时延和回放也不计入整程成绩。
+
 > 此处为 Mac 先导测试。后续 X650 九项批测显式启用 fast。Linux 服务器的四路与三路交错回放见 [控制计算对照](X650_COMPACT.md)。
 
 **在 Mac 上回放 K1 的同一条控制记录，完整控制计算的中位耗时从 0.566 ms 降至 0.474 ms，减少 16.2%。** 五轮比较中，原生基线与实验后端的全部 33 个输出分量逐位一致。两者的 acados 求解中位耗时均为 0.280 ms。收益主要来自求解前后的 Python 计算。
@@ -8,7 +10,7 @@
 
 ## 方法
 
-使用服务器存档 `i1/k1-evidence-v2/K1-106/control_inputs.npz`。该回合的观测策略为 `depth_evidence_v2`，使用 X650 倾转版、6 N 垂向补偿限幅、按上一指令限制夹指速度。先用 `check_episode` 重算记录，再用 `validate_trace` 对照原始飞行与物体轨迹。输入文件 SHA-256 为 `61ba37e443fe2ea5adaf4dea95c79bdc1cf1fee797b48e76ce7c88a9016666c3`。
+使用服务器存档 固定的 K1 控制输入归档。该回合的观测策略为 深度观测校准，使用 X650 倾转版、6 N 垂向补偿限幅、按上一指令限制夹指速度。先用 `check_episode` 重算记录，再用 `validate_trace` 对照原始飞行与物体轨迹。输入文件 SHA-256 为 `61ba37e443fe2ea5adaf4dea95c79bdc1cf1fee797b48e76ce7c88a9016666c3`。
 
 每轮分别为两个后端开启独立求解器实例，按同一顺序处理每个实测状态和参考指令。在每一步交替两者的先后次序，下一轮反转起始顺序。保留原有 120 Hz 控制周期、32 个预测区间、每区间 20 ms、SQP-RTI 步骤、热启动、参数、约束和容差。每步都实际调用求解器。
 
@@ -64,7 +66,7 @@ python -m ambench_harness.x650.fast_replay "$EPISODE" --arc-solver "$BUILD" \
 
 ## 可选执行入口
 
-[飞行](../src/ambench_harness/x650/flight.py)、[L1 单项](../src/ambench_harness/x650/l1.py)和[三项串行批测](../scripts/x650_l1_calibration.py)仅在 `--arc-solver "$BUILD" --arc-native` 与 `--fast-control` 同时指定时启用批量计算。省略 `--fast-control` 保留原控制路径。批测的 `--observation-policy v3` 仍为默认值，`v4` 是独立视觉实验。比较速度时应固定观测策略。
+[飞行](../src/ambench_harness/x650/flight.py)、[L1 单项](../src/ambench_harness/x650/l1.py)和[三项串行批测](../scripts/x650_l1_calibration.py)仅在 `--arc-solver "$BUILD" --arc-native` 与 `--fast-control` 同时指定时启用批量计算。省略 `--fast-control` 保留原控制路径。批测的 `--observation-policy surface` 仍为默认值，`反馈策略` 是独立视觉实验。比较速度时应固定观测策略。
 
 ```bash
 python -m ambench_harness.x650.flight --engine mujoco --variant tilt --seconds 6 \
@@ -76,12 +78,12 @@ cmp "$OUT/hover-ref/flight.csv" "$OUT/hover-fast/flight.csv"
 
 Mac MuJoCo 无物体闭环测试的两份 720 步轨迹逐字节一致，末端机身位置误差均为 2.742 mm，求解失败数均为 0。该检查仅验证空场悬停和阶跃响应。
 
-在具备 [Isaac Lab 和完整场景资产](X650_I1.md)的环境中可按下列命令运行。此处给出调用方法，尚未据此报告服务器成绩。
+在具备 [Isaac Lab 和完整场景资产](X650_DIAGNOSTICS.md)的环境中可按下列命令运行。此处给出调用方法，尚未据此报告服务器成绩。
 
 ```bash
-python -m ambench_harness.x650.l1 --job K1 --seed 106 --timing --observation-policy v3 \
+python -m ambench_harness.x650.l1 --job K1 --seed 106 --timing --observation-policy surface \
   --arc-solver "$BUILD" --arc-native --fast-control --output "$OUT/k1-fast"
-python scripts/x650_l1_calibration.py --seed 201 202 203 --observation-policy v3 \
+python scripts/x650_l1_calibration.py --seed 201 202 203 --observation-policy surface \
   --arc-solver "$BUILD" --arc-native --fast-control --video-first --output "$OUT/l1-fast"
 ```
 

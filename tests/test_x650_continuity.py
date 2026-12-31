@@ -20,53 +20,44 @@ def _identity(n):
     return result
 
 
-def _shard(root, job="K3", method="geometry", version="v1", seed=301):
+def _shard(root, job="K3", method="geometry", seed=301):
     root.mkdir()
-    mask = method == "mask"
-    label = f"x650-nine-{'mask-' if mask else ''}{version}"
-    policy = "mask_midpoint_v1" if mask else "depth_evidence_v4"
-    route = "horizontal-v3"+("+mask_midpoint_v1" if mask else "")
-    marker = dict(proposal_method=policy) if mask else {}
-    protocol = dict(version=label, controller="arc_nmpc", fast_control=True, solver_interface="native",
-                    selector="adaptive", observation_policy=policy, route_version=route, retries=0, **marker)
-    if version == "v2":
-        protocol.update(can_inertia="cylinder", fruit_receiver="mesh_xy_v1")
+    protocol = tool.benchmark.protocol(method)
+    label = protocol["version"]
+    policy, route = protocol["observation_policy"], protocol["route_version"]
+    marker = dict(proposal_method=policy, perception=protocol["perception"], safety_rule=protocol["safety_rule"])
     folder = root/f"{job}-{seed}"
     folder.mkdir()
     case = dict(job=job, seed=seed)
-    if job.endswith("1"):
+    if tool._top(job):
         case["target"] = "/World/"+tool.L1_TARGET[job]
     elif job.startswith("K"):
-        case["target"] = "/World/cabinet_can"
+        case["target"] = "/World/meat_can"
     elif job.startswith("A"):
         fruit = ["/World/lemon"]+[f"/World/lemon_{i}" for i in range(2,10)]
         split = 3 if job == "A3" else 1
         case.update(targets=fruit[:split], protected_fruit=fruit[split:])
     else:
-        case.update(version="lamp-v1", objects={"new_lamp": []})
-        if job == "I3":
-            case["objects"]["old_lamp"] = []
+        case.update(tool.high_lamp.make_case(job, seed))
     _dump(folder/"case.json", case)
-    n = 0 if job.endswith("1") else 4
+    n = 0 if tool._top(job) else 4
     common = dict(job=job, seed=seed, success=False, outcome="no_grasp", nmpc=dict(solves=120+n, interface="native"),
                   **marker)
-    if job.endswith("1"):
+    if tool._top(job):
         common.update(observation_policy=policy, viewpoint_tick=None)
     else:
-        common.update(method="adaptive_side_expert", route_version=route)
+        common.update(method=protocol["selector"]+"_side_expert", route_version=route)
         roles = tool._actors(case)
         arrays = {name:_identity(n) for name in roles}
         if "SlidingDoor" in arrays:
             arrays["SlidingDoor"][-1,1] = .484
-            arrays["cabinet_can"][1,0] = .25
+            arrays["meat_can"][1,0] = .25
         np.savez(folder/"states.npz", **arrays, t=np.arange(n)/120, phase=["access"]*2+["pick"]*2)
-    if version == "v2":
-        digest = sha256((folder/"case.json").read_bytes()).hexdigest()
-        common.update(edition_evidence=dict(job=job, seed=seed, edition=label, case_sha256=digest))
+    digest = sha256((folder/"case.json").read_bytes()).hexdigest()
+    common.update(edition_evidence=dict(job=job, seed=seed, edition=label, case_sha256=digest))
     raw = dict(common, ticks=n, hz=120, controller="arc_nmpc", fast_control=True, platform="x650_tilt",
                engine="isaac_lab_physx", retries=0)
-    if version == "v2":
-        raw["edition"] = label
+    raw["edition"] = label
     _dump(folder/"result.json", raw)
     source = Path("/archived-run")/root.name
     row = dict(common, directory=str(source/folder.name), status="verified", verified=True)
@@ -97,9 +88,9 @@ def test_bad_quaternions_rejected(v):
         tool._peaks(poses, ["a"]*4)
 
 
-@pytest.mark.parametrize("version,method", [("v1","geometry"), ("v1","mask"), ("v2","geometry"), ("v2","mask")])
-def test_shards_and_sources_are_preserved(tmp_path, version, method):
-    source = _shard(tmp_path/"test-shard", version=version, method=method)
+@pytest.mark.parametrize("method", ["geometry","mask"])
+def test_shards_and_sources_are_preserved(tmp_path, method):
+    source = _shard(tmp_path/"test-shard", method=method)
     original = {p:p.read_bytes() for p in source.rglob("*") if p.is_file()}
     with pytest.raises(ValueError, match="nine"):
         tool.analyze([source])
@@ -107,10 +98,10 @@ def test_shards_and_sources_are_preserved(tmp_path, version, method):
     args = ["--input", str(source/"audit.json"), "--subset", "--output", str(dest)]
     assert tool.main(args) == 0
     data = json.loads((dest/"continuity.json").read_text())
-    assert data["method"] == method and data["edition"] == version and not data["inputs_rescored"]
+    assert data["method"] == method and data["edition"] == tool.benchmark.VERSIONS[method] and not data["inputs_rescored"]
     poses = {x["name"]:x for x in data["episodes"][0]["bodies"]}
     assert poses["SlidingDoor"]["mm"]["value"] == 484
-    assert poses["cabinet_can"]["mm"]["value"] == 250
+    assert poses["meat_can"]["mm"]["value"] == 250
     assert not data["episodes"][0]["success"]
     assert all(p.read_bytes() == b for p,b in original.items())
     with pytest.raises(SystemExit):
@@ -124,7 +115,7 @@ def test_one_seed_nine_jobs_all_roles_and_missing_measurements(tmp_path):
     rows = list(tool._rows(data))
     assert len(rows) == 18+12+14+1
     unavailable = [r for r in rows if r["unavailable"]]
-    assert len(unavailable) == 9 and all(r["mm_value"] is r["deg_value"] is None for r in unavailable)
+    assert len(unavailable) == 6 and all(r["mm_value"] is r["deg_value"] is None for r in unavailable)
     assert {r["name"] for r in rows if r["job"]=="I3"} == {"base","tcp","old_lamp","new_lamp"}
     assert len([r for r in rows if r["role"]=="protected"]) == 14
     tool.write(data,tmp_path/"output")
@@ -160,15 +151,15 @@ def test_relocation_duplicates_and_mixed_shards(tmp_path):
     assert tool.analyze([moved],roots=pre,subset=True)["seeds"] == [301]
     with pytest.raises(ValueError,match="Duplicate"):
         tool.analyze([moved,moved],roots=pre,subset=True)
-    for version, method in (("v1","mask"),("v2","geometry")):
-        second = _shard(tmp_path/version,"K2",method,version)
+    for method in ("mask",):
+        second = _shard(tmp_path/method,"K2",method)
         with pytest.raises(ValueError,match="matching"):
             tool.analyze([moved,second],roots=pre,subset=True)
 
 
 @pytest.mark.parametrize("fault",["case","version","marked","unverified","clock","missing_actor","truncated"])
 def test_no_report_on_wrong_source_or_malformed_data(tmp_path, fault):
-    root = _shard(tmp_path/"run",version="v2")
+    root = _shard(tmp_path/"run")
     d = root/"K3-301"
     if fault in ("clock","missing_actor","truncated"):
         with np.load(d/"states.npz") as saved:
@@ -178,12 +169,12 @@ def test_no_report_on_wrong_source_or_malformed_data(tmp_path, fault):
         elif fault=="missing_actor":
             data.pop("SlidingDoor")
         else:
-            data["cabinet_can"] = data["cabinet_can"][:2]
+            data["meat_can"] = data["meat_can"][:2]
         np.savez(d/"states.npz", **data)
     else:
         path = {"unverified":root/"audit.json", "case":d/"case.json"}.get(fault, d/"result.json")
         record = json.loads(path.read_text())
-        record.update({"case":{"unexpected":True},"version":{"edition":"x650-nine-mask-v2"},
+        record.update({"case":{"unexpected":True},"version":{"edition":"x650-nine-midpoint"},
                        "marked":{"proposal_method":"mask_midpoint_v1"},"unverified":{"verified":False}}[fault])
         _dump(path,record)
     dest = tmp_path/"out"

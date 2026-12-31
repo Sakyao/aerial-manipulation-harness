@@ -162,7 +162,7 @@ def after_observation(model, case, report, index, method, move, view, frame, rec
                 plan = side_plan.transfer(case, view, decision["center"], index,
                                           yaw=decision["yaw"], pickup=pickup)
             except ValueError as error:
-                if str(error) != "Transfer exceeds the V5 time budget":
+                if str(error) != "Transfer exceeds the time budget":
                     raise
                 refusal = "reference_time_budget"
             else:

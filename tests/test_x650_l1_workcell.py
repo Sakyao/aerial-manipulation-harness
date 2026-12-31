@@ -1,4 +1,4 @@
-"""Offline V5 L1 scene origin and scoring regressions for the X650."""
+"""Offline benchmark L1 scene origin and scoring regressions for the X650."""
 import json
 import sys
 from types import SimpleNamespace

@@ -49,9 +49,9 @@ def config():
 def test_plan_and_checkpoint(tmp_path):
     plan = dict(jobs=list(a.JOBS), seeds=[911,912,913], episodes=a._items(a.JOBS,[911,912,913]),
                 config=config())
-    assert len(plan["episodes"]) == 54
-    assert plan["config"]["observation_policy"] == "depth_evidence_v4"
-    assert plan["config"]["protocol"] == "x650-rgb-agent-v2"
+    assert len(plan["episodes"]) == 36
+    assert plan["config"]["observation_policy"] == "feedback_depth"
+    assert plan["config"]["protocol"] == "x650-rgb-agent"
     assert plan["config"]["carry_profile"] == a.carry_limits.VERSION
     assert plan["config"]["offset_m"]["K1"] == [0.,-.26]
     f = tmp_path/"schedule.json"
@@ -228,7 +228,7 @@ def interrupted(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "Worker", create)
     monkeypatch.setattr(a, "_launch", launch)
     monkeypatch.setattr(a.runner, "_read_episode", replay)
-    monkeypatch.setattr(a.benchmark_v2, "_evidence", lambda *args: {"layer_sha256":"c"})
+    monkeypatch.setattr(a.benchmark, "evidence", lambda *args: {"layer_sha256":"c"})
     with pytest.raises(RuntimeError, match="Stopped between episodes"):
         a.main(cmd)
     assert state.launched == [0,1]

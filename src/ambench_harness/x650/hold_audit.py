@@ -2,7 +2,7 @@
 
 No contact pairs, forces or object dimensions are available in the two logs.
 Even perfectly rigid co-motion cannot prove contact, distinguish a kinematic
-attachment or certify placement. The V5 judge and its scores are unchanged.
+attachment or certify placement. The benchmark judge and its scores are unchanged.
 """
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -114,7 +114,7 @@ def audit(states, flight, phases, *, anchor=(0., 0., 0.), axis=(0., 0., 1.)):
     ticks = np.arange(len(a))
     after = ticks >= start
     # A release is expected only inside the scheduled open phase. A wide
-    # part can exceed the old V5 limit under a sustained closing command.
+    # part can exceed the old benchmark limit under a sustained closing command.
     holding = after & (pick | transit)
     opening = command >= max(baseline - .001, command[start] + .001)
     full = gap >= opened - .001
@@ -129,7 +129,7 @@ def audit(states, flight, phases, *, anchor=(0., 0., 0.), axis=(0., 0., 1.)):
     rotation = tool.inv() * obj
     drift = np.linalg.norm(relative - relative[start], axis=1)
     turn = (rotation[start].inv() * rotation).magnitude()
-    # The 20 mm translation bound follows V5 extraction. A 0.1 rad change
+    # The 20 mm translation bound follows benchmark extraction. A 0.1 rad change
     # moves a point 100 mm away by about 10 mm. Both are diagnostic limits.
     slip = (drift > .020) | (turn > .1)
     near = np.linalg.norm(relative - hand.tip_offset, axis=1) < .10

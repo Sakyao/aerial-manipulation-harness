@@ -7,11 +7,36 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import delivery, lamp, lamp_v3, lamp_v4, side_plan as plan
+from . import delivery, side_plan as plan
 from .high_layout import WALL, SPARE, RETURN, OVERVIEW, FOCAL_MM
 
-VERSION = "high-lamp-v6"
+VERSION = "high-lamp"
+MASS = .085
+WIDTH = .040
 ORDERS = {"I1": ("old_lamp",), "I2": ("new_lamp",), "I3": ("old_lamp", "new_lamp")}
+
+
+TEXTURES = Path(__file__).resolve().parents[1] / "unified" / "textures"
+MAPS = {
+    "brown_planks_03": ("diff", "nor_gl", "rough"),
+    "cardboard_box_01": ("diff",),
+    "concrete_wall_004": ("diff", "nor_gl", "rough"),
+    "corrugated_iron": ("diff", "nor_gl", "rough"),
+    "plastered_wall_02": ("diff", "nor_gl"),
+    "red_brick_03": ("diff", "nor_gl"),
+}
+
+
+def _textures():
+    names = [f"{base}_{suffix}_1k.jpg" for base, suffixes in MAPS.items() for suffix in suffixes]
+    return {key: sha256((TEXTURES/key).read_bytes()).hexdigest() for key in names}
+
+
+def _validate(case, expected):
+    if any(case.get(k) != v for k, v in expected.items()) or type(case.get("seed")) is not int:
+        raise ValueError("Wrong lamp workbench or trial identity")
+    if type(case.get("station_jitter", False)) is not bool:
+        raise ValueError("Invalid lamp camera perturbation")
 
 
 def make_case(job, seed):
@@ -22,19 +47,19 @@ def make_case(job, seed):
                 preview_order="R"+job[1], objects=objects, randomized=False,
                 seat=list(WALL), supply=list(SPARE), recycle=list(RETURN),
                 socket=[WALL[0]+.0322, *WALL[1:]], axis=[1., 0., 0.],
-                width_m=.040, tip_offset_m=.047, opening_m=[.028, .015],
-                socket_depth_m=.0158, mass_kg=lamp.MASS,
+                width_m=WIDTH, tip_offset_m=.047, opening_m=[.028, .015],
+                socket_depth_m=.0158, mass_kg=MASS,
                 overview=dict(eye=list(OVERVIEW[0]), focus=list(OVERVIEW[1]), focal_mm=FOCAL_MM))
 
 
 def build(case):
     """Add passive contact geometry to the start layout only. No joints, pose drives or latches."""
     from pxr import Gf, UsdGeom, UsdPhysics
-    from . import lamp_v6
+    from . import lamp_preview
     from ..unified.interiors import Set, STEEL
 
-    lamp_v3._validate(case, make_case(case["job"], case["seed"]))
-    stage = lamp_v6.build(case["preview_order"], "start")
+    _validate(case, make_case(case["job"], case["seed"]))
+    stage = lamp_preview.build(case["preview_order"], "start")
     stage.RemovePrim("/World/Cameras")
     world = stage.GetDefaultPrim()
     world.ClearCustomDataByKey("previewOnly")
@@ -106,7 +131,47 @@ def build(case):
 
 
 def compose(case, output_dir):
-    return lamp_v4.compose(case, output_dir, factory=make_case, builder=build)
+    _validate(case, make_case(case["job"], case["seed"]))
+    root = Path(output_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / (case["scene"] + ".usda")
+    if path.exists() or path.with_suffix(".json").exists():
+        raise FileExistsError(path)
+    textures = _textures()
+    stage = build(case)
+    if not stage.GetRootLayer().Export(str(path)):
+        raise OSError(f"Cannot export {path}")
+    report = dict(case, layer_sha256=sha256(path.read_bytes()).hexdigest(), textures_sha256=textures)
+    path.with_suffix(".json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    return path, report
+
+
+def check_report(case, report):
+    expected = make_case(case["job"], case["seed"])
+    _validate(case, expected)
+    if "station_jitter" in case:
+        expected["station_jitter"] = case["station_jitter"]
+    if report != dict(expected, layer_sha256=report["layer_sha256"], textures_sha256=_textures()):
+        raise ValueError("Wrong factory scene or texture checksums")
+
+
+def add_scene(cfg, sim_utils, case, output_dir, *, prepared=None):
+    """For IsaacPlant.setup_scene. No grip constraints or per-step pose writes."""
+    from isaaclab.assets import RigidObjectCfg
+    from pxr import UsdGeom
+
+    _validate(case, make_case(case["job"], case["seed"]))
+    path, report = prepared if prepared is not None else compose(case, output_dir)
+    check_report(case, report)
+    world = UsdGeom.Xform.Define(sim_utils.get_current_stage(), "/World").GetPrim()
+    if not world.GetReferences().AddReference(str(path), "/World"):
+        raise RuntimeError(f"Cannot reference {path}")
+    for name, xyz in report["objects"].items():
+        if not world.GetChild(name):
+            raise ValueError(f"Missing lamp {name}")
+        setattr(cfg, name, RigidObjectCfg(prim_path="/World/" + name, spawn=None,
+                init_state=RigidObjectCfg.InitialStateCfg(pos=tuple(xyz), rot=(0., 0., 0., 1.))))
+    return report
 
 
 def evidence(folder, job, seed):
@@ -122,7 +187,7 @@ def evidence(folder, job, seed):
 
     raw, meta, layer = read("case.json"), read(name+".json"), read(name+".usda")
     case, scene = json.loads(raw), json.loads(meta)
-    lamp_v4.check_report(case, scene, factory=make_case)
+    check_report(case, scene)
     digest = sha256(layer).hexdigest()
     if (scene != json.loads(read("scene.json")) or digest != scene["layer_sha256"]
             or not layer.startswith(b"#usda ") or b"previewOnly" in layer
@@ -185,7 +250,9 @@ def transfer(route, case, point, index, *, insertion_offset=None):
 
 @contextmanager
 def installed(method):
-    from . import high_score, rgbd
+    from . import rgbd
+    if method not in ("geometry", "mask"):
+        raise ValueError("Unknown proposal method")
     configure = rgbd.configure
 
     def sensors(cfg, *, overview=False):
@@ -193,9 +260,6 @@ def installed(method):
         if overview:
             cfg.overview.spawn.focal_length = FOCAL_MM
 
-    with (lamp_v3.installed(method), patch.object(lamp, "make_case", make_case),
-          patch.object(lamp, "compose", compose), patch.object(lamp, "score", high_score.evaluate),
-          patch.object(plan, "targets", targets), patch.object(plan, "station", station),
-          patch.object(plan, "posture", posture), patch.object(plan, "_lamp", transfer),
+    with (patch.object(plan, "posture", posture),
           patch.object(rgbd, "configure", sensors)):
         yield

@@ -38,11 +38,13 @@ def worker(monkeypatch):
             (out / "failure.txt").write_text("Isaac crashed")
             return subprocess.CompletedProcess(cmd, 1)
         job, seed = out.name.split("-")
-        # First-view rejection has no motion. A refusal after reobservation does.
+        # A measured refusal has no gripper motion.
         refused = job == "K1"
-        video = "--video" in cmd and not (refused and seed == "302")
+        video = "--video" in cmd and not refused
         raw = dict(job=job, seed=int(seed), controller="arc_nmpc", fast_control=True, retries=0,
                    nmpc=dict(interface="native"), video="verified" if video else "not_recorded")
+        raw.update(**batch.benchmark._labels("geometry"), perception=batch.benchmark.cloud_execution.PERCEPTION,
+                   edition_evidence={"job":job})
         (out / "result.json").write_text(json.dumps(raw))
         return subprocess.CompletedProcess(cmd, 0)
 
@@ -50,17 +52,18 @@ def worker(monkeypatch):
         state.checks.append((out.name, video))
         data = _read(out / "result.json")
         job = data["job"]
-        if job.endswith("1"):
+        if batch.top_entry(job):
             assert video  # Decode recorded videos even if not required by the manifest.
-            return dict(data, observation_policy="depth_evidence_v4", finger_slew_from="reference",
+            return dict(data, observation_policy=batch.PROTOCOL["observation_policy"], finger_slew_from="reference",
                         compensation_limit_n=6., carry_offset_m=0., settle_checked=True,
-                        solver_interface="native", viewpoint_mode="on_rejection",
+                        solver_interface="native", viewpoint_mode="single",
                         outcome="no_grasp" if job == "K1" else "delivery_success", success=job != "K1",
                         stages=dict(grasp=job != "K1"), audit_passed=False if job == "I1" else None,
-                        viewpoint_tick=630 if job == "K1" and data["seed"] == 301 else None)
-        return dict(data, selector="adaptive", station_jitter=job in ("I2", "I3"), replayed_reference=True,
+                        viewpoint_tick=None)
+        return dict(data, selector="stable", station_jitter=job in batch.LAMPS, replayed_reference=True,
                     score=dict(outcome="dropped", success=False, cycles=[dict(grasp=True)]))
 
+    monkeypatch.setattr(batch.benchmark, "evidence", lambda out, job, seed, method: {"job":job})
     monkeypatch.setattr(batch.subprocess, "run", launch)
     monkeypatch.setattr(batch.check_l1, "check_episode", check)
     monkeypatch.setattr(batch.check_side, "check", check)
@@ -83,16 +86,16 @@ def test_nine_jobs_use_separate_fixed_protocol_processes(tmp_path, worker, flags
         assert json.loads((root / "logs" / f"{name}.log").read_text()) == cmd
         assert {"--arc-native", "--fast-control"} <= set(cmd)
         assert ("--video" in cmd) == ("--video-all" in flags or seed == "302")
-        assert ("--station-jitter" in cmd) == (job in ("I2", "I3"))
-        if job.endswith("1"):
-            assert _arg(cmd, "-m").endswith(".l1") and _arg(cmd, "--observation-policy") == "v4"
+        assert ("--station-jitter" in cmd) == (job in batch.LAMPS)
+        if batch.top_entry(job):
+            assert _arg(cmd, "-m").endswith(".benchmark") and _arg(cmd, "--observation-policy") == "stable"
             assert "--selector" not in cmd
         else:
-            assert _arg(cmd, "-m").endswith(".side_trial") and _arg(cmd, "--selector") == "adaptive"
+            assert _arg(cmd, "-m").endswith(".benchmark") and _arg(cmd, "--selector") == "stable"
             assert "--observation-policy" not in cmd
     assert report["jobs"]["K1"][0]["outcome"] == "no_grasp"
     assert report["jobs"]["K1"][0]["video"] == "not_recorded"
-    assert report["jobs"]["I1"][0]["score"]["audit_passed"] is False
+    assert report["jobs"]["I1"][0]["station_jitter"] is True
     assert report["jobs"]["A3"][0]["score"]["cycles"] == [dict(grasp=True)]
     assert not report["jobs"]["A3"][0]["success"]
 
@@ -117,7 +120,7 @@ def test_infrastructure_failure_does_not_stop_or_repeat_trials(tmp_path, worker)
 
 
 @pytest.mark.parametrize("key,value", [("fast_control", False), ("nmpc", {"interface": "python"}),
-                                      ("seed", 123), ("video", "not_recorded"), ("retries", 1)])
+                                      ("seed", 123), ("video", "verified"), ("retries", 1)])
 def test_resume_rechecks_without_replacing_completed_evidence(tmp_path, worker, key, value):
     root = tmp_path / "run"
     args = _args(root) + ["--video-all"]

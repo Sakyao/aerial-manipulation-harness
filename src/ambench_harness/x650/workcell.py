@@ -1,4 +1,4 @@
-"""Native V5 L1 scenes and offline scoring of continuous X650 observations."""
+"""Native L1 scenes and offline scoring of continuous X650 observations."""
 import json
 import os
 from pathlib import Path
@@ -33,13 +33,13 @@ def _check_case(case, report=None):
 
 
 def root_position(report, target):
-    """Initial USD rigid-body origin, subtracting the rotated V5 landmark offset."""
+    """Initial USD rigid-body origin, subtracting the rotated benchmark landmark offset."""
     orientation = missions.rotation(report["rotations"][target])
     return np.asarray(report["objects"][target]) - orientation.apply(report["anchors"][target])
 
 
 def measured_center(report, target, pose):
-    """V5 landmark from a live Isaac Lab root pose (XYZ, xyzw)."""
+    """benchmark landmark from a live Isaac Lab root pose (XYZ, xyzw)."""
     pose = np.asarray(pose, dtype=float)
     if pose.shape != (7,) or not np.isfinite(pose).all() or abs(np.linalg.norm(pose[3:]) - 1.) > 1.e-4:
         raise ValueError("Expected a finite root XYZ and unit xyzw quaternion")
@@ -47,15 +47,15 @@ def measured_center(report, target, pose):
 
 
 def compose(case, output_dir):
-    """Build the same per-seed USD and manifest used by the V5 native work order."""
+    """Build the same per-seed USD and manifest used by the native work order."""
     _check_case(case)
     return compose_native(case, output_dir)
 
 
 def compose_native(case, output_dir):
-    """Resolve local assets for either vertical or side-entry V5 work orders."""
+    """Resolve local assets for either vertical or side-entry benchmark work orders."""
     if case["mode"] != "native" or case["job"] not in missions.JOBS:
-        raise ValueError("Expected a native V5 work order")
+        raise ValueError("Expected a native benchmark work order")
     root = Path(output_dir).resolve()
     path = root / (case["scene"] + ".usda")
     air = Path(os.environ.get("AIRVLA_ROOT", ROOT / "benchmarks/air_vla")).expanduser()
@@ -83,7 +83,7 @@ def add_scene(cfg, sim_utils, case, output_dir, *, prepared=None):
     if not stage.GetPrimAtPath(target):
         raise RuntimeError(f"Missing dynamic target {target}")
     # The USD already owns shape, mass, collision and pose. No actor spawner or
-    # post-reset position writes. Isaac Lab 3 expects xyzw, V5 stores wxyz.
+    # post-reset position writes. Isaac Lab 3 expects xyzw, benchmark stores wxyz.
     quat = np.roll(report["rotations"][target], -1)
     cfg.stock = RigidObjectCfg(prim_path=target, spawn=None,
         init_state=RigidObjectCfg.InitialStateCfg(pos=tuple(root_position(report, target).tolist()),
@@ -92,7 +92,7 @@ def add_scene(cfg, sim_utils, case, output_dir, *, prepared=None):
 
 
 def score(case, report, trace, phases, *, expected_ticks=None, side_entry=False):
-    """Replay measured states through the V5 judge, without issuing commands.
+    """Replay measured states through the benchmark judge, without issuing commands.
 
     One row per 120 Hz physics tick: t, target root XYZ + xyzw, pad midpoint TCP
     XYZ + xyzw, measured left and right finger travel. Time starts after
@@ -125,7 +125,7 @@ def score(case, report, trace, phases, *, expected_ticks=None, side_entry=False)
     trial.initial = {"poses": {case["target"]: poses[0]}}
     for i, phase in enumerate(phases):
         if phase != trial.phase:
-            # V5 scores the last state of the previous phase at each boundary.
+            # benchmark scores the last state of the previous phase at each boundary.
             trial._finish_lift(float(a[i-1, 0]))
         # Same budget cutoffs as TransferTrial.update. Never score past timeout.
         limit = (trial.request["duration"] if phase == "pick"
@@ -186,11 +186,11 @@ def _observations(case, report, trace, phases, *, side_entry=False):
 
 
 def audit(case, report, trace, phases):
-    """Independent I1 consistency diagnostics. No controller or V5 score inputs.
+    """Independent I1 consistency diagnostics. No controller or benchmark score inputs.
 
     Compare the two measured pad faces to the nominal 45 mm stock width.
     Near-contact geometry cannot establish actual contact force. The gap
-    and drift limits are specific to the X650 slow lift, not V5 thresholds.
+    and drift limits are specific to the X650 slow lift, not benchmark thresholds.
     """
     from .search import calibrated_hand
 

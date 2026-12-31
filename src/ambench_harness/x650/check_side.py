@@ -65,7 +65,7 @@ def _command_values(recorded, choice, replayed):
     return result
 
 
-def _verify_route(model, case, report, data, out, selector, current):
+def _verify_route(model, case, report, data, out, selector):
     """Rebuild from public tools or the explicit nominal expert, depending on the recorded arm."""
     observations = _raw(out/"observations.json")
     expected, exposure, decisions = [], [], []
@@ -85,8 +85,6 @@ def _verify_route(model, case, report, data, out, selector, current):
         if seq >= len(observations):
             raise ValueError("Missing observation")
         record = observations[seq]
-        if not current:
-            tick = record["tick"]
         if not 0 <= tick < len(ids) or ids[tick] != index:
             raise ValueError("Camera timestamp outside cycle")
         file = out / (f"wrist_{index+1}" + ("_second" if second else "") + ".npz")
@@ -102,11 +100,6 @@ def _verify_route(model, case, report, data, out, selector, current):
         return _command_values(observations[len(exposure)-1], choice, replayed)
 
     for index, name in enumerate(plan.targets(case)[:int(ids[-1])+1]):
-        if not current:
-            if index < len(observations):
-                observe(index, name, False)
-                refusal = observations[index].get("refusal")
-            continue
         pre = plan.access(case, report, index, previous)
         if pre is not None:
             move(pre)
@@ -116,32 +109,25 @@ def _verify_route(model, case, report, data, out, selector, current):
                                               replay_command=command)
         if refusal:
             break
-    if current:
-        for k, (recorded, rebuilt) in enumerate(zip(observations, decisions)):
-            if set(recorded) != set(rebuilt):
-                raise ValueError("Unexpected observation fields")
-            _match("observations.json", recorded, rebuilt)
-            if "decision" in rebuilt and selector not in side_policy.cloud_grasp.POLICIES:
-                index = int(ids[rebuilt["tick"]])
-                estimate = np.asarray(rebuilt["decision"]["center"])
-                exposure[k]["selection_error_mm"] = float(1000*np.linalg.norm(
-                    estimate-plan.nominal_pick(case, report, index)))
+    for recorded, rebuilt in zip(observations, decisions):
+        if set(recorded) != set(rebuilt):
+            raise ValueError("Unexpected observation fields")
+        _match("observations.json", recorded, rebuilt)
     if len(observations) != len(exposure) or len(list(out.glob("wrist_*.npz"))) != len(exposure):
         raise ValueError("Unexpected wrist exposure")
-    if current:
-        for field, key in (("phase", "phases"), ("segment", "segments")):
-            if not np.array_equal(data[field], np.concatenate([getattr(p, key) for p in expected])):
-                raise ValueError(f"Unexpected {field} sequence")
-        _timeline("TCP references", data["reference"],
-                  np.vstack([np.column_stack((p.tcp, p.grip)) for p in expected]), 2.e-6)
-        _timeline("Velocity references", data["velocity"], np.vstack([p.velocity for p in expected]), 2.e-6)
-        if "heading" in data:
-            offset, _ = plan.posture(model)
-            _timeline("yaw references", data["heading"], np.concatenate([p.heading for p in expected]))
-            _timeline("base velocity references", data["base_velocity"],
-                      np.vstack([p.base(offset)[1] for p in expected]))
-        elif selector == "adaptive" or selector in side_policy.cloud_grasp.POLICIES:
-            raise ValueError("Missing adaptive heading")
+    for field, key in (("phase", "phases"), ("segment", "segments")):
+        if not np.array_equal(data[field], np.concatenate([getattr(p, key) for p in expected])):
+            raise ValueError(f"Unexpected {field} sequence")
+    _timeline("TCP references", data["reference"],
+              np.vstack([np.column_stack((p.tcp, p.grip)) for p in expected]), 2.e-6)
+    _timeline("Velocity references", data["velocity"], np.vstack([p.velocity for p in expected]), 2.e-6)
+    if "heading" in data:
+        offset, _ = plan.posture(model)
+        _timeline("yaw references", data["heading"], np.concatenate([p.heading for p in expected]))
+        _timeline("base velocity references", data["base_velocity"],
+                  np.vstack([p.base(offset)[1] for p in expected]))
+    else:
+        raise ValueError("Missing measured heading")
     return exposure, refusal
 
 
@@ -176,7 +162,7 @@ def _continuous(data, model):
                 peak_tool_angle_deg=float(np.rad2deg(angle.max())))
 
 
-def check(out, *, video=False, historical=False):
+def check(out, *, video=False):
     out = Path(out)
     if (out/"failure.txt").exists():
         raise ValueError("Simulator setup or runtime error")
@@ -196,9 +182,8 @@ def check(out, *, video=False, historical=False):
     if (type(jitter) is not bool or jitter != case.get("station_jitter", False)
             or jitter and not case["job"].startswith("I")):
         raise ValueError("Unexpected camera station mode")
-    current = result.get("route_version") == plan.VERSION
-    if not current and not historical:
-        raise ValueError("Use --historical for score-only replay of an older development route")
+    if result.get("route_version") != plan.VERSION:
+        raise ValueError("Expected the active measured route")
     with np.load(out/"states.npz", allow_pickle=False) as raw:
         data = dict(raw)
     count = len(data["t"])
@@ -206,7 +191,7 @@ def check(out, *, video=False, historical=False):
     evidence = _continuous(data, model)
     for key, pose in settled["settled"].items():
         _timeline("first "+key, data[key][0], np.asarray(pose))
-    observed, refusal = _verify_route(model, case, report, data, out, selector, current)
+    observed, refusal = _verify_route(model, case, report, data, out, selector)
     score = side_score.score(case, report, data, refusal=refusal)
     _match("result.json", result, dict(score, job=case["job"], seed=case["seed"], hz=HZ,
             platform="x650_tilt", engine="isaac_lab_physx", controller="arc_nmpc", retries=0, ticks=count,
@@ -222,7 +207,7 @@ def check(out, *, video=False, historical=False):
         check_l1._video(out, count)
     return dict(job=case["job"], seed=case["seed"], selector=selector, fast_control=fast, station_jitter=jitter,
         seconds=count/HZ, task_version=result["task_version"], route_version=result.get("route_version"),
-        planned_targets=len(plan.targets(case)), replayed_reference=current, observations=observed,
+        planned_targets=len(plan.targets(case)), replayed_reference=True, observations=observed,
         video="verified" if recorded else "not_recorded", video_frames=result["video_frames"],
         nmpc=result["nmpc"], **evidence, score=score)
 
@@ -231,13 +216,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", type=Path, nargs="+")
     parser.add_argument("--video", action="store_true", help="Require video for every episode")
-    parser.add_argument("--historical", action="store_true", help="Allow score-only audit of previous routes")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     rows, errors = [], []
     for folder in args.folders:
         try:
-            rows.append(dict(directory=folder.name, **check(folder, video=args.video, historical=args.historical)))
+            rows.append(dict(directory=folder.name, **check(folder, video=args.video)))
         except (OSError, KeyError, ValueError, IndexError, TypeError) as exc:
             errors.append(dict(directory=folder.name, detail=str(exc)))
     summary = json.dumps(dict(episodes=rows, errors=errors), indent=2, allow_nan=False)

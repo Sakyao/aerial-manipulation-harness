@@ -53,7 +53,7 @@ def test_reuse_ordinary_failure_but_never_incomplete_evidence(tmp_path,monkeypat
         data = dict(success=False,outcome="no_grasp",job=job,seed=int(seed),verified=True)
         p.batch._save(out/"logs"/(out.name+".exit.json"),dict(returncode=0))
         p.batch._save(out/"audit.json",dict(inputs=[str(out)],planned=1,checked=1,verified=True,
-                       protocol=dict(version=p.version.VERSIONS[out.parent.name]),jobs={job:[data]}))
+                       protocol=dict(version=p.benchmark.VERSIONS[out.parent.name]),jobs={job:[data]}))
         return SimpleNamespace(returncode=0,pid=1,poll=lambda:0)
 
     monkeypatch.setattr(p.subprocess,"Popen",launch)

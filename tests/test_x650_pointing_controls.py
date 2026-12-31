@@ -43,11 +43,11 @@ def test_same_receipts_from_relocated_model_archive_no_inference(matrix,monkeypa
     report = json.loads((output/"controls.json").read_text())
     t = report["totals"]
     assert report["unobserved"] == original["unobserved"] and report["model_log_rechecked"]
-    assert (t["both"],t["model_only"],t["center_only"],t["neither"]) == (7,0,2,1)
-    assert t["model_rate"] == original["totals"]["hit_per_observation"] == .7
-    assert t["model_minus_center"] == -.2 and t["center_degenerate"]
-    assert t["model_minus_prior"] == .7 and t["prior_delta_percentile_95"] == [.7,.7]
-    assert t["model_only_vs_prior"] == 7 and t["prior_neither"] == 3
+    assert (t["both"],t["model_only"],t["center_only"],t["neither"]) == (6,0,3,1)
+    assert t["model_rate"] == original["totals"]["hit_per_observation"] == .6
+    assert t["model_minus_center"] == -.3 and t["center_degenerate"]
+    assert t["model_minus_prior"] == .6 and t["prior_delta_percentile_95"] == [.6,.6]
+    assert t["model_only_vs_prior"] == 6 and t["prior_neither"] == 4
     assert t["other_comparable"] == 0 and t["other_rate"] is t["model_minus_other"] is None
     assert report["by_job"]["K3"]["center_delta_percentile_95"] is None
     assert report["by_job"]["K2"]["model_rate"] == 0

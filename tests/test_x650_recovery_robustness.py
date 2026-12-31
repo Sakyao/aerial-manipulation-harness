@@ -40,7 +40,7 @@ def _plans(tmp_path, study):
     return roots
 
 
-@pytest.mark.parametrize("study,count,n", [("k1",100,10), ("transfer",60,10), ("agent",54,9)])
+@pytest.mark.parametrize("study,count,n", [("k1",100,10), ("transfer",60,10), ("agent",36,6)])
 def test_registration_rejects_partial_substitution_duplicates_and_extra_runs(tmp_path, study, count, n):
     roots = _plans(tmp_path,study)
     roles, units, notes = r._matrix(study,roots[::-1])
@@ -223,10 +223,10 @@ def test_output_is_separate_and_verifier_failure_cannot_create_gains(tmp_path, m
     out = tmp_path/"checks"
     assert r.main(args+[str(out)]) == 0
     report = r._read(out/"robustness.json")
-    assert report["planned_episodes"] == 54 and report["planned_units"] == 9
+    assert report["planned_episodes"] == 36 and report["planned_units"] == 6
     for details in report["jobs"].values():
         assert details["n_by_tier"]["original"] == 2 and details["n_by_tier"]["exact_joint"] == 1
-    assert len(report["pairs"]) == 9*15 and (out/"effects.tsv").is_file()
+    assert len(report["pairs"]) == 6*15 and (out/"effects.tsv").is_file()
     with pytest.raises(ValueError):
         r.main(args+[str(out)])
     with pytest.raises(ValueError):

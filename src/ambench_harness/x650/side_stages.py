@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 from ..unified import missions
 from ..unified.stages import digest, TOLERANCE
-from . import check_side, lamp, side_plan, side_score
+from . import check_side, high_lamp, high_score, side_plan, side_score
 from .flight import HZ
 from .model import X650Model
 
@@ -94,7 +94,7 @@ def _lamp_events(data, score, name, phases, segments):
         if aligned and not held:
             raise ValueError("Lamp placement without continuous carry")
     evidence["held_through_carry"] = held
-    # No standalone transport score exists in lamp-v1. Do not replace insert with a TCP proximity test.
+    # No standalone transport score exists in high fixture. Do not replace insert with a TCP proximity test.
     eligible = dict(grasp=True, transport=grasp is True, place=held is True, retreat=released is True)
     verdict = dict(grasp=grasp, transport=None, place=(aligned is True and released is True)
                    if aligned is not None else None, retreat=retreat)
@@ -102,14 +102,14 @@ def _lamp_events(data, score, name, phases, segments):
 
 
 def _lamp_carry(data, key, grip, stop):
-    """Diagnostic only. Use lamp-v1 measured hold limits through the final carry sample."""
+    """Diagnostic only. Use high fixture measured hold limits through the final carry sample."""
     tcp, obj, fingers = (data[k][grip:stop] for k in ("tcp", key, "fingers"))
     wrist = Rotation.from_quat(tcp[:, 3:]).inv()
     local = wrist.apply(obj[:, :3]-tcp[:, :3])
-    orient = wrist*Rotation.from_quat(obj[:, 3:])
+    orient = high_score.tool_rotation*(wrist*Rotation.from_quat(obj[:, 3:]))
     gap = X650Model("tilt").opening(0.) + fingers.sum(axis=1)
     centered = np.abs(local[:, 1]-(fingers[:, 0]-fingers[:, 1])/2) <= .005
-    held = (centered & (abs(gap-lamp.BODY[1]) <= .004) & (abs(local[:, 0]) <= .014)
+    held = (centered & (abs(gap-high_lamp.WIDTH) <= .004) & (abs(local[:, 0]) <= .014)
             & (abs(local[:, 2]) <= .011) & (orient.magnitude() <= .14)
             & (np.linalg.norm(local-local[0], axis=1) <= .010)
             & ((orient[0].inv()*orient).magnitude() <= .12))
@@ -245,19 +245,17 @@ def _keys(scene, job):
     return sorted(actors)
 
 
-def _read(folder, historical):
+def _read(folder):
     folder = Path(folder)
-    checked = check_side.check(folder, historical=historical)
+    from . import benchmark
+    job = check_side._raw(folder/"case.json")["job"]
+    with benchmark.installed(), benchmark.scene(job, "geometry"):
+        checked = check_side.check(folder)
     case, scene, result, records = [check_side._raw(folder/f"{k}.json")
                                    for k in ("case", "scene", "result", "observations")]
     with np.load(folder/"states.npz", allow_pickle=False) as stream:
         data = dict(stream)
     n = len(data["t"])
-    if ("heading" in data) != ("base_velocity" in data):
-        raise ValueError("Partial heading record")
-    if "heading" not in data:
-        data["heading"] = np.zeros(n)
-        data["base_velocity"] = data["velocity"].copy()
     actors = _keys(scene, case["job"])
     if set(data) != COMMANDS | {"t", "tcp", "base", "arm", "tilt", "fingers", "skid", *actors}:
         raise ValueError("Unexpected trajectory columns")
@@ -309,8 +307,8 @@ def _handoff(row, data, tick, index, label, eligible, exposures, cache):
         prior_command_count=tick, measured_state_count=tick+1, prefix_sha256=cache[tick])
 
 
-def extract(folder, *, historical=False):
-    return _read(folder, historical)[0]
+def extract(folder):
+    return _read(folder)[0]
 
 
 def _differences(left, right, actors, tick):
@@ -368,8 +366,8 @@ def _compare(first, second):
                 handoffs=results)
 
 
-def compare(first, second, *, historical=False):
-    return _compare(_read(first, historical), _read(second, historical))
+def compare(first, second):
+    return _compare(_read(first), _read(second))
 
 
 def _context(row, tick, exposures):
@@ -410,7 +408,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--peer", type=Path, help="Check all common starts against another recorded episode")
-    parser.add_argument("--historical", action="store_true", help="Allow legacy score-only records for inspection")
     parser.add_argument("--output", type=Path, help="New JSON report, otherwise stdout")
     parser.add_argument("--handoff", help="Private prefix to extract, e.g. 2.grasp or 1.transport")
     parser.add_argument("--prefix-out", type=Path, help="New NPZ file containing the measured history and commands")
@@ -422,13 +419,13 @@ def main(argv=None):
         parser.error("Use a new report path distinct from the prefix")
     # Release the full telemetry after each source in a batch.
     if args.peer or args.handoff:
-        source = _read(args.folders[0], args.historical)
+        source = _read(args.folders[0])
         rows = [source[0]]
     else:
-        rows = [extract(folder, historical=args.historical) for folder in args.folders]
+        rows = [extract(folder) for folder in args.folders]
     out = dict(protocol=PROTOCOL, episodes=rows)
     if args.peer:
-        peer = _read(args.peer, args.historical)
+        peer = _read(args.peer)
         out["episodes"].append(peer[0])
         out["comparison"] = _compare(source, peer)
     if args.handoff:

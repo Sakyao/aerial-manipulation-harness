@@ -76,7 +76,7 @@ def describe(report):
     if not dual:
         return result
 
-    with paired.mask_study.audit_context():
+    with paired.benchmark.audit_context("mask"):
         baseline, right = _arm(report["baseline"], allow_partial=False)
     keys = list(export.GRID)
     _require([(r["job"], r["seed"]) for r in report["matching"]] == keys, "Missing matching evidence")

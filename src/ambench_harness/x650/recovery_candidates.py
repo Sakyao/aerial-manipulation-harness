@@ -38,7 +38,7 @@ def _signature(value):
 def screen(states, flight, anchor, axis, *, grasp, eligible):
     """Private diagnostic screen on a pick prefix. No carry or release evidence.
 
-    grasp and eligible are the V5 grasp and transport-start verdicts recomputed
+    grasp and eligible are the benchmark grasp and transport-start verdicts recomputed
     by check_l1. They concern the observed pick, not the final task result.
     """
     if len(states) != HANDOFF+1 or len(flight) != len(states):

@@ -186,7 +186,7 @@ def test_independent_study_never_mixes_with_primary(monkeypatch, tmp_path, segme
         output.mkdir()
         raw=simulate(output)
         raw.update(edition=t.EPISODE,point_protocol=t.VERSION, checkpoint_sha256=kwargs["checkpoint_sha256"],
-                   physical_evidence={"edition":"x650-nine-v2"})
+                   physical_evidence={"edition":"x650-nine-measured"})
         t.pointing._write(output/"result.json",raw)
         return SimpleNamespace(returncode=0)
     def physical(out,**flags):
@@ -194,13 +194,13 @@ def test_independent_study_never_mixes_with_primary(monkeypatch, tmp_path, segme
         seed=int(out.name.split("-")[-1])
         return dict(job="K1",seed=seed,fast_control=True,controller="arc_nmpc",solver_interface="native",
                     settle_checked=True,finger_slew_from="reference",compensation_limit_n=6.,
-                    carry_offset_m=0.,viewpoint_mode="on_rejection", observation_policy="depth_evidence_v4",
+                    carry_offset_m=0.,viewpoint_mode="on_rejection", observation_policy="feedback_depth",
                     video="verified",outcome="delivery_success" if seed==801 else "placement_not_stable",
                     success=seed==801, stages=dict(grasp=True), viewpoint_tick=None)
     monkeypatch.setattr(t,"Worker",Stub)
     monkeypatch.setattr(t,"_invoke",invoke)
     monkeypatch.setattr(t.check_l1,"check_episode",physical)
-    monkeypatch.setattr(t.benchmark_v2,"_evidence",lambda *a:dict(edition="x650-nine-v2"))
+    monkeypatch.setattr(t.benchmark,"evidence",lambda *a:dict(edition="x650-nine-measured"))
     hashed = []
     original = t._file_digest
     def count(path):
@@ -223,7 +223,7 @@ def test_independent_study_never_mixes_with_primary(monkeypatch, tmp_path, segme
     with pytest.raises(ValueError, match="incompatible"):
         t.main(["run",*plan,"--resume"])
     assert attempts==["K1-801","K1-802"]
-    assert t.batch.PROTOCOL["version"]=="x650-nine-v1"
+    assert t.batch.PROTOCOL["version"]==t.benchmark.VERSIONS["geometry"]
     with pytest.raises(ValueError,match="incompatible"):
         t.batch._manifest(tmp_path/"trial")
     monkeypatch.setattr(t,"Worker",lambda *a:pytest.fail("replay cannot start a model"))
@@ -261,35 +261,13 @@ def test_missing_shard_is_not_a_new_checkpoint(checkpoint):
         t._checkpoint_files(checkpoint)
 
 
-def test_legacy_read_only_evidence_lists_missing_exit_and_i1_conflict(tmp_path, monkeypatch):
-    root = tmp_path/"old"
-    out = root/"I1-101"
-    out.mkdir(parents=True)
-    protocol = t._protocol(t._identity(Stub.info), None)
-    assert protocol["version"] == "x650-point-l1-v1" and "checkpoint" not in protocol
-    t.pointing._write(root/"manifest.json", dict(protocol=protocol, jobs=["I1"], seeds=[101], video="all"))
-    t.pointing._write(out/"result.json", dict(edition=t.EPISODE, physical_evidence={}))
-    monkeypatch.setattr(t.benchmark_v2, "_evidence", lambda *a: {})
-    monkeypatch.setattr(t, "_views", lambda *a: [dict(hit=True,proposal_pixels=60,answer="point",inference_s=.3)])
-    monkeypatch.setattr(t, "Worker", lambda *a: pytest.fail("No model during verify"))
-    monkeypatch.setattr(t, "_checkpoint_files", lambda *a: pytest.fail("No model files during verify"))
-    def physical(*args, **kw):
-        return dict(job="I1",seed=101,fast_control=True,controller="arc_nmpc",solver_interface="native",
-                    settle_checked=True,finger_slew_from="reference",compensation_limit_n=6.,carry_offset_m=0.,
-                    viewpoint_mode="on_rejection",observation_policy="depth_evidence_v4",video="verified",
-                    outcome="delivery_success",success=True,stages=dict(grasp=True),viewpoint_tick=None,
-                    audit_passed=False)
-    monkeypatch.setattr(t.check_l1, "check_episode", physical)
-    assert t.main(["verify", "--input", str(root), "--output", str(tmp_path/"check")]) == 0
-    summary = t._read(tmp_path/"check"/"metrics.json")
-    assert summary["version"] == t.EPISODE
-    assert any("Checkpoint equality" in s for s in summary["limitations"])
-    info = summary["jobs"]["I1"]
-    assert info["missing_exit_seeds"] == info["audit_conflict_seeds"] == [101]
-    assert info["completed"] == 1
+def test_high_fixture_not_routed_through_overhead_pointing():
+    with pytest.raises(ValueError):
+        with t._context("example", None):
+            t.batch._validate(["I1"], [101])
 
 
-def test_single_frame_refusal_replays_with_real_v4_and_no_video(tmp_path, checkpoint):
+def test_single_frame_refusal_replays_with_real_feedback_and_no_video(tmp_path, checkpoint):
     """Synthetic flat table, scripted click, full offline replay including the solver log."""
     from test_x650_check_l1 import record, _solver_log
 
@@ -315,9 +293,9 @@ def test_single_frame_refusal_replays_with_real_v4_and_no_video(tmp_path, checkp
     result["nmpc"]["interface"] = "native"
     result.update(method="point_region_geometry", perception="wrist_rgb_point_and_axial_depth",
                   edition=t.EPISODE, point_protocol=t.VERSION, checkpoint_sha256=t.pointing._hash(assets),
-                  physical_evidence=t.benchmark_v2._evidence(out, "K1", 101, "geometry"),
+                  physical_evidence=t.benchmark.evidence(out, "K1", 101, "geometry"),
                   points_sha256=t._digest((out/"points.json").read_bytes()), fast_control=True,
-                  observation_policy="depth_evidence_v4", observation_count=1, surface_profile="unknown",
+                  observation_policy="feedback_depth", observation_count=1, surface_profile="unknown",
                   viewpoint_mode="on_rejection", viewpoint_error="geometry_search_viewpoint_no_target_depth",
                   finger_slew_from="reference", compensation_limit_n=6., carry_offset_m=0.)
     t.l1.save_json(out/"result.json", result)

@@ -89,7 +89,7 @@ def _load(path, expected):
     case = _read(path/"case.json")
     scene = _read(path/(case["scene"]+".json"))
     a, b = [np.loadtxt(path/name, delimiter=",", skiprows=1) for name in ("states.csv", "flight.csv")]
-    # The root translation can differ from the V5 landmark, particularly on A1.
+    # The root translation can differ from the benchmark landmark, particularly on A1.
     row["object"] = a[:, 1:4] + Rotation.from_quat(a[:, 4:8]).apply(scene["anchors"][case["target"]])
     row["states"], row["flight"] = a, b
     row["allocation"] = check_l1._csv(path/"allocation.csv", ALLOC, HZ+TICKS)[HZ:]

@@ -11,7 +11,7 @@ from ambench_harness.x650 import check_l1, hold_audit, workcell
 from ambench_harness.x650.calibration import compare_rates, inspect_design
 from ambench_harness.x650.delivery import PHASES, TICKS
 from ambench_harness.x650.observation import POLICY
-from ambench_harness.x650.observation_v4 import POLICY as POLICY_V4
+from ambench_harness.x650.feedback_observation import POLICY as FEEDBACK_POLICY
 
 
 def _read(path):
@@ -20,7 +20,7 @@ def _read(path):
 
 def settings(row, raw):
     # Surface fits may differ with observed geometry. The selection policy may not.
-    if (row["observation_policy"] not in (POLICY, POLICY_V4) or "ros_reference_ticks" in row
+    if (row["observation_policy"] not in (POLICY, FEEDBACK_POLICY) or "ros_reference_ticks" in row
             or not row["settle_checked"] or raw["retries"] != 0):
         raise ValueError("Expected a direct, settled, first-attempt run with the current policy")
     config = {k: row[k] for k in ("finger_slew_from", "compensation_limit_n", "controller",

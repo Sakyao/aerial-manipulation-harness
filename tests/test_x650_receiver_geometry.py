@@ -1,4 +1,4 @@
-"""V2 changes the fruit footprint, not support, transport or the default V5 judge."""
+"""Mesh scoring changes the fruit footprint, not support, transport or the default benchmark judge."""
 from contextvars import Context
 
 import numpy as np
@@ -67,7 +67,7 @@ def test_no_fallback_for_invalid_hull(vertices):
     case = _case("A3")
     with pytest.raises(ValueError, match="support_vertices"), missions.mesh_receiver():
         PlacementJudge(case, SIZE, vertices)
-    # An exception must not alter subsequent v1 scoring.
+    # An exception must not alter subsequent default scoring.
     PlacementJudge(case, SIZE)
 
 

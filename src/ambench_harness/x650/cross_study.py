@@ -11,12 +11,12 @@ import sys
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import delivery, l1, observation_v4, rgbd, workcell
+from . import delivery, l1, feedback_observation, rgbd, workcell
 from .delivery import ARM, HZ
 from ..unified.stages import digest
 
 PROTOCOL = "x650-l1-cross-v1"
-UPSTREAM = ("v4", "center")
+UPSTREAM = ("feedback", "center")
 CARRY = {"standard": 0., "bend": .08}
 HANDOFF = round(delivery.BOUNDS[0]*HZ)
 CENTER_POLICY = "privileged_settled_center_v1"
@@ -50,7 +50,7 @@ def _center_episode(plant, model, case, home, out, video, control, ros, timing, 
                     carry_offset_m, observation_policy):
     """Substitute the single upstream selector only inside its dedicated child."""
     from PIL import Image
-    if ros or active_view or not timing or observation_policy != "v4":
+    if ros or active_view or not timing or observation_policy != "feedback":
         raise ValueError("Unexpected H2 expert settings")
     target, scene = case["target"], plant.report
     if video:
@@ -111,7 +111,7 @@ def _build_hashes(build):
 
 
 def _sources():
-    paths = ("cross_study.py", "l1.py", "delivery.py", "observation_v4.py", "observation.py",
+    paths = ("cross_study.py", "l1.py", "delivery.py", "feedback_observation.py", "observation.py",
              "search.py", "carry_variant.py", "flight.py", "fast_control.py", "workcell.py", "arc_native.py")
     return {name:digest(Path(__file__).with_name(name)) for name in paths}
 
@@ -152,7 +152,7 @@ def _child(args):
         sys.argv = [argv[0], "--job", item["job"], "--seed", str(item["seed"]),
                     "--output", str(folder), "--device", "cpu", "--arc-native", "--fast-control",
                     "--arc-solver", str(args.arc_solver), "--kit-root", str(args.kit_root),
-                    "--observation-policy", "v4", "--slew-reference", "--timing",
+                    "--observation-policy", "feedback", "--slew-reference", "--timing",
                     "--no-active-view" if expert else "--active-view",
                     "--carry-offset-m", str(CARRY[item["carry"]])] + (["--video"] if plan["video"] else [])
         l1.main()
@@ -166,7 +166,7 @@ def run(args):
     items = schedule(args.jobs, args.seeds)
     plan = dict(protocol=PROTOCOL, jobs=args.jobs, seeds=args.seeds, items=items,
                 solver_files=_build_hashes(build), sources=_sources(), video=args.video,
-                observation_policy=observation_v4.POLICY, hz=HZ, handoff_tick=HANDOFF)
+                observation_policy=feedback_observation.POLICY, hz=HZ, handoff_tick=HANDOFF)
     if args.resume:
         if load(root/"schedule.json") != plan:
             raise ValueError("Resume requires exactly the original schedule and build")

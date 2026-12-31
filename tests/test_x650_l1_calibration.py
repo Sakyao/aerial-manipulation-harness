@@ -22,7 +22,7 @@ def run_batch(monkeypatch, tmp_path):
             policy = cmd[cmd.index("--observation-policy")+1]
             common = dict(job=folder.name, finger_slew_from="reference", compensation_limit_n=6.,
                           controller="arc_nmpc", solver_interface="native", surface_profile="flat",
-                          observation_policy="depth_evidence_"+policy, viewpoint_mode="on_rejection",
+                          observation_policy=policy+"_depth", viewpoint_mode="on_rejection",
                           fast_control="--fast-control" in cmd)
             # Verifier lists folders in sorted order. The first requested seed is 202.
             return dict(verified=True, errors=[], episodes=[
@@ -46,7 +46,7 @@ def test_video_mode_passed_to_every_job(run_batch, flags, expected):
     for cmd in commands:
         assert [x for x in cmd if x.startswith("--video")] == [expected]
         assert {"--arc-native", "--arc-solver", "--active-view", "--slew-reference"} <= set(cmd)
-        assert "--fast-control" not in cmd and cmd[cmd.index("--observation-policy")+1] == "v3"
+        assert "--fast-control" not in cmd and cmd[cmd.index("--observation-policy")+1] == "surface"
     assert summary["complete"] and all(r["trials"] == 2 and r["delivery"] == 1 for r in summary["results"])
 
 
@@ -66,9 +66,9 @@ def test_failed_second_view_still_requires_approach_video(run_batch):
         run_batch(first_view=630)
 
 
-def test_fast_and_v4_are_explicit_independent_options(run_batch):
-    commands, summary = run_batch("--fast-control", "--observation-policy", "v4")
+def test_fast_and_feedback_are_explicit_independent_options(run_batch):
+    commands, summary = run_batch("--fast-control", "--observation-policy", "feedback")
     for cmd in commands:
-        assert "--fast-control" in cmd and cmd[cmd.index("--observation-policy")+1] == "v4"
-    assert all(item["fast_control"] and item["observation_policy"] == "depth_evidence_v4"
+        assert "--fast-control" in cmd and cmd[cmd.index("--observation-policy")+1] == "feedback"
+    assert all(item["fast_control"] and item["observation_policy"] == "feedback_depth"
                for item in summary["results"])

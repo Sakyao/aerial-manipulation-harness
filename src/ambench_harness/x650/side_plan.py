@@ -12,24 +12,25 @@ from ..unified import missions
 from .flight import HZ
 from .side_reach import _dock, solve
 
-JOBS = ("K2", "K3", "A2", "A3", "I2", "I3")
+JOBS = ("K2", "K3", "A2", "A3", "I1", "I2", "I3")
 OPEN = .031
 CLOSE = 0.
-VERSION = "horizontal-v3"
+VERSION = "expert-approach"
 # Grasp above the can centre to seat its base while the wrist clears the rim.
 # A 9.3 mm half-pad still fits below the 32 mm half-height with 2.7 mm spare.
 CAN_RAISE = .020
 
 
 def posture(model):
-    """One level, horizontal arm for side entry, including the lamps."""
+    """One level, horizontal arm for side entry, for shelves and fruit."""
     offset = _dock(model) + [.015, 0., 0.]
     return offset, solve(model, offset)
 
 
 def targets(case):
     if case["job"].startswith("I"):
-        return (["/World/old_lamp"] if case["job"] == "I3" else []) + ["/World/new_lamp"]
+        from . import high_lamp
+        return high_lamp.targets(case)
     return case.get("targets", [case["target"]])
 
 
@@ -51,9 +52,8 @@ def station(case, report, index):
     if job.startswith("A"):
         return np.asarray(missions.observation_station(case["inspection_lanes"][index]))
     if job.startswith("I"):
-        name = targets(case)[index]
-        goal = np.asarray(case["seat" if name.endswith("old_lamp") else "supply"]) - [.36, 0., 0.]
-        return goal + (lamp_station_offset(case["seed"], name) if case.get("station_jitter") else 0.)
+        from . import high_lamp
+        return high_lamp.station(case, report, index)
     if job == "K3":
         return np.array([missions.CAN_X-.44, missions.BAY_Y, missions.SHELF_TOP+.04])
     return np.asarray(report["objects"][case["target"]]) + case["tool_offset_m"]
@@ -242,7 +242,7 @@ def transfer(case, view, point, index=0, *, view_yaw=0., yaw=0., shelf_release=(
     x, y, z = case["destination"]
     shelf = job.startswith("K")
     if pickup is None:
-        _historical_side_pick(route, point, case["axis"], shelf, view_yaw, yaw)
+        _expert_side_pick(route, point, case["axis"], shelf, view_yaw, yaw)
     if shelf:
         back = route.point.copy()
         back[0] = missions.SHELF_FRONT-.318
@@ -270,44 +270,16 @@ def transfer(case, view, point, index=0, *, view_yaw=0., yaw=0., shelf_release=(
     plan = route.finish()
     npick = np.count_nonzero(plan.phases == "pick")
     if npick > 18*HZ or len(plan)-npick >= case["carry_budget_s"]*HZ:
-        raise ValueError("Transfer exceeds the V5 time budget")
+        raise ValueError("Transfer exceeds the time budget")
     return plan
 
 
 def _lamp(route, case, point, index):
-    old = targets(case)[index].endswith("old_lamp")
-    if not route.parts:
-        _historical_lamp_pick(route, point, old)
-    to_tray = old or case["job"] == "I1"
-    goal = np.asarray(case["recycle" if to_tray else "seat"])
-    bench = case.get("version") == "lamp-v3"
-    lane = case["supply"][0]-.16 if bench else -.46
-    route.move("carry", "back", [lane, point[1], route.point[2]], .13)
-    z = goal[2] + (.13 if to_tray else .003)
-    route.move("carry", "across", [lane, goal[1], z], .15, hold=.65)
-    route.move("carry", "arrive", [goal[0]-.09, goal[1], z], .10, hold=.5)
-    route.move("lower", "over_tray" if bench and to_tray else "insert",
-               [goal[0], goal[1], z], .04, hold=.55)
-    route.move("lower", "seat", goal+[0., 0., .001], .065 if to_tray else .008, hold=.65)
-    route.wait("open", "open", 2.5, OPEN)
-    route.move("retreat", "retreat", goal+[-.36, 0., .001], hold=1.15)
-    return route.finish()
+    from . import high_lamp
+    return high_lamp.transfer(route, case, point, index)
 
 
-def _historical_lamp_pick(route, point, old):
-    """Only for archived selectors and explicit privileged references."""
-    route.move("pick", "align", point-[.12, 0., 0.])
-    route.move("pick", "enter", point, .055, hold=.65)
-    route.wait("pick", "close", 1.6, CLOSE)
-    if old:
-        route.move("pick", "unload", point+[0., 0., .003], .008, hold=.4)
-        route.move("pick", "extract", point+[-.16, 0., .003], .05, hold=.85)
-    else:
-        route.move("pick", "extract", point+[0., 0., .14], .08, hold=.85)
-
-
-
-def _historical_side_pick(route, point, axis, shelf, view_yaw, yaw):
+def _expert_side_pick(route, point, axis, shelf, view_yaw, yaw):
     """Retain the original fixed and yaw-search references for archived runs."""
     if view_yaw or yaw:
         if shelf:

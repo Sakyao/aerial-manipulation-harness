@@ -24,12 +24,12 @@ if not __package__:
 
 from scripts import x650_point_trial as point
 from ambench_harness.unified import missions
-from ambench_harness.x650 import (benchmark_v2, carry_limits, check_l1, observation_v4, recover_isolated as ipc,
+from ambench_harness.x650 import (benchmark, carry_limits, check_l1, feedback_observation, recover_isolated as ipc,
     recover_protocol as protocol, recover_run as runner, recover_vlm as vlm, transfer_recovery as transfer)
 from ambench_harness.x650.l1 import save_json
 from ambench_harness.x650.recover_vlm_worker import MODEL, Worker
 
-VERSION = "x650-rgb-agent-v2"
+VERSION = "x650-rgb-agent"
 AGENTS = ("continue", "preview", "compact")
 JOBS = point.JOBS
 _require = point._require
@@ -52,7 +52,7 @@ def _context(job):
     _require(job in JOBS, "Unknown work order")
     adapter = nullcontext() if job == "K1" else transfer._adapt(job)
     with adapter, patch.object(runner.protocol, "path", carry_limits.path), \
-            patch.object(runner, "observation", observation_v4), missions.mesh_receiver():
+            patch.object(runner, "observation", feedback_observation), missions.mesh_receiver():
         yield
 
 
@@ -98,7 +98,7 @@ class Replay:
 def _signature():
     import inspect
     from ambench_harness.x650 import point_region
-    parts = (point, point.pointing, observation_v4, benchmark_v2, missions, point_region, carry_limits,
+    parts = (point, point.pointing, feedback_observation, benchmark, missions, point_region, carry_limits,
              check_l1, runner.rgbd, runner.workcell, runner.delivery)
     return transfer._signature([Path(__file__), *[Path(inspect.getfile(m)) for m in parts]] + [
         Path(transfer.__file__).with_name(name+".py") for name in (
@@ -113,10 +113,10 @@ def _config(info, checkpoint, build):
     cfg = runner._config("cpu", True, True)
     del cfg["short_m"], cfg["job"]
     return dict(cfg, protocol=VERSION, carry_profile=carry_limits.VERSION,
-                execution="fresh_kit_per_episode", observation_policy=observation_v4.POLICY,
+                execution="fresh_kit_per_episode", observation_policy=feedback_observation.POLICY,
                 method="point_region_geometry", skill_selectors=list(AGENTS), model=info,
                 perception=perception, solver_sha256=build, sources_sha256=_signature(),
-                offset_m={"K1":[0., -protocol.SHORT_M], "A1":[transfer.OFFSET,0.], "I1":[transfer.OFFSET,0.]})
+                offset_m={"K1":[0., -protocol.SHORT_M], "A1":[transfer.OFFSET,0.]})
 
 
 def _plan(root):
@@ -160,7 +160,7 @@ def _child(args):
     folder = args.input/f"item_{i:04d}"
     _require(not folder.exists(), "Refusing to replace a physical run")
     if item["job"] == "A1":
-        benchmark_v2._assets()
+        benchmark.assets._assets()
     with socket.socket(fileno=args.fd) as channel, _context(item["job"]), \
             _capture_context(channel, item["job"], folder):
         remote = None if item["agent"] == "continue" else ipc.RemoteDecision(channel)
@@ -254,7 +254,7 @@ def _read_episode(root, i, item, cfg, model, *, info=None):
                             selected=base is not None and row["excluded"] is None,
                             sha256=runner.digest(folder/"recovery.json")),
              "Incomplete or inconsistent exit evidence")
-    scene = benchmark_v2._evidence(folder, item["job"], item["seed"], "geometry")
+    scene = benchmark.evidence(folder, item["job"], item["seed"], "geometry")
     summary = dict(item=item, views=views, reached=row["excluded"] is None, excluded=row["excluded"],
                    outcome=row.get("final",{}).get("outcome"), success=bool(row.get("final",{}).get("success")),
                    intervened=bool(row.get("final",{}).get("intervened")),

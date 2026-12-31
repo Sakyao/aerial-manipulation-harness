@@ -1,4 +1,4 @@
-"""A3 v1 archive audit. Change only XY containment in a shadow copy of the judge.
+"""A3 archive audit. Change only XY containment in a shadow copy of the judge.
 
 python scripts/x650_fruit_geometry.py --geometry GEOMETRY_A3_SHARD \
     [--mask MASK_A3_SHARD] [--asset /local/path/lemon_01.usd] [--first-only] --output NEW
@@ -25,13 +25,13 @@ from scripts import export_x650_benchmark as export, x650_side_diagnostics as di
 from ambench_harness.unified import missions
 from ambench_harness.unified.stages import digest
 from ambench_harness.unified.transfer import PlacementJudge
-from ambench_harness.x650 import mask_study, side_score
+from ambench_harness.x650 import benchmark, side_score
 from ambench_harness.x650.flight import HZ
 from ambench_harness.x650.model import X650Model
 from ambench_harness.x650.search import calibrated_hand
 
 require, load = export._require, export._load
-# The v1 archive uses a single SimReady collision source for every fruit. Undo
+# The archive uses a single SimReady collision source for every fruit. Undo
 # the seed-specific world transform before checking the order and scale in nm.
 SOURCE = "0f48ced68c6e0fb94b077d438c6d500e8808e6a9f9926099d1b9f3618c49ccc7"
 DEST, HALF, RIM = missions.BIN
@@ -46,9 +46,9 @@ def _equal(actual, expected, name, tol=1e-8):
 
 def _source(local):
     require(local.shape == (718, 3) and np.isfinite(local).all() and np.max(abs(local)) < .1,
-            "Invalid v1 lemon vertex array")
+            "Invalid lemon vertex array")
     fingerprint = sha256(np.rint(local * 1e9).astype("<i8").tobytes()).hexdigest()
-    require(fingerprint == SOURCE, "Different v1 lemon collision source, scale or point order")
+    require(fingerprint == SOURCE, "Different lemon collision source, scale or point order")
     return fingerprint
 
 
@@ -74,7 +74,7 @@ def _bin(layer):
     world, room = layer.GetPrimAtPath("/World"), layer.GetPrimAtPath("/World/Set")
     require(layer.pseudoRoot.GetInfo("metersPerUnit") == 1 and layer.pseudoRoot.GetInfo("upAxis") == "Z"
             and world and room and not any("xformOpOrder" in p.attributes for p in (world, room)),
-            "Unexpected v1 USD units, up axis or parent transform")
+            "Unexpected USD units, up axis or parent transform")
     floors = [n for n in room.nameChildren.keys() if n.startswith("ReceiverFloor_")]
     require(len(floors) == 1, "Expected one collection bin")
     index = int(floors[0].split("_")[-1])
@@ -112,7 +112,7 @@ def _fruit(prim, scene, name):
             and all(p.variantSelections["PhysicsVariant"] == "RigidBody"
                     for p in (prim, prim.nameChildren["lemon_01_inst"]))
             and list(prim.attributes["xformOpOrder"].default) == ["xformOp:transform"],
-            "Wrong v1 fruit reference, transform or variant")
+            "Wrong fruit reference, transform or variant")
     _equal(prim.attributes["physics:mass"].default, .05, "mass")
     props = scene["fruit_physics"][name]
     require(props["collision"] == "convexDecomposition", "Unknown mesh approximation")
@@ -316,7 +316,7 @@ def _shard(root, method, first_only):
     mapping = [(Path(raw["inputs"][0]), root)]
     hand = calibrated_hand(X650Model("tilt"))
     episodes = []
-    with mask_study.audit_context() if method == "mask" else nullcontext():
+    with benchmark.audit_context(method):
         keys, entries, sources = export._read_audit(path, mapping)
         require(keys == [("A3", seed) for seed in export.SEEDS], "Expected A3 seeds 301–310")
         for key, entry in zip(keys, entries):

@@ -16,9 +16,9 @@ def _plan(distance=1.114):
 
 
 @pytest.mark.parametrize("job,condition,change", [
-    ("K1", "short", [0., -.26]), ("I1", "lateral", [.26, 0.]),
+    ("K1", "short", [0., -.26]),
     ("A1", "lateral", [.26, 0.]), ("K1", "nominal", [0., 0.]),
-    ("A1", "nominal", [0., 0.]), ("I1", "nominal", [0., 0.])])
+    ("A1", "nominal", [0., 0.])])
 def test_same_integrated_carry_clock(job, condition, change):
     plan = _plan()
     original = p.path(plan, "nominal")

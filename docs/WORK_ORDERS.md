@@ -1,6 +1,6 @@
 # FA-Hexa 历史评测 · 九个作业
 
-当前 X650 九任务请看[第四版](X650_V4.md)。这里保留早期机体、工业定位销及[历史成绩](V5_RESULTS.md)的复现方式。原先九个重复脚本已合并为统一入口，`--expert` 后写任务编号。以下为旧 I3 的示例。
+本文说明 FA-Hexa 的独立接口。X650 九任务请看[当前协议](X650_BENCHMARK.md)。
 
 ```bash
 D=$(mktemp -d)
@@ -9,7 +9,7 @@ D=$(mktemp -d)
 
 [专家配置](../src/ambench_harness/unified/experts.py)固定方法和种子。复现旧抓取统计、规则重抓及阶段重放时请核对[阶段说明](STAGE_EVALUATION.md)，[常驻会话](GPU_SESSION.md)仅供这套旧版运行器使用。
 
-[任务清单](../configs/work-orders.json) 默认生成 seed 101 的 9 个原生物体案例。三个环境共用 FA-Hexa、120 Hz 物理与 MPC、腕视 RGB-D 和同一组抓取后端。服务器 Isaac Lab 的单测与完整演示见[实测记录](V5_RESULTS.md)。L1 至 L3 描述操作依赖关系，难度排序仍待留出集验证。从指定作业点起步，不考察全局自主搜索。默认每个目标只抓一次，可单独启用[规则重抓对照](STAGE_EVALUATION.md#可选的规则重抓对照)。测试偏离识别与重新规划时走[恢复评测](RECOVERY_EVALUATION.md)。
+[任务清单](../configs/work-orders.json) 默认生成 seed 101 的 9 个原生物体案例。三个环境共用 FA-Hexa、120 Hz 物理与 MPC、腕视 RGB-D 和同一组抓取后端。服务器 Isaac Lab 的单测与完整演示见相应实验归档。L1 至 L3 描述操作依赖关系，难度排序仍待留出集验证。从指定作业点起步，不考察全局自主搜索。默认每个目标只抓一次，可单独启用[规则重抓对照](STAGE_EVALUATION.md#可选的规则重抓对照)。测试偏离识别与重新规划时走[恢复评测](RECOVERY_EVALUATION.md)。
 
 ## 为什么这样分
 

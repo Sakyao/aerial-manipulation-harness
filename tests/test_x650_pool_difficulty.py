@@ -1,4 +1,4 @@
-"""Synthetic reports only. The original v2 writer and per-batch checker remain active."""
+"""Synthetic reports only. The original benchmark writer and per-batch checker remain active."""
 import copy
 import json
 from hashlib import sha256
@@ -6,8 +6,8 @@ from hashlib import sha256
 import pytest
 
 from scripts import x650_pool_difficulty as pool
-import test_x650_v2_report as fixture
-from test_x650_v2_report import archive
+import test_x650_report as fixture
+from test_x650_report import archive
 
 single, export = pool.single, pool.export
 
@@ -19,18 +19,9 @@ def _dump(path, obj):
 
 @pytest.fixture
 def first(tmp_path, archive, monkeypatch):
-    # Use the real paired report writer with archived public perception labels.
-    create = fixture.create_folder
-    def make(root, job, seed, method):
-        item = create(root,job,seed,method)
-        path = root/f"{job}-{seed}"/"result.json"
-        sensor = "wrist_axial_depth_and_instance_mask" if job.endswith("1") else "wrist_depth_instance_mask_public_shape"
-        _dump(path, dict(export._load(path),perception=sensor))
-        return item
-    monkeypatch.setattr(fixture,"create_folder",make)
     geo, mask = archive("geo"), archive("mask","mask")
     path = tmp_path/"batch"
-    single.v2.main(["--primary",str(geo),"--baseline",str(mask),"--output",str(path)])
+    single.reports.main(["--primary",str(geo),"--baseline",str(mask),"--output",str(path)])
     return path/"comparison.json"
 
 
@@ -55,9 +46,9 @@ def _new(seed_start, *, fail=False):
     from test_x650_difficulty import trial
     seeds = list(range(seed_start,seed_start+10))
     arms = []
-    with single.v2._grid(seeds):
+    with single.reports._grid(seeds):
         for method in ("geometry","mask"):
-            with single.v2.benchmark_v2.audit_context(method) as batch:
+            with single.reports.benchmark.audit_context(method) as batch:
                 rows = []
                 for j,s in export.GRID:
                     success = j != "A3" and not (fail and j == "I3")
@@ -66,12 +57,12 @@ def _new(seed_start, *, fail=False):
                                audit=method,directory=f"{method}/{j}-{s}",video_requested=True)
                     rows.append(row)
                 arm = export.summarize(rows,partial=False)
-                arm.update(attrition=single.v2.difficulty._arm(arm,allow_partial=False)[0]["by_job"],
+                arm.update(attrition=single.reports.difficulty._arm(arm,allow_partial=False)[0]["by_job"],
                            audits={method:"2"*64}, physical_replay_performed=False)
                 arms.append(arm)
         matches = [dict(job=j,seed=s,layer=dict(raw=["1"*64]*2),
-                        perception="wrist_axial_depth_and_instance_mask" if j.endswith("1")
-                        else "wrist_depth_instance_mask_public_shape") for j,s in export.GRID]
+                        perception="masked_wrist_depth_calibration_only" if j.endswith("1")
+                        else "masked_wrist_depth_calibration_only") for j,s in export.GRID]
         return dict(primary=arms[0],baseline=arms[1],seeds=seeds,audits={"geometry":"2"*64,"mask":"2"*64},
                     matching=matches,physical_replay_performed=False,**pool.paired.compare(*arms))
 

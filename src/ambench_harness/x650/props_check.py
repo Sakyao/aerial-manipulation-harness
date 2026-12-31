@@ -10,27 +10,42 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from . import can_study, l1, lamp, rgbd, side_plan, side_score, side_trial, workcell
+from . import benchmark, l1, high_lamp, rgbd, side_plan, side_score, side_trial, workcell
 from .flight import DT
 from .model import X650Model
 
 JOBS = tuple(z+l for z in "KAI" for l in "123")
 VERSION = "x650-props-v1"
+TOP = ("K1", "A1")
 FIELDS = ("mass", "density", "diagonalInertia", "centerOfMass", "principalAxes")
 
 
+def _read_properties(view):
+    def read(value):
+        tensor = getattr(value, "torch", value)
+        if hasattr(tensor, "detach"):
+            return tensor.detach().cpu().numpy().astype(float, copy=True)
+        if hasattr(tensor, "numpy"):
+            return np.array(tensor.numpy(), float, copy=True)
+        return np.array(tensor, float, copy=True)
+    return dict(physx_kg=read(view.get_masses()).item(),
+                physx_kg_m2=read(view.get_inertias()).reshape(3, 3).tolist(),
+                physx_local_com_pose=read(view.get_coms()).reshape(7).tolist())
+
+
 def _case(job, seed):
-    if job in workcell.JOBS:
+    if job in TOP:
         return workcell.make_case(seed, job)
-    case = side_trial.make_case(job, seed)
-    if job in lamp.JOBS:
+    with benchmark.scene(job, "geometry"):
+        case = side_trial.make_case(job, seed)
+    if job in high_lamp.ORDERS:
         case["station_jitter"] = True
     return case
 
 
 def _objects(case):
     job = case["job"]
-    targets = [case["target"]] if job in workcell.JOBS else side_plan.targets(case)
+    targets = [case["target"]] if job in TOP else side_plan.targets(case)
     protected = list(case.get("protected_fruit", ()))
     paths = targets + protected
     expected = {"/World/"+key for key in case.get("layout", case.get("objects", {}))}
@@ -130,16 +145,21 @@ def _diagnose(usd, measured):
 def _observe(scene, case, prepared):
     result = {}
     for path, role in _objects(case).items():
-        key = "stock" if case["job"] in workcell.JOBS else side_score.path_key(path)
+        key = "stock" if case["job"] in TOP else side_score.path_key(path)
         actor = scene[key]
         view = actor.root_view if hasattr(actor, "root_view") else actor.root_physx_view
-        measured = can_study._observe(view)
+        measured = _read_properties(view)
         usd = prepared[path]
         result[path] = dict(role=role, scene_key=key, usd=usd, **measured, **_diagnose(usd, measured))
     return result
 
 
 def _worker(job, seed, kit, folder):
+    with benchmark.installed(), benchmark.scene(job, "geometry"):
+        return _measure(job, seed, kit, folder)
+
+
+def _measure(job, seed, kit, folder):
     from .kit_runtime import prepare
 
     model = X650Model("tilt")
@@ -152,13 +172,15 @@ def _worker(job, seed, kit, folder):
         from .isaac_import import convert
         from .isaac_plant import IsaacPlant
         usd = convert(model, folder/"usd")
-        case = _case(job, seed)
-        primary = job in workcell.JOBS
+        case = workcell.make_case(seed, job) if job in TOP else side_trial.make_case(job, seed)
+        if job in high_lamp.ORDERS:
+            case["station_jitter"] = True
+        primary = job in TOP
         if primary:
             prepared = workcell.compose(case, folder)
             home, arm, grip = l1.start_position(model, case, prepared[1]), l1.ARM, l1.OPEN
         else:
-            prepared = (lamp.compose if job in lamp.JOBS else workcell.compose_native)(case, folder)
+            prepared = (high_lamp.compose if job in high_lamp.ORDERS else workcell.compose_native)(case, folder)
             offset, arm = side_plan.posture(model)
             home, grip = side_plan.start(case, prepared[1])-offset, side_plan.OPEN
         case = dict(case, platform="x650_tilt", arm_init_deg=np.rad2deg(arm).tolist(),

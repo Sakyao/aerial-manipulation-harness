@@ -42,7 +42,7 @@ def _refresh(g):
 
 def test_full_2_by_2_and_signed_interaction(evidence):
     g = evidence["groups"][0]
-    for key in ("center-standard", "v4-bend"):
+    for key in ("center-standard", "feedback-bend"):
         g["cells"][key].update(success=False, outcome="dropped_in_transit")
     _refresh(g)
     result = report.build(evidence, partial=False)
@@ -50,7 +50,7 @@ def test_full_2_by_2_and_signed_interaction(evidence):
     assert len(result["pairs"]) == 30 and len(result["episodes"]) == 120
     first = result["jobs"]["K1"]
     assert first["matched"]["count"] == first["shared"]["count"] == 10
-    assert first["cells"]["v4-bend"]["tsr"]["rate"] == .9
+    assert first["cells"]["feedback-bend"]["tsr"]["rate"] == .9
     assert first["cells"]["center-standard"]["failures"] == {"dropped_in_transit":1}
     effects = first["contrasts"]
     assert effects["standard"]["positive"] == effects["bend"]["negative"] == [401]
@@ -67,7 +67,7 @@ def test_paired_radii_use_same_seed_and_same_event(evidence):
             row["placement"]["stable"] = None
         _refresh(g)
     for g, numbers in zip(evidence["groups"][:2], ((10.,1.,15.,2.),(20.,None,35.,1.))):
-        for key,radius in zip(("v4-standard","center-standard","v4-bend","center-bend"), numbers):
+        for key,radius in zip(("feedback-standard","center-standard","feedback-bend","center-bend"), numbers):
             if radius is not None:
                 g["cells"][key]["placement"]["stable"] = dict(
                     radius_mm=radius,error_xy_mm=[radius,0.],tick=4400+int(radius), height_over_support_mm=32.)
@@ -78,9 +78,9 @@ def test_paired_radii_use_same_seed_and_same_event(evidence):
     assert stats["standard"]["left_mm"]["mean"] == 10.
     assert stats["bend"]["seeds"] == [401,402] and stats["bend"]["delta_mm"]["mean"] == 23.5
     assert stats["interaction"]["seeds"] == [401] and stats["interaction"]["delta_mm"]["mean"] == 4.
-    assert stats["interaction"]["v4_route_mm"]["mean"] == 5.
+    assert stats["interaction"]["feedback_route_mm"]["mean"] == 5.
     assert stats["interaction"]["center_route_mm"]["mean"] == 1.
-    assert stats["v4"]["delta_mm"]["mean"] == 10.
+    assert stats["feedback"]["delta_mm"]["mean"] == 10.
     assert stats["center"]["delta_mm"]["mean"] == 1.
     assert len(result["paired_events"]) == 150
     absent = next(x for x in result["events"] if x["event"] == "retreat_stable")
@@ -90,15 +90,15 @@ def test_paired_radii_use_same_seed_and_same_event(evidence):
 def test_missed_grasp_reset_mismatch_and_conflicts_keep_separate_counts(evidence):
     first, second, third = evidence["groups"][:3]
     first.update(matched=False, excluded="upstream_failed")
-    first["cells"]["v4-standard"].update(eligible=False, grasp=False, success=False, outcome="no_grasp",
+    first["cells"]["feedback-standard"].update(eligible=False, grasp=False, success=False, outcome="no_grasp",
                   refusal="no_target_depth", placement={}, stages=dict(grasp=False))
-    first["pairs"]["v4"] = dict(matched=False,reason="no_common_transport_start")
+    first["pairs"]["feedback"] = dict(matched=False,reason="no_common_transport_start")
     second.update(same_reset=False, matched=False, excluded="reset_mismatch")
-    third["cells"]["v4-standard"].update(conflicts=["v5_gap_conflict"], open_gap_ticks=7)
+    third["cells"]["feedback-standard"].update(conflicts=["v5_gap_conflict"], open_gap_ticks=7)
     result = report.build(evidence, partial=False)
     first_job = result["jobs"]["K1"]
     assert first_job["shared"]["count"] == 9 and first_job["matched"]["count"] == 8
-    cell = first_job["cells"]["v4-standard"]
+    cell = first_job["cells"]["feedback-standard"]
     assert cell["eligible"] == 9 and cell["gsr"]["rate"] == .9 and cell["tsr"]["n"] == 10
     assert cell["conditional"]["n"] == 8 and cell["conflicts"] == 1
     assert result["pairs"][0]["same_reset"] and not result["pairs"][1]["same_reset"]
@@ -109,16 +109,16 @@ def test_missed_grasp_reset_mismatch_and_conflicts_keep_separate_counts(evidence
 
 def test_missing_never_enters_failure_denominators_or_formal_output(evidence):
     for g in evidence["groups"][:10]:
-        _remove(evidence, g, "v4-standard")
+        _remove(evidence, g, "feedback-standard")
     with pytest.raises(ValueError, match="120"):
         report.build(evidence, partial=False)
     result = report.build(evidence, partial=True)
     assert result["verified"] == 110 and result["status"] == "progress"
     first = result["jobs"]["K1"]
     assert first["shared"]["rate"] is first["matched"]["rate"] is None
-    assert first["cells"]["v4-standard"]["gsr"]["n"] == 0
-    assert first["cells"]["v4-standard"]["gsr"]["rate"] is None
-    assert first["cells"]["v4-bend"]["gsr"]["rate"] == 1.
+    assert first["cells"]["feedback-standard"]["gsr"]["n"] == 0
+    assert first["cells"]["feedback-standard"]["gsr"]["rate"] is None
+    assert first["cells"]["feedback-bend"]["gsr"]["rate"] == 1.
     assert first["contrasts"]["interaction"]["mean"] is None
     assert "success" not in result["episodes"][0]
     assert "进度版" in report._text(result)
@@ -131,11 +131,11 @@ def test_inconsistent_grid_refused_in_both_modes(evidence,bad):
     if bad == "duplicate":
         evidence["groups"][1] = g
     elif bad == "wrong_path":
-        g["cells"]["center-bend"]["file"] = "v4-standard/K1-401"
+        g["cells"]["center-bend"]["file"] = "feedback-standard/K1-401"
     elif bad == "wrong_seed":
         g["seed"] = 201
     elif bad == "fake_match":
-        g["pairs"]["v4"]["matched"] = False
+        g["pairs"]["feedback"]["matched"] = False
     elif bad == "missing":
         evidence["missing"] = ["wrong"]
     else:
@@ -182,7 +182,7 @@ def test_empty_real_schedule_progress_and_corrupt_receipt(tmp_path):
     root.mkdir()
     plan = dict(protocol=report.study.PROTOCOL, jobs=report.JOBS, seeds=report.SEEDS,
                 items=report.study.schedule(report.JOBS,report.SEEDS), solver_files={},
-                sources=report.study._sources(), video=False, observation_policy=report.study.observation_v4.POLICY,
+                sources=report.study._sources(), video=False, observation_policy=report.study.feedback_observation.POLICY,
                 hz=report.study.HZ, handoff_tick=report.study.HANDOFF)
     (root/"schedule.json").write_text(json.dumps(plan))
     result = report.collect(root,partial=True)

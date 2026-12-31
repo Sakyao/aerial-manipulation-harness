@@ -16,13 +16,12 @@ if not __package__:
     root = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
-from scripts import x650_v2_report as v2
-from ambench_harness.x650 import check_l1, check_side, side_plan, side_score
+from scripts import x650_report as reports
+from ambench_harness.x650 import benchmark, check_l1, check_side, side_plan, side_score
 
-export, paired = v2.export, v2.paired
+export, paired = reports.export, reports.paired
 _load, _require = export._load, export._require
-VERSIONS = {"x650-nine-v1": "geometry", "x650-nine-mask-v1": "mask",
-            **{v:k for k,v in v2.benchmark_v2.VERSIONS.items()}}
+VERSIONS = {v: k for k, v in benchmark.VERSIONS.items()}
 LABELS = {"K": "同一罐", "A": "第一果", "I": "新灯"}
 POSES = {"camera": "腕相机", "object": "目标刚体", "relative": "相机中的目标"}
 STATUS = {"not_reached": "未进入", "invalid_start": "入口无效", "unscored": "已观察未判分",
@@ -33,9 +32,7 @@ STATUS = {"not_reached": "未进入", "invalid_start": "入口无效", "unscored
 def _context(version):
     _require(version in VERSIONS, "Unknown single-arm benchmark edition")
     method = VERSIONS[version]
-    if version in v2.benchmark_v2.VERSIONS.values():
-        return v2.benchmark_v2.audit_context(method)
-    return paired.mask_study.audit_context() if method == "mask" else nullcontext()
+    return benchmark.audit_context(method)
 
 
 def _audits(summary, trials, roots):
@@ -57,11 +54,10 @@ def _audits(summary, trials, roots):
                          and Path(item["directory"]).name == f"{job}-{item['seed']}"
                          and item["success"] is trials[key]["success"] and item["outcome"] == trials[key]["outcome"],
                          f"Wrong or duplicate audited result {key}")
-                if summary["protocol"]["version"].endswith("-v2"):
-                    evidence = item["edition_evidence"]
-                    _require(evidence == trials[key]["edition_evidence"] and
-                             (evidence["edition"], evidence["job"], evidence["seed"]) ==
-                             (summary["protocol"]["version"], *key), "Wrong v2 audit evidence")
+                evidence = item["edition_evidence"]
+                _require(evidence == trials[key]["edition_evidence"] and
+                         (evidence["edition"], evidence["job"], evidence["seed"]) ==
+                         (summary["protocol"]["version"], *key), "Wrong audit evidence")
                 rows[key] = item
     _require(rows.keys() == trials.keys(), "Incomplete audit coverage")
     return rows
@@ -72,27 +68,17 @@ def _scene(folder, row, audit, version):
     method = VERSIONS[version]
     case, scene, raw = [_load(folder/f"{key}.json") for key in ("case", "scene", "result")]
     _require((case["job"], case["seed"]) == (job, seed) and scene["seed"] == seed
-             and raw["method"] == "adaptive_side_expert" and raw["retries"] == 0
+             and raw["method"] == benchmark.SELECTORS[method]+"_side_expert" and raw["retries"] == 0
              and raw["station_jitter"] is case.get("station_jitter", False) is (job[0] == "I")
              and raw["route_version"] == audit["route_version"] == side_plan.VERSION,
              "Wrong task, method or observation mode")
-    if method == "mask":
-        _require(raw.get("proposal_method") == paired.BASELINE, "Missing single-candidate marker")
-    else:
-        _require("proposal_method" not in raw, "Wrong proposal method")
+    _require(raw.get("proposal_method") == benchmark._labels(method)["proposal_method"],
+             "Wrong proposal method")
     check_side._check_scene(case, scene, folder)
-    if version in v2.benchmark_v2.VERSIONS.values():
-        evidence = v2.benchmark_v2._evidence(folder, job, seed, method)
-        _require(raw["edition"] == version and evidence == raw["edition_evidence"] ==
-                 row["edition_evidence"] == audit["edition_evidence"], "Mismatched v2 scene evidence")
-        layer = evidence["layer_sha256"]
-    else:
-        _require("edition" not in raw and "physics_study" not in raw
-                 and all("edition_evidence" not in rec for rec in (row, raw, audit)), "Mixed edition")
-        name = f"lamp-v1-{job}-{seed}" if job.startswith("I") else f"{job}_native_{seed}"
-        layer = sha256((folder/f"{name}.usda").read_bytes()).hexdigest()
-        _require(_load(folder/f"{name}.json") == scene and scene.get("layer_sha256", layer) == layer,
-                 "Inconsistent v1 scene")
+    evidence = benchmark.evidence(folder, job, seed, method)
+    _require(raw["edition"] == version and evidence == raw["edition_evidence"] ==
+             row["edition_evidence"] == audit["edition_evidence"], "Mismatched scene evidence")
+    layer = evidence["layer_sha256"]
     return case, scene, raw, layer
 
 
@@ -108,7 +94,7 @@ def _shared(zone, cases, scenes):
                  and "old_lamp" in b["objects"], "Different supply or missing old lamp")
         return "/World/new_lamp"
     target = left["target"]
-    for key in ("layout", "target", "destination", "axis", "tool_offset_m"):
+    for key in ("layout", "target", "destination", "axis"):
         _require(left[key] == right[key], f"Different common task {key}")
     for key in ("objects", "sizes", "anchors", "rotations", "receiver", "destination"):
         _require(a[key] == b[key], f"Different authored {key}")
@@ -275,15 +261,12 @@ def analyze(path, roots=()):
     seeds = summary["seeds"]
     model = check_l1.X650Model("tilt")
     groups = {}
-    with _context(version), v2._grid(seeds):
-        desc, trials = v2.difficulty._arm(summary, allow_partial=False)
+    with _context(version), reports._grid(seeds):
+        desc, trials = reports.difficulty._arm(summary, allow_partial=False)
         _require(list(trials) == list(export.GRID) and desc["statuses"] == {"verified":90},
                  "Expected all nine tasks and ten seeds in order")
-        if version.endswith("-v1"):
-            _require(seeds == list(range(301, 311)), "Unexpected v1 seeds")
-        else:
-            _require(summary["physical_replay_performed"] is False and desc["by_job"] == summary["attrition"],
-                     "Incomplete v2 verification")
+        _require(summary["physical_replay_performed"] is False and desc["by_job"] == summary["attrition"],
+                 "Incomplete verification")
         audits = _audits(summary, trials, roots)
         used = set()
         for zone in LABELS:
@@ -295,7 +278,8 @@ def analyze(path, roots=()):
                     folder = export._mapped(trials[key]["directory"], roots)
                     _require(folder not in used, "Repeated physical record")
                     used.add(folder)
-                    entries.append(_episode(folder, model, trials[key], audits[key], version))
+                    with benchmark.scene(key[0], VERSIONS[version]):
+                        entries.append(_episode(folder, model, trials[key], audits[key], version))
                 (left, right), cases, scenes, poses = zip(*entries)
                 target = _shared(zone, cases, scenes)
                 _require(left["common"]["target"] == right["common"]["target"] == target,

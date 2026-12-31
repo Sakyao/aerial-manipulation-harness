@@ -16,7 +16,7 @@ import sys
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import check_l1, delivery, l1, observation_v4, viewpoint
+from . import check_l1, delivery, l1, feedback_observation, viewpoint
 from .model import X650Model
 
 
@@ -25,7 +25,7 @@ GROUPS = ("single", "fixed", "active")
 SHIFT_M = (-.015, -.025, 0.)
 YAW_RAD = np.pi / 4
 PROTOCOL = dict(version="x650-h1-v1", tcp_shift_m=list(SHIFT_M), yaw_rad=YAW_RAD,
-                observation_policy="depth_evidence_v4", view_tick=630, hz=120, ticks=5040)
+                observation_policy="feedback_depth", view_tick=630, hz=120, ticks=5040)
 
 
 def _json(path):
@@ -46,8 +46,8 @@ def calibrate(dev_100, dev_200):
         for job, seed in product(JOBS, range(start, start + 10)):
             out = Path(root) / job / f"{job}-{seed}"
             frame = _first(out)
-            profile, _, refusal = observation_v4.evaluate(model, frame)
-            if not observation_v4.view_allowed(refusal):
+            profile, _, refusal = feedback_observation.evaluate(model, frame)
+            if not feedback_observation.view_allowed(refusal):
                 continue
             home = np.asarray(_json(out / "case.json")["base_init_m"])
             plan = viewpoint.plan_view(model, frame, home, delivery.ARM, refusal, profile=profile)
@@ -153,7 +153,7 @@ def _launch(out, job, seed, video, plan, lock):
     cmd = [sys.executable, "-u", "-m", "ambench_harness.x650.view_study", "_fixed",
            "--job", job, "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
            "--arc-solver", plan["arc_solver"], "--arc-native", "--fast-control",
-           "--observation-policy", "v4", "--active-view", "--slew-reference",
+           "--observation-policy", "feedback", "--active-view", "--slew-reference",
            "--compensation-limit-n", "6", "--carry-offset-m", "0"]
     if video:
         cmd.append("--video")
@@ -176,7 +176,7 @@ def _pair(root, plan, job, seed, lock=None):
         raise ValueError("Active process failed")
     active = _replay(reference, job, seed, fixed=False)
     initial = _first(reference)
-    profile, _, failure = observation_v4.evaluate(X650Model("tilt"), initial)
+    profile, _, failure = feedback_observation.evaluate(X650Model("tilt"), initial)
     if failure is None:
         single = dict(active, source="shared_active")
     else:
@@ -185,7 +185,7 @@ def _pair(root, plan, job, seed, lock=None):
                       ticks=0, seconds=0., video="not_recorded", outcome="no_grasp", grasp=False, success=False)
     out = root / "fixed" / name
     match = None
-    if observation_v4.view_allowed(failure):
+    if feedback_observation.view_allowed(failure):
         video = active["video"] == "verified" or (reference / "overview.png").is_file()
         if lock is not None:
             _launch(out, job, seed, video, plan, lock)
@@ -260,7 +260,7 @@ def main(argv=None):
     dev.add_argument("--dev-100", type=Path, required=True)
     dev.add_argument("--dev-200", type=Path, required=True)
     run = subs.add_parser("run")
-    run.add_argument("--input", nargs="+", type=Path, required=True, help="Active V4 L1 reference roots")
+    run.add_argument("--input", nargs="+", type=Path, required=True, help="Active feedback L1 reference roots")
     run.add_argument("--jobs", nargs="+", choices=JOBS, default=list(JOBS))
     run.add_argument("--seed", nargs="+", type=int, required=True)
     run.add_argument("--output", type=Path, required=True)

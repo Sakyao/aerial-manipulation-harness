@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
-from importlib import import_module
 import itertools
 import json
 from pathlib import Path
@@ -16,7 +15,7 @@ import numpy as np
 
 from ..unified import missions
 from ..unified.stages import digest
-from . import check_l1, recover_protocol, side_plan as plan, side_trial
+from . import benchmark, check_l1, recover_protocol, side_plan as plan, side_trial
 from .flight import HZ
 
 PROTOCOL = "x650-k3-door-recovery-v1"
@@ -227,12 +226,6 @@ def summarize(rows):
     return result
 
 
-def _backend(edition):
-    if edition not in ("v2", "v3"):
-        raise ValueError("Unknown K3 edition")
-    return import_module(".benchmark_"+edition, __package__)
-
-
 def _replay(folder, cell, backend):
     record = _read(folder/"decision.json")
     action = _interpret(record["response"])
@@ -261,7 +254,7 @@ def _replay(folder, cell, backend):
                 video=row["video"])
 
 
-def _manifest(edition, seeds, solver, script):
+def _manifest(seeds, solver, script):
     if (not seeds or any(type(s) is not int or s < 0 for s in seeds) or len(set(seeds)) != len(seeds)
             or not all(isinstance(h, str) and len(h) == 64 and set(h) <= set("0123456789abcdef")
                        for h in [solver] + ([] if script is None else [script]))):
@@ -271,17 +264,19 @@ def _manifest(edition, seeds, solver, script):
     cells.sort(key=lambda cell:sha256(json.dumps(cell).encode()).digest())
     for i, cell in enumerate(cells):
         cell["folder"] = f"trial_{i:04d}"
-    modules = (Path(__file__), Path(_backend(edition).__file__), Path(plan.__file__), Path(side_trial.__file__),
+    modules = (Path(__file__), Path(benchmark.__file__), Path(plan.__file__), Path(side_trial.__file__),
                Path(side_trial.side_score.__file__), Path(side_trial.side_policy.__file__), Path(missions.__file__),
-               Path(__file__).with_name("shelf_v3.py" if edition == "v3" else "can_study.py"))
-    return dict(protocol=PROTOCOL, edition=edition, seeds=seeds, cells=cells, hz=HZ, handoff_tick=HANDOFF,
+               *(Path(__file__).with_name(name+".py") for name in ("shelf", "cloud_grasp", "cloud_strips",
+               "cloud_execution", "grasp_safety", "scene_evidence", "rgbd", "flight", "check_side",
+               "check_l1", "delivery", "wrist_geometry")))
+    return dict(protocol=PROTOCOL, benchmark=benchmark.VERSIONS["geometry"], selector=benchmark.SELECTORS["geometry"], seeds=seeds, cells=cells, hz=HZ, handoff_tick=HANDOFF,
                 slot_ticks=SLOT, min_open_m=missions.MIN_OPEN, endpoints_m=ENDPOINTS,
                 solver=solver, script=script, sources={p.name:digest(p) for p in modules})
 
 
 def _load(root):
     meta = _read(root/"manifest.json")
-    if meta != _manifest(meta["edition"], meta["seeds"], meta["solver"], meta["script"]):
+    if meta != _manifest(meta["seeds"], meta["solver"], meta["script"]):
         raise ValueError("Schedule, conditions or implementation changed")
     return meta
 
@@ -294,7 +289,7 @@ def _files(directory):
 
 def verify(root):
     meta = _load(root)
-    backend, rows = _backend(meta["edition"]), []
+    backend, rows = benchmark, []
     expected = {c["folder"]+ext for c in meta["cells"] for ext in ("", ".log", ".json")}
     if {p.name for p in root.glob("trial_*")} != expected:
         raise ValueError("Missing or extra K3 flight")
@@ -308,7 +303,7 @@ def verify(root):
               for c in ENDPOINTS for s in meta["seeds"]]
     matches = sum(len({r["prefix_sha256"] for r in group}) == 1 for group in groups)
     packets = sum(len({r["public_sha256"] for r in group}) == 1 for group in groups)
-    return dict(protocol=PROTOCOL, edition=meta["edition"], groups=len(groups),
+    return dict(protocol=PROTOCOL, benchmark=meta["benchmark"], groups=len(groups),
                 identical_recorded_prefixes=matches, identical_public_inputs=packets,
                 summary=summarize(rows), flights=rows)
 
@@ -319,7 +314,7 @@ def _build(solver):
 
 
 def _config(args):
-    return _manifest(args.edition, args.seed, _build(args.arc_solver), digest(args.policy) if args.policy else None)
+    return _manifest(args.seed, _build(args.arc_solver), digest(args.policy) if args.policy else None)
 
 
 def _worker(args):
@@ -329,9 +324,9 @@ def _worker(args):
     cell = meta["cells"][args.index]
     argv = ["--job", "K3", "--seed", str(cell["seed"]), "--output", str(args.output/cell["folder"]),
             "--kit-root", str(args.kit_root), "--arc-solver", str(args.arc_solver),
-            "--arc-native", "--fast-control", "--selector", "adaptive", "--video"]
+            "--arc-native", "--fast-control", "--selector", benchmark.SELECTORS["geometry"], "--video"]
     with installed(cell, script=args.policy):
-        return _backend(meta["edition"])._worker("geometry", argv)
+        return benchmark._worker("geometry", argv)
 
 
 def _run(args, options):
@@ -367,7 +362,6 @@ def main(argv=None):
         launch = modes.add_parser(mode)
         if mode == "_worker":
             launch.add_argument("index", type=int)
-        launch.add_argument("--edition", choices=("v2", "v3"), required=True)
         launch.add_argument("--seed", nargs="+", type=int, required=True)
         for arg in ("output", "kit-root", "arc-solver", "policy"):
             launch.add_argument("--"+arg, type=lambda value:Path(value).resolve(), required=arg != "policy")

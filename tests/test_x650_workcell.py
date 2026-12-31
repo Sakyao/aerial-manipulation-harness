@@ -1,4 +1,4 @@
-"""Native I1 scene and V5 scoring regressions, without starting Kit."""
+"""Native I1 scene and benchmark scoring regressions, without starting Kit."""
 import json
 from types import SimpleNamespace
 import sys
@@ -183,7 +183,7 @@ def test_audit_catches_inconsistent_traces_without_altering_score(fault):
         a[400, [1, 8]] += .03
     if fault == "early_loss":
         a[200, 15:] = .012
-    # Legacy V5 uses broader relative-pose limits. The audit is an extra diagnostic.
+    # The native judge uses broader relative-pose limits. The audit is an extra diagnostic.
     result = score(case, report, a, phases)
     assert result["success"]
     audit_result = audit(case, report, a, phases)

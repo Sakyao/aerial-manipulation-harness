@@ -20,7 +20,7 @@ OPEN = .031
 
 
 def start_position(model, case, report):
-    """Apply the V5 sampled offset to the X650 pad midpoint for reset only."""
+    """Apply the benchmark sampled offset to the X650 pad midpoint for reset only."""
     tcp = report["objects"][case["target"]] + np.asarray(case["tool_offset_m"])
     return base_for_pad_center(model, tcp, yaw=0., arm=ARM)
 
@@ -44,7 +44,7 @@ def control_options(job, slew_reference=None, force_limit=None, active_view=None
 
 
 def run(plant, model, case, home, out, video, *, ros=False, slew_reference=None, force_limit=None,
-        timing=False, active_view=None, arc_solver=None, carry_offset_m=0., observation_policy="cloud",
+        timing=False, active_view=None, arc_solver=None, carry_offset_m=0., observation_policy="stable",
         fast_control=False):
     if carry_offset_m not in (0., .08) or (carry_offset_m and ros):
         raise ValueError("Use the direct L1 runner for the 80 mm carry intervention")
@@ -74,17 +74,17 @@ def run(plant, model, case, home, out, video, *, ros=False, slew_reference=None,
 
 
 def _episode(plant, model, case, home, out, video, control, ros, timing, active_view, carry_offset_m=0.,
-             observation_policy="cloud"):
+             observation_policy="stable"):
     from PIL import Image
     measured = observation_policy in cloud_grasp.POLICIES
     if measured:
         if active_view:
             raise ValueError("Measured policies require one exposure")
         policy = cloud_execution.TopPolicy(home, observation_policy)
-    elif observation_policy == "v3":
+    elif observation_policy == "surface":
         from . import observation as policy
-    elif observation_policy == "v4":
-        from . import observation_v4 as policy
+    elif observation_policy == "feedback":
+        from . import feedback_observation as policy
     else:
         raise ValueError("Unknown observation policy")
 
@@ -205,8 +205,8 @@ def main(argv=None, *, trial=None, station=None):
     parser.add_argument("--fast-control", action="store_true", help="Batch X650 control math with --arc-native")
     parser.add_argument("--active-view", action=argparse.BooleanOptionalAction,
                         help="All direct L1 jobs: allow one physical move and a new wrist observation before grasping")
-    parser.add_argument("--observation-policy", choices=(*cloud_grasp.POLICIES, "v3", "v4"), default="cloud",
-                        help="Single-view measured geometry by default. v3/v4 reproduce historical policies.")
+    parser.add_argument("--observation-policy", choices=(*cloud_grasp.POLICIES, "surface", "feedback"), default="stable",
+                        help="Use measured geometry. Surface fitting and feedback are controller diagnostics only.")
     parser.add_argument("--timing", action="store_true", help="Record per-tick controller, plant and ROS wall times")
     parser.add_argument("--carry-offset-m", type=float, choices=(0., .08), default=0.,
                         help="Optional matched transport experiment. Standard path is 0.")

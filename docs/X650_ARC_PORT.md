@@ -49,33 +49,13 @@ python -m pytest -q -rs tests/test_x650_arc_ocp.py tests/test_x650_arc_nmpc.py \
 | `--arc-solver "$BUILD"` | Python 传参、准备热启动并调用 acados | `python` |
 | `--arc-solver "$BUILD" --arc-native` | 复用正运动学计算，C 接口传参、准备热启动并调用同一 acados 求解器 | `native` |
 
-非线性求解限倾转版。`--arc-native` 单独使用会报错，缺少 C 接口时不会自动编译或降级。ROS 2 指令传输与求解器选型相互独立。参见 [K1 闭环控制对照](X650_K1_NMPC.md)及[三项统一版本的运行与复验命令](X650_I1.md)。
+非线性求解限倾转版。`--arc-native` 单独使用会报错，缺少 C 接口时不会自动编译或降级。ROS 2 指令传输与求解器选型相互独立。参见 [K1 闭环控制对照](X650_DIAGNOSTICS.md)及[三项统一版本的运行与复验命令](X650_DIAGNOSTICS.md)。
 
 ## 校验与计时
 
 [方程测试](../tests/test_x650_arc_ocp.py)用独立的旋转计算检查四元数微分、力的坐标变换、角动量项和夹爪中心速度。[机体测试](../tests/test_x650_model.py)与[分配测试](../tests/test_x650_allocation.py)检查 URDF 和各桨的合力矩重建。缺少依赖时应区分跳过和通过。求解状态为零只代表该次求解器调用正常结束，任务完成仍由物理轨迹判定。
 
 L1 的 `nmpc.csv` 记录 `solve()` 耗时，含动作前的稳定阶段。与 [ARC 内部计时](https://github.com/bayes1900/arc/blob/0851112bc62adcad6a5444eb3a22e504a44668d7/arc/include/manipulation/mpc/common.h#L550-L595)一样，传参、预热轨迹准备和解的读取在计时区外。打开分段计时后，`timing.csv` 只覆盖动作循环。比较两套控制器时，应对齐动作区间、参考轨迹、控制频率及录像设置，分别报告求解、完整控制和物理整步的耗时与跟踪误差。两者的优化问题不同，无法由此单独推断求解库的加速比。
-
-### 服务器同输入回放
-
-归档 `i1/control-replay-106-v3/comparison.json` 的输入来自 `i1/k1-evidence-v2/K1-106`，观测策略为 `depth_evidence_v2`。[回放程序](../src/ambench_harness/x650/control_replay.py)把同一条实测状态与参考指令序列逐步送给四条控制路径，每步轮换执行顺序。排除前 120 步预热，统计 5,040 个动作步。这里没有重新推进仿真，也没有新增抓取样本。
-
-| 路径 | 控制均值 / ms | 控制 P99 / ms | acados 求解均值 / ms | 控制超过 8.33 ms 的步数 |
-| --- | ---: | ---: | ---: | ---: |
-| 线性 MPC | 1.292 | 1.395 | 不适用 | 1 |
-| 非线性，Python 接口 | 2.155 | 2.369 | 0.613 | 1 |
-| 非线性，Python 接口复用正运动学 | 1.924 | 2.107 | 0.617 | 0 |
-| 非线性，C 接口复用正运动学 | 1.683 | 1.871 | 0.614 | 1 |
-
-三条非线性路径的原始合力、力矩、旋翼推力、倾角、臂关节和夹指指令最大绝对差均为 0。相较原 Python 路径，复用正运动学并采用 C 接口后完整控制均值降低 21.9%，acados 求解均值变化不足 0.001 ms。节省主要来自求解之外的计算。该单条记录不含物理、渲染与通信耗时，不能证明真机实时性。
-
-以下命令可在完成 [K1 闭环对照](X650_K1_NMPC.md)后对新记录做同样的回放。`D` 指向该次闭环对照的父目录。输入须为使用 `--timing` 生成、保留 `control_inputs.npz` 的实际执行回合。若使用其他回合，计时和样本数可能变化。回放程序自动加载所有接口。
-
-```bash
-python -m ambench_harness.x650.control_replay "$D/arc/K1-106" \
-  --arc-solver "$BUILD" --output "$D/replay-106"
-```
 
 ## 优先增强建议
 

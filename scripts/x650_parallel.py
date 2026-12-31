@@ -10,14 +10,10 @@ import subprocess
 import sys
 import time
 
-from ambench_harness.x650 import benchmark_framing, benchmark_high, benchmark_observed, benchmark_robust
-from ambench_harness.x650 import benchmark_insert_probe
-from ambench_harness.x650 import benchmark_v4, benchmark_v5 as version
+from ambench_harness.x650 import benchmark, benchmark_insert_probe
 from scripts import x650_benchmark as batch
 
-EDITIONS = {"v4": benchmark_v4, "v5": version, "high": benchmark_high,
-            "robust": benchmark_robust, "framing": benchmark_framing, "observed": benchmark_observed,
-            "insert_probe": benchmark_insert_probe}
+RUNNERS = {"full": benchmark, "insertion": benchmark_insert_probe}
 
 
 def resources(root):
@@ -49,7 +45,7 @@ def choose(args, stats, active, now):
 
 
 def command(args, cell, kit):
-    runner = EDITIONS[getattr(args, "edition", "v5")]
+    runner = RUNNERS[getattr(args, "track", "full")]
     method, job, seed = cell
     return [sys.executable, "-uB", "-m", runner.MODULE, method, "run", "--jobs", job,
             "--seed", str(seed), "--video-all", "--kit-root", str(kit), "--arc-solver",
@@ -61,13 +57,13 @@ def folder(root, cell):
     return root/method/f"{job}-{seed}"
 
 
-def result(root, cell, edition="v5"):
+def result(root, cell, track="full"):
     method, job, seed = cell
     path = folder(root, cell)
     audit = json.loads((path/"audit.json").read_text())
     row, = audit["jobs"][job]
     exit_record = json.loads((path/"logs"/f"{job}-{seed}.exit.json").read_text())
-    if (audit["protocol"]["version"] != EDITIONS[edition].VERSIONS[method] or audit["inputs"] != [str(path)]
+    if (audit["protocol"]["version"] != RUNNERS[track].VERSIONS[method] or audit["inputs"] != [str(path)]
             or audit["planned"] != 1 or audit["checked"] != 1 or not audit["verified"]
             or not row["verified"] or row["seed"] != seed or row["job"] != job
             or type(row["success"]) is not bool or exit_record["returncode"] != 0):
@@ -94,7 +90,7 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
     queue, live, rows, issues = [], {}, [], []
     for cell in cells:
         if folder(root, cell).exists() or (inherited is not None and inherited(cell)):
-            rows.append(inspect_result(root, cell, getattr(args, "edition", "v5")))
+            rows.append(inspect_result(root, cell, getattr(args, "track", "full")))
         else:
             queue.append(cell)
     last = status = 0.
@@ -106,7 +102,7 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
             try:
                 if child.returncode:
                     raise ValueError(f"worker exited {child.returncode}")
-                rows.append(inspect_result(root, cell, getattr(args, "edition", "v5")))
+                rows.append(inspect_result(root, cell, getattr(args, "track", "full")))
                 print(time.strftime("%F %T"), "END", *cell, rows[-1]["outcome"], flush=True)
             except (OSError, KeyError, TypeError, ValueError) as exc:
                 issues.append(dict(cell=cell, reason=str(exc)))
@@ -150,7 +146,7 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    cli.add_argument("--edition", choices=EDITIONS, default="v5")
+    cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous tasks or a separate insertion diagnostic")
     cli.add_argument("--gpu", type=int, nargs="+", required=True)
     cli.add_argument("--per-gpu", type=int, default=2)
     cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)
@@ -159,19 +155,15 @@ def main(argv=None):
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--jobs", choices=batch.JOBS, nargs="+", default=batch.JOBS)
     cli.add_argument("--seed", nargs="+", type=int, required=True)
-    cli.add_argument("--methods", choices=benchmark_high.VERSIONS, nargs="+", default=["geometry"])
+    cli.add_argument("--methods", choices=benchmark.VERSIONS, nargs="+", default=["geometry"])
     cli.add_argument("--resume", action="store_true")
     cli.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
     batch._validate(args.jobs, args.seed)
-    if any(m not in EDITIONS[args.edition].VERSIONS for m in args.methods):
-        cli.error("Method unavailable in this edition")
-    if args.edition == "framing" and not set(args.jobs) <= set(benchmark_framing.JOBS):
-        cli.error("Use only overhead orders for the separate framing diagnostic")
-    if args.edition == "insert_probe" and not set(args.jobs) <= set(benchmark_insert_probe.JOBS):
+    if any(m not in RUNNERS[args.track].VERSIONS for m in args.methods):
+        cli.error("Method unavailable on this track")
+    if args.track == "insertion" and not set(args.jobs) <= set(benchmark_insert_probe.JOBS):
         cli.error("Use only insertion orders for the separate diagnostic")
-    if "expert" in args.methods and (args.methods != ["expert"] or not set(args.jobs) <= set(benchmark_high.LAMPS)):
-        cli.error("Run high fixture diagnostics separately")
     args.output = root = args.output.resolve()
     args.arc_solver = args.arc_solver.resolve()
     args.kit_roots = [p.resolve() for p in args.kit_roots]
@@ -182,7 +174,7 @@ def main(argv=None):
     # Long tasks start early so short tasks can fill the last available slots.
     jobs = sorted(args.jobs, key=lambda j:j[-1], reverse=True)
     cells = [(m,j,s) for m in args.methods for s in args.seed for j in jobs]
-    plan = dict(versions=EDITIONS[args.edition].VERSIONS, solver=str(args.arc_solver), cells=[list(c) for c in cells])
+    plan = dict(versions=RUNNERS[args.track].VERSIONS, solver=str(args.arc_solver), cells=[list(c) for c in cells])
     if args.dry_run:
         print(json.dumps(plan))
         return 0

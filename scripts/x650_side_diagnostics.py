@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 from ambench_harness.unified import missions
 from ambench_harness.unified.stages import digest
 from ambench_harness.unified.transfer import PlacementJudge
-from ambench_harness.x650 import check_side, lamp, lamp_score, side_score, side_stages
+from ambench_harness.x650 import check_side, high_score, side_score, side_stages
 from ambench_harness.x650.flight import HZ
 from ambench_harness.x650.model import X650Model
 from ambench_harness.x650.search import calibrated_hand
@@ -203,23 +203,23 @@ def _lamp(case, data, item):
     old = key=="old_lamp"
     pose = data[key][item["start_tick"]:item["stop_exclusive"]]
     p, r = pose[:,:3],Rotation.from_quat(pose[:,3:])
-    depth,gap,angle,_,inserted,body = lamp_score._geometry(p,r)
-    goal = lamp.RECYCLE if old else lamp.SEAT
-    extracted = lamp.SEAT[0]-p[:,0] if old else p[:,2]-lamp.SUPPLY[2]
+    depth,gap,angle,_,inserted,body = high_score.geometry(p,r)
+    goal = case["recycle"] if old else case["seat"]
+    extracted = case["seat"][0]-p[:,0] if old else p[:,2]-case["supply"][2]
     pick_end = item["stages"]["grasp"]["stop_exclusive"]-item["start_tick"]
     return dict(operation=evidence["operation"],official=evidence["official"],events=evidence["events"],
         axis="-X" if old else "+Z",peak_extraction_in_pick_mm=float(1000*extracted[:pick_end].max()),
         held_through_carry=evidence["held_through_carry"],measurements=evidence["measurements"],
-        body_mm=(1000*np.array(lamp.BODY)).tolist(),plug_mm=(1000*np.array(lamp.PLUG)).tolist(),
-        channel_mm=(1000*np.array(lamp.OPENING)).tolist(), final_inserted=bool(inserted[-1]),
+        body_mm=[44., 40., 40.],plug_mm=[15., 16., 5.],
+        channel_mm=(1000*np.array(case["opening_m"])).tolist(), final_inserted=bool(inserted[-1]),
         final_depth_mm=float(depth[-1]*1000),final_channel_clearance_mm=float(gap[-1]*1000),
         final_axis_error_deg=float(np.degrees(angle[-1])),
-        final_support_error_mm=float(1000*(p[-1,2]-body[-1,2]-(goal[2]-lamp.BODY[2]/2))))
+        final_support_error_mm=float(1000*(p[-1,2]-goal[2])))
 
 
 def diagnose(folder, *, can_asset=None):
     folder = Path(folder)
-    row,data,_ = side_stages._read(folder,False)
+    row,data,_ = side_stages._read(folder)
     case,scene = [check_side._raw(folder/name) for name in ("case.json","scene.json")]
     result = dict(job=case["job"],seed=case["seed"],outcome=row["outcome"],success=row["success"],
                   source_sha256=row["sha256"],settings=row["setup"],hz=HZ,video=row["video"],

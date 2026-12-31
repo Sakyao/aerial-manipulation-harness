@@ -1,4 +1,4 @@
-"""Independent X650 L1 v4 physical flights. Keep this experiment outside benchmark scoring."""
+"""Independent X650 L1 feedback physical flights. Keep this experiment outside benchmark scoring."""
 import argparse
 from collections import defaultdict
 from contextlib import contextmanager
@@ -15,7 +15,7 @@ from uuid import uuid4
 import numpy as np
 import scipy
 
-from . import arc_native, check_l1, compact_replay, flight, l1, observation_v4
+from . import arc_native, check_l1, compact_replay, flight, l1, feedback_observation
 from .compact_control import CompactCompensation, CompactFlightControl
 from .control_replay import unpack
 from .fast_control import FastFlightControl
@@ -55,7 +55,7 @@ def _hash(path):
 def _runtime(directory):
     ext = Path(arc_native._LIB).suffix
     files = ("x650_arc.json", arc_native._LIB, "c_generated_code/libacados_ocp_solver_x650_arc"+ext)
-    sources = ("l1", "flight", "delivery", "observation_v4", "compact_control", "fast_control",
+    sources = ("l1", "flight", "delivery", "feedback_observation", "compact_control", "fast_control",
                "mpc", "arc_nmpc", "arc_native", "compact_trial")
     return dict(build={f: _hash(directory/f) for f in files},
                 sources={f: _hash(Path(__file__).with_name(f+".py")) for f in sources},
@@ -82,7 +82,7 @@ def _folder(root, row):
 
 def _args(plan, row, out):
     args = ["--job", row["job"], "--seed", str(row["seed"]), "--output", str(out),
-            "--kit-root", plan["kit_root"], "--device", "cpu", "--timing", "--observation-policy", "v4",
+            "--kit-root", plan["kit_root"], "--device", "cpu", "--timing", "--observation-policy", "feedback",
             "--slew-reference", "--compensation-limit-n", "6", "--active-view"]
     if row["backend"] != "linear":
         args.extend(["--arc-native", "--arc-solver", plan["arc_solver"]])
@@ -208,7 +208,7 @@ def _audit_arm(out, row, identity):
                     fast_control=name == "fast"))
     check_l1._match("profile", info, dict(controller="arc_nmpc" if nonlinear else "linear",
             solver_interface="native" if nonlinear else "linear", job=row["job"], seed=row["seed"],
-            observation_policy=observation_v4.POLICY, carry_offset_m=0., settle_checked=True,
+            observation_policy=feedback_observation.POLICY, carry_offset_m=0., settle_checked=True,
             viewpoint_mode="on_rejection", compensation_limit_n=6., finger_slew_from="reference"))
     _require(not (out/"overview.mp4").exists() and raw.get("video_frames", 0) == 0 and
              "ros_reference_ticks" not in raw, "Unexpected video/ROS")

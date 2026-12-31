@@ -44,7 +44,7 @@ def base_for_v5_goal(model, goal, *, source_offset_m, yaw, arm=WORK_ARM):
     """Return base_link XYZ and per-finger travel for [XYZ, wxyz, jaw] goals.
 
     source_offset_m is the chosen operation point in the source tool frame.
-    Use hand.tip_offset for V5 transport, [hand.center, 0, 0] to preserve a
+    Use hand.tip_offset for benchmark transport, [hand.center, 0, 0] to preserve a
     calibrated contact centre, or zeros for an X650 TCP goal. The normalized
     jaw (-1 closed, +1 open) maps to X650 travel. To match a physical aperture
     across hands use finger_travel instead.

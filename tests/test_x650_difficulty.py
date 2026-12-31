@@ -56,10 +56,10 @@ def test_partial_has_no_inferred_comparison_or_failure_from_missing_data(tmp_pat
 def test_paired_changes_sum_to_the_tsr_gap():
     left = [trial(*k) for k in d.export.GRID]
     right = [trial(*k) for k in d.export.GRID]
-    left[d.export.GRID.index(("A3", 301))] = trial("A3", 301, [True, True, True], False)
-    right[d.export.GRID.index(("A3", 302))] = trial("A3", 302, [True, False], False)
-    right[d.export.GRID.index(("A3", 303))] = trial("A3", 303, [False], False)
-    with d.paired.mask_study.audit_context():
+    left[d.export.GRID.index(("A3", 1501))] = trial("A3", 1501, [True, True, True], False)
+    right[d.export.GRID.index(("A3", 1502))] = trial("A3", 1502, [True, False], False)
+    right[d.export.GRID.index(("A3", 1503))] = trial("A3", 1503, [False], False)
+    with d.paired.benchmark.audit_context("mask"):
         baseline = d.export.summarize(right, partial=False)
     paired = dict(audits={"inputs": "0"*64}, primary=d.export.summarize(left, partial=False), baseline=baseline,
                   matching=[dict(job=j, seed=s) for j, s in d.export.GRID],

@@ -14,12 +14,12 @@ from zipfile import BadZipFile
 import numpy as np
 
 
+from ambench_harness.x650 import benchmark, high_lamp
+
 HZ = 120
 JOBS = tuple(f"{zone}{level}" for zone in "KAI" for level in "123")
-VERSIONS = {f"x650-nine-{prefix}{edition}": (edition, method)
-            for prefix, method in (("", "geometry"), ("mask-", "mask")) for edition in ("v1", "v2", "v3", "v4", "v5")}
 ACTORS = {"base":"机体", "tcp":"夹爪中心", "target":"作业目标", "protected":"保护果", "door":"柜门"}
-L1_TARGET = {"K1":"meat_can", "I1":"stock", "A1":"lemon"}
+L1_TARGET = {"K1":"meat_can", "A1":"lemon"}
 STATES = "t,x,y,z,qx,qy,qz,qw,tcp_x,tcp_y,tcp_z,tcp_qx,tcp_qy,tcp_qz,tcp_qw,left,right"
 FLIGHT = ("t,phase,base_x,base_y,base_z,qx,qy,qz,qw,j1,j2,j3,tilt0,tilt1,tilt2,tilt3,"
           "ref_x,ref_y,ref_z,ref_yaw,ref_grip,skid_z,thrust0,thrust1,thrust2,thrust3,fz,mx,my")
@@ -45,47 +45,24 @@ def _load(path, hashes):
 
 
 def _protocol(protocol):
-    version = protocol["version"]
-    require(version in VERSIONS, "Unknown edition")
-    edition, method = VERSIONS[version]
-    policy = "depth_evidence_v4" if method == "geometry" else "mask_midpoint_v1"
-    selector, marker = "adaptive", policy if method == "mask" else None
-    if edition == "v5":
-        policy = marker = "observed_geometry_v1" if method == "geometry" else "observed_midpoint_v1"
-        selector = "cloud" if method == "geometry" else "midpoint"
-        require(protocol.get("safety_rule") == "measured_gripper_sweep_v1"
-                and protocol.get("perception") == "masked_wrist_depth_calibration_only"
-                and protocol.get("viewpoint_mode") == "single", "Unexpected v5 input or safety rule")
-    require(protocol["observation_policy"] == policy and protocol["controller"] == "arc_nmpc"
-            and protocol["solver_interface"] == "native" and protocol["fast_control"] is True
-            and protocol["selector"] == selector and protocol["retries"] == 0
-            and protocol.get("proposal_method") == marker,
-            "Unexpected X650 method or control protocol")
-    if edition == "v2":
-        require(protocol["can_inertia"] == "cylinder" and protocol["fruit_receiver"] == "mesh_xy_v1",
-                "Unexpected v2 physical protocol")
-    if edition in ("v3", "v4", "v5"):
-        layout = "v4" if edition == "v5" else edition
-        require(protocol.get("kitchen") == "meat_can_mid_counter_"+layout
-                and protocol.get("industry") == "lamp_workstation_"+layout
-                and protocol.get("fruit_receiver") == "mesh_xy_v1"
-                and protocol.get("station_jitter") == ["I1","I2","I3"]
-                and protocol.get("require_exit") is True, f"Unexpected {edition} protocol")
-    return edition, method
+    method = protocol.get("method")
+    require(method in benchmark.VERSIONS and protocol == benchmark.protocol(method),
+            "Unknown measured benchmark protocol")
+    return protocol["version"], method
 
 
-def _top(job, edition):
-    return job in L1_TARGET and not (job == "I1" and edition in ("v3", "v4", "v5"))
+def _top(job):
+    return job in L1_TARGET
 
 
-def _actors(case, edition="v1"):
+def _actors(case):
     job = case["job"]
     actors = {"base":"base", "tcp":"tcp"}
-    if _top(job, edition):
+    if _top(job):
         require(case["target"] == "/World/"+L1_TARGET[job], "Wrong L1 target")
         actors[L1_TARGET[job]] = "target"
     elif job.startswith("K"):
-        can = "meat_can" if edition in ("v3", "v4", "v5") else "cabinet_can"
+        can = "meat_can"
         require(case["target"] == "/World/"+can, "Wrong kitchen target")
         actors[can] = "target"
         if job == "K3":
@@ -98,9 +75,8 @@ def _actors(case, edition="v1"):
         for key in targets + protected:
             actors[key.split("/")[-1]] = "target" if key in targets else "protected"
     else:
-        lamps = {"new_lamp", "old_lamp"} if job == "I3" else {"new_lamp"}
-        require(case["version"] == ("lamp-v4" if edition == "v5" else "lamp-"+edition if edition in ("v3", "v4") else "lamp-v1")
-                and set(case["objects"]) == lamps, "Wrong lamp layout")
+        lamps = set(high_lamp.ORDERS[job])
+        require(case["version"] == high_lamp.VERSION and set(case["objects"]) == lamps, "Wrong lamp layout")
         actors.update(dict.fromkeys(sorted(lamps), "target"))
     return actors
 
@@ -119,8 +95,8 @@ def _csv(path, header, n):
     return data
 
 
-def _trajectory(folder, job, n, actors, hashes, edition="v1"):
-    if _top(job, edition):
+def _trajectory(folder, job, n, actors, hashes):
+    if _top(job):
         files = [folder/"states.csv", folder/"flight.csv"]
         states, flight = [_csv(p, h, n) for p,h in zip(files, (STATES, FLIGHT))]
         index = flight[:,1]
@@ -175,21 +151,17 @@ def _episode(folder, row, protocol):
             f"Episode disagrees with audit: {folder}")
     require(row.get("proposal_method") == raw.get("proposal_method") == protocol.get("proposal_method"),
             "Wrong proposal marker")
-    if edition in ("v2","v3","v4","v5"):
-        e = raw["edition_evidence"]
-        require(e == row["edition_evidence"] and raw["edition"] == protocol["version"]
-                and (e["edition"], e["job"], e["seed"]) == (protocol["version"], job, seed)
-                and e["case_sha256"] == hashes["case.json"], f"Changed {edition} episode or case")
-    else:
-        require("edition" not in raw and "edition_evidence" not in row and "physics_study" not in raw,
-                "Mixed editions or physical variant")
-    if edition == "v5":
-        require(raw.get("safety_rule") == row.get("safety_rule") == protocol["safety_rule"]
-                and raw.get("perception") == protocol["perception"], "Wrong measured safety or perception")
+    e = raw["edition_evidence"]
+    require(e == row["edition_evidence"] and raw["edition"] == protocol["version"]
+            and (e["edition"], e["job"], e["seed"]) == (protocol["version"], job, seed)
+            and e["case_sha256"] == hashes["case.json"] and "physics_study" not in raw,
+            f"Changed {edition} episode or case")
+    require(raw.get("safety_rule") == row.get("safety_rule") == protocol["safety_rule"]
+            and raw.get("perception") == protocol["perception"], "Wrong measured safety or perception")
     n = raw.get("ticks", 0)
     require(type(n) is int and n >= 0 and raw["nmpc"]["solves"] == row["nmpc"]["solves"] == HZ+n,
             "Wrong sample count")
-    if _top(job, edition):
+    if _top(job):
         require(raw["observation_policy"] == row["observation_policy"] == protocol["observation_policy"],
                 "Wrong L1 policy")
         expected = (0 if row["viewpoint_tick"] is None else 630) if row["outcome"] == "no_grasp" else 5040
@@ -197,10 +169,10 @@ def _episode(folder, row, protocol):
     else:
         require(raw["route_version"] == row["route_version"] == protocol["route_version"]
                 and raw["method"] == protocol["selector"]+"_side_expert" and n >= 2, "Wrong side policy or duration")
-    actors = _actors(case, edition)
+    actors = _actors(case)
     records = []
     if n:
-        poses, phase = _trajectory(folder, job, n, actors, hashes, edition)
+        poses, phase = _trajectory(folder, job, n, actors, hashes)
         for name, role in actors.items():
             records.append(dict(name=name, role=role, **_peaks(poses[name], phase)))
     else:

@@ -111,7 +111,7 @@ def validate(action):
 
 
 def classify(case, report, states, condition):
-    """Inspect the first transport before any policy action. Use the V5 judge.
+    """Inspect the first transport before any policy action. Use the benchmark judge.
 
     The last observation is a boundary sample. Temporarily label it lower
     to close the first transport in workcell.score. No lower command runs.

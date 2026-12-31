@@ -40,7 +40,7 @@ def inspect_design(seeds):
         paired[left + "_" + right] = all(
             all(a[k] == b[k] for k in ("seed", "layout", "target", "tool_offset_m"))
             for a, b in zip(by_job[left], by_job[right]))
-    return dict(source="V5 native pin, design only, no physics", seeds=list(seeds), jobs=result,
+    return dict(source="native pin, design only, no physics", seeds=list(seeds), jobs=result,
                 paired_geometry_and_first_approach=paired,
                 k3_initial_open_mm=dict(Counter(round(c["initial_open_m"]*1000) for c in by_job["K3"])),
                 planned_episodes_per_method=len(cases),

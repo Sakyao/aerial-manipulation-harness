@@ -5,7 +5,6 @@ expert, and their real deliveries are checked before a later entry. During
 testing the worker reaches the same entry physically, checks the match and
 passes the frozen sensor packet to the selected method exactly once.
 """
-from contextlib import nullcontext
 from hashlib import sha256
 from io import BytesIO
 
@@ -13,7 +12,7 @@ import numpy as np
 
 from ..unified import missions
 from ..unified.stages import digest
-from . import benchmark_high as high, benchmark_robust as robust
+from . import benchmark as high
 from . import cloud_execution, cloud_grasp, cloud_strips, delivery, entry_bank, expert_view as qa
 from . import l1, rgbd, side_plan as plan, side_score, side_trial, workcell
 from .flight import DT, HZ, DEFAULT_FORCE_LIMIT_N, DEFAULT_SLEW_REFERENCE, make_control
@@ -178,28 +177,27 @@ def execute(model, method, packet, case, report, index, prefix_ticks, move, rece
     """No stage metadata, actor poses, landmarks or outcomes enter the policy."""
     frame = {k: np.array(packet[k], copy=True) for k in qa.SENSOR}
     view = np.array(packet["view"], copy=True)
-    with (robust.installed() if method == "stable" else nullcontext()):
-        if top_run is not None:
-            _, grasp, refusal = cloud_execution.top(model, frame, view, method)
-            if refusal:
-                receipt["refusal"] = refusal
-                return delivery.no_grasp(refusal)
+    if top_run is not None:
+        _, grasp, refusal = cloud_execution.top(model, frame, view, method)
+        if refusal:
+            receipt["refusal"] = refusal
+            return delivery.no_grasp(refusal)
+        receipt["decision"] = grasp
+        return top_run(grasp)
+    if isolated:
+        direction = plan.withdrawal_direction(case, index)
+        grasp, refusal = cloud_execution.side(model, frame, method, view, direction)
+        if grasp is not None:
             receipt["decision"] = grasp
-            return top_run(grasp)
-        if isolated:
-            direction = plan.withdrawal_direction(case, index)
-            grasp, refusal = cloud_execution.side(model, frame, method, view, direction)
-            if grasp is not None:
-                receipt["decision"] = grasp
-                if len(isolated_route(case, index, view, receipt)) > 18*HZ:
-                    refusal = "pick_time_budget"
-            if refusal:
-                receipt["refusal"] = refusal
-            move(isolated_route(case, index, view, receipt))
-            return refusal
-        _, refusal = cloud_execution.after_observation(
-            model, case, report, index, method, move, view, frame, receipt, prefix_ticks)
+            if len(isolated_route(case, index, view, receipt)) > 18*HZ:
+                refusal = "pick_time_budget"
+        if refusal:
+            receipt["refusal"] = refusal
+        move(isolated_route(case, index, view, receipt))
         return refusal
+    _, refusal = cloud_execution.after_observation(
+        model, case, report, index, method, move, view, frame, receipt, prefix_ticks)
+    return refusal
 
 
 def stage_verdict(case, index, score):
@@ -378,7 +376,7 @@ def fly(job, seed, folder, kit, solver, *, method=None, target=None, source=None
     args = ["--job", job, "--seed", str(seed), "--kit-root", str(kit), "--output", str(folder),
             "--arc-solver", str(solver), "--arc-native", "--fast-control", "--video"]
     if job.startswith("A"):
-        high.common.assets._assets()
+        high.assets._assets()
     with missions.mesh_receiver(), high.scene(job, "geometry"):
         if job in TOP:
             return l1.main(args+["--no-active-view", "--slew-reference"],

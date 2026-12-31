@@ -1,6 +1,6 @@
 # 分阶段评测与规则重抓对照
 
-[九项任务](WORK_ORDERS.md)共用 `unified_work_orders_v5`。默认跑全程，首试后不重抓。当前实测覆盖范围见[服务器实测](V5_RESULTS.md)。
+[九项任务](WORK_ORDERS.md)共用 `unified_work_orders_v5`。默认跑全程，首试后不重抓。使用独立的 FA-Hexa 实验记录。
 
 正常前缀的独立阶段评测使用 `--starts-from`。研究被测系统是否发现偏离、决定修正并完成原指令，使用独立的[恢复评测](RECOVERY_EVALUATION.md)。下文的 `--grasp-retries` 仅用于规则对照，其救回率不计入自主恢复成绩。
 

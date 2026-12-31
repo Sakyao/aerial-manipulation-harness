@@ -1,9 +1,9 @@
 """A real L1 grasp using a fresh Qwen RGB point, a depth component and Geometry Search.
 
-run --jobs K1 A1 I1 --seed 801 ... --arc-solver BUILD --kit-root KIT --output NEW
+run --jobs K1 A1 --seed 1501 ... --arc-solver BUILD --kit-root KIT --output NEW
 verify --input RUN [RUN ...] --output NEW
 
-A separate experiment. The historical mask arm and v2 main arm reject this edition.
+A separate experiment. Kept separate from the full benchmark.
 """
 import argparse
 import base64
@@ -23,14 +23,14 @@ if not __package__:
 
 from scripts import x650_benchmark as batch, x650_pointing as pointing
 from ambench_harness.unified import missions
-from ambench_harness.x650 import benchmark_v2, check_l1, l1, recover_isolated as ipc, rgbd
+from ambench_harness.x650 import benchmark, check_l1, l1, recover_isolated as ipc, rgbd
 from ambench_harness.x650.recover_vlm_worker import MODEL, Worker, validate_info
 
 # The L1 episode layout (checked by check_l1) is unchanged. The batch protocol
 # additionally binds a local checkpoint and requires a successful child exit.
-EPISODE = "x650-point-l1-v1"
-VERSION = "x650-point-l1-v2"
-JOBS = ("K1", "A1", "I1")
+EPISODE = "x650-point-flight"
+VERSION = "x650-point-evaluation"
+JOBS = ("K1", "A1")
 SHAPE = (384, 384, 3)
 
 
@@ -107,19 +107,17 @@ def _is_digest(value):
 def _protocol(model, checkpoint):
     from ambench_harness.x650 import point_region
     _require("startup_s" not in model and _identity(dict(model, startup_s=1.)) == model, "Invalid model identity")
-    plan = dict(version=EPISODE, physical=benchmark_v2.VERSIONS["geometry"], policy="depth_evidence_v4",
+    plan = dict(version=VERSION, physical=benchmark.VERSIONS["geometry"], policy="feedback_depth",
                 model=model, video="all", retries=0, prompts={j: _prompt(j) for j in JOBS},
                 segmentation_sha256=_digest(Path(point_region.__file__).read_bytes()))
-    if checkpoint is None:
-        return plan  # Read-only compatibility with the original manifest.
-    _require(set(checkpoint) == {"config_sha256", "weights", "processor"}
+    _require(isinstance(checkpoint, dict) and set(checkpoint) == {"config_sha256", "weights", "processor"}
              and _is_digest(checkpoint["config_sha256"]) and checkpoint["config_sha256"] == model["config_sha256"],
              "Checkpoint and loaded model disagree")
     for key in ("weights", "processor"):
         group = checkpoint[key]
         _require(set(group) == {"files", "sha256"} and type(group["files"]) is int
                  and group["files"] > 0 and _is_digest(group["sha256"]), "Invalid checkpoint fingerprint")
-    return dict(plan, version=VERSION, checkpoint=checkpoint)
+    return dict(plan, checkpoint=checkpoint)
 
 
 def _prompt(job):
@@ -190,7 +188,7 @@ def _child(fd, checkpoint_sha256, argv):
     _require(job in JOBS, "Expected an L1 trial")
     out = Path(argv[argv.index("--output")+1])
     if job == "A1":
-        benchmark_v2._assets()
+        benchmark.assets._assets()
     snapshot, original, records = rgbd.snapshot, l1.run, []
 
     def capture(*args, **kwargs):
@@ -200,7 +198,7 @@ def _child(fd, checkpoint_sha256, argv):
         _require(case["job"] == job and out.resolve() == folder, "Different work order")
         result = original(plant, model, case, home, folder, *args, **kwargs)
         _require(len(records) == result["observation_count"], "Unaccounted model decisions")
-        evidence = benchmark_v2._evidence(folder, job, case["seed"], "geometry", live=True)
+        evidence = benchmark.evidence(folder, job, case["seed"], "geometry", live=True)
         pointing._write(folder/"points.json", records)
         return dict(result, method="point_region_geometry", perception="wrist_rgb_point_and_axial_depth",
                     edition=EPISODE, point_protocol=VERSION, checkpoint_sha256=checkpoint_sha256,
@@ -280,19 +278,16 @@ def _replay(out, job, seed, video):
     raw = _read(out/"result.json")
     _require(video and job in JOBS and raw["edition"] == EPISODE and
              "proposal_method" not in raw and "ros_reference_ticks" not in raw, "Mixed study")
-    if batch.PROTOCOL["version"] == VERSION:
-        _require(raw.get("point_protocol") == VERSION and
-                 raw.get("checkpoint_sha256") == pointing._hash(batch.PROTOCOL["checkpoint"]),
-                 "Episode does not match the recorded checkpoint")
-    else:
-        _require("point_protocol" not in raw and "checkpoint_sha256" not in raw, "Mixed point protocols")
-    _require(raw["physical_evidence"] == benchmark_v2._evidence(out,job,seed,"geometry"), "Wrong v2 physics")
+    _require(batch.PROTOCOL["version"] == VERSION and raw.get("point_protocol") == VERSION and
+             raw.get("checkpoint_sha256") == pointing._hash(batch.PROTOCOL["checkpoint"]),
+             "Episode does not match the recorded checkpoint")
+    _require(raw["physical_evidence"] == benchmark.evidence(out,job,seed,"geometry"), "Wrong scene evidence")
     views = _views(out, job, raw, batch.PROTOCOL["model"])
     row = check_l1.check_episode(out, video=True, point_region=True)
     moved = row["outcome"] != "no_grasp" or row["viewpoint_tick"] is not None
     check_l1._match("point trial", row, dict(job=job, seed=seed, fast_control=True, controller="arc_nmpc",
         solver_interface="native", settle_checked=True, finger_slew_from="reference", compensation_limit_n=6.,
-        carry_offset_m=0., viewpoint_mode="on_rejection", observation_policy="depth_evidence_v4",
+        carry_offset_m=0., viewpoint_mode="on_rejection", observation_policy="feedback_depth",
         video="verified" if moved else "not_recorded"))
     return dict(row, views=views, mask_source="RGB point seeded depth component")
 
@@ -302,24 +297,31 @@ def _inspect(original, root, plan, job, seed):
     out, log, exit_file = batch._files(root, f"{job}-{seed}")
     if not (out/"result.json").exists():
         return original(root, plan, job, seed)
-    legacy_missing = (plan["protocol"]["version"] == EPISODE and
-                      not exit_file.exists() and not exit_file.is_symlink())
-    if not legacy_missing:
-        try:
-            receipt = _read(exit_file)
-            _require(isinstance(receipt, dict) and type(receipt.get("returncode")) is int
-                     and receipt["returncode"] == 0, "Missing or unsuccessful child exit")
-        except (OSError, ValueError) as exc:
-            return dict(job=job, seed=seed, directory=str(out), log=str(log), verified=False,
-                        status="verification_failure", exit_status="unverified", error=str(exc))
+    try:
+        receipt = _read(exit_file)
+        _require(isinstance(receipt, dict) and type(receipt.get("returncode")) is int
+                 and receipt["returncode"] == 0, "Missing or unsuccessful child exit")
+    except (OSError, ValueError) as exc:
+        return dict(job=job, seed=seed, directory=str(out), log=str(log), verified=False,
+                    status="verification_failure", exit_status="unverified", error=str(exc))
     row = original(root, plan, job, seed)
-    return dict(row, exit_status="legacy_missing" if legacy_missing else "verified")
+    return dict(row, exit_status="verified")
 
 
 @contextmanager
 def _context(model, checkpoint):
     original = batch._inspect
-    with missions.mesh_receiver(), patch.object(batch, "JOBS", JOBS), \
+    def command(plan, out, job, seed):
+        if job not in JOBS:
+            raise ValueError("Pointing requires an overhead order")
+        cmd = [sys.executable, "-u", "-m", "ambench_harness.x650.l1", "--job", job,
+               "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
+               "--arc-solver", plan["arc_solver"], "--arc-native", "--fast-control",
+               "--observation-policy", "feedback", "--active-view", "--slew-reference",
+               "--compensation-limit-n", "6", "--carry-offset-m", "0"]
+        return cmd + (["--video"] if batch._video(plan, seed) else [])
+
+    with missions.mesh_receiver(), patch.object(batch, "_command", command), patch.object(batch, "JOBS", JOBS), \
             patch.object(batch, "PROTOCOL", _protocol(model, checkpoint)), patch.object(batch, "_replay", _replay), \
             patch.object(batch, "_inspect", lambda *args: _inspect(original, *args)):
         yield
@@ -330,22 +332,14 @@ def _summary(dest):
     _require(audit["verified"] and not audit["errors"] and audit["planned"] == audit["checked"], "Incomplete grid")
     version = audit["protocol"]["version"]
     limitations = ["Offline replay checks recorded evidence, not a fresh model inference or simulation."]
-    if version == EPISODE:
-        limitations.append("Legacy protocol: no weight or processor fingerprint. Checkpoint equality is unknown.")
     jobs = {}
     for job,rows in audit["jobs"].items():
         views = [v for r in rows for v in r["views"]]
-        conflicts = [r["seed"] for r in rows if job == "I1" and r["success"] and r["audit_passed"] is False]
-        missing = [r["seed"] for r in rows if r["exit_status"] == "legacy_missing"]
-        if conflicts:
-            limitations.append("I1 delivery and independent hold audit disagree. Original scores retained.")
-        if missing:
-            limitations.append(f"{job}: legacy child exit receipts missing. Process completion unverified.")
+        _require(all(r["exit_status"] == "verified" for r in rows), "Incomplete point receipts")
         jobs[job] = dict(started=len(rows), first_hit=sum(r["views"][0]["hit"] for r in rows),
                          first_region=sum(r["views"][0]["proposal_pixels"]>0 for r in rows),
                          calls=len(views), grasped=sum(r["stages"]["grasp"] for r in rows),
                          completed=sum(r["success"] for r in rows), invalid=sum(v["answer"]=="invalid" for v in views),
-                         audit_conflict_seeds=conflicts, missing_exit_seeds=missing,
                          total_inference_s=sum(v["inference_s"] for v in views))
     batch._save(dest/"metrics.json", dict(version=version, seeds=audit["seeds"], jobs=jobs, limitations=limitations,
                                          audit_sha256=_digest((dest/"audit.json").read_bytes())))
@@ -385,7 +379,7 @@ def main(argv=None):
                              invoke=lambda cmd, **kw: _invoke(worker, cmd, checkpoint_sha256=digest, **kw))
     else:
         protocol = _read(a.input[0]/"manifest.json")["protocol"]
-        _require(protocol["version"] in (EPISODE, VERSION), "Unknown point protocol")
+        _require(protocol["version"] == VERSION, "Unknown point protocol")
         with _context(protocol["model"], protocol.get("checkpoint")):
             code = batch.verify(a)
     if not code:

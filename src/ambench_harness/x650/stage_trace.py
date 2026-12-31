@@ -24,7 +24,7 @@ from ..unified.stages import STAGES, digest
 
 
 def _judged_events(case, report, data, phases, result):
-    """Instrument the same V5 judge as workcell.score and cross-check its verdict."""
+    """Instrument the same delivery judge as workcell.score and cross-check its verdict."""
     from ..unified.transfer import TransferTrial
 
     class ObservedTransfer(TransferTrial):
@@ -35,7 +35,7 @@ def _judged_events(case, report, data, phases, result):
     trial = ObservedTransfer(dict(case=case, method="geometry", output=".", reference=".", duration=18.))
     trial.start_task({}, report)
     trial.adapter = SimpleNamespace(gripper=calibrated_hand(X650Model("tilt")))
-    objects = a[:, [1, 2, 3, 7, 4, 5, 6]]  # CSV xyzw -> V5 wxyz
+    objects = a[:, [1, 2, 3, 7, 4, 5, 6]]  # CSV xyzw -> delivery wxyz
     tools = a[:, [8, 9, 10, 14, 11, 12, 13]]
     trial.initial = {"poses": {case["target"]: objects[0]}}
     judge = trial.judge
@@ -112,7 +112,7 @@ def snapshot(i, states, flight, report, target):
 
 
 def _evidence(verified, result, motion):
-    """Report corroboration separately from the original V5 verdict."""
+    """Report corroboration separately from the original delivery verdict."""
     video = verified["video"]
     frames = result.get("video_frames", 0)
     if bool(frames) != (video == "verified") or video not in ("verified", "not_recorded"):
@@ -126,9 +126,9 @@ def _evidence(verified, result, motion):
                 successful_delivery_video=supported and video == "verified" and frames == TICKS*FPS//HZ)
 
 
-def episode(folder, *, legacy_flat_k1=False):
+def episode(folder):
     folder = Path(folder)
-    verified = check_l1.check_episode(folder, video=True, legacy_flat_k1=legacy_flat_k1)
+    verified = check_l1.check_episode(folder, video=True)
     case = json.loads((folder/"case.json").read_text())
     report = json.loads((folder/(case["scene"]+".json")).read_text())
     result = json.loads((folder/"result.json").read_text())
@@ -203,7 +203,7 @@ def _paths(root, seeds):
     return found
 
 
-def analyze(root, *, peer=None, seeds=None, legacy_flat_k1=False):
+def analyze(root, *, peer=None, seeds=None):
     paths = _paths(root, seeds)
     if peer is not None:
         others = _paths(peer, seeds)
@@ -211,10 +211,10 @@ def analyze(root, *, peer=None, seeds=None, legacy_flat_k1=False):
             raise ValueError("The two sets of job and seed pairs must match")
     rows = []
     for key, path in paths.items():
-        first = episode(path, legacy_flat_k1=legacy_flat_k1)
+        first = episode(path)
         row = dict(job=key[0], seed=key[1], first=first)
         if peer is not None:
-            second = episode(others[key], legacy_flat_k1=legacy_flat_k1)
+            second = episode(others[key])
             row.update(second=second, comparison=compare(first, second))
         rows.append(row)
     return dict(mode="offline_judged_events", hz=HZ, physical_resumption=False,
@@ -226,5 +226,4 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--peer", type=Path)
     parser.add_argument("--seed", type=int, nargs="+", dest="seeds")
-    parser.add_argument("--legacy-flat-k1", action="store_true")
     print(json.dumps(analyze(**vars(parser.parse_args())), indent=2, allow_nan=False))

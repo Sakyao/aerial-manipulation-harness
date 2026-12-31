@@ -158,7 +158,7 @@ def document(data):
                      f"{_prob(item['joint_nonsaturated_probability'])} |")
     lines += ["", "概率按二项分布求和，极小尾部受浮点精度限制。容差只用于比较方案。"
               "正式研究需先确定实际可接受差距、检出目标和相关结构，再选择样本量。"
-              "v2 配对入口每批接收十个种子。独立批次可用 x650_pool_difficulty.py 汇总，其他规模为规划值。"]
+              "配对入口每批接收十个种子。独立批次可用 x650_pool_difficulty.py 汇总，其他规模为规划值。"]
     return "\n".join(lines) + "\n"
 
 

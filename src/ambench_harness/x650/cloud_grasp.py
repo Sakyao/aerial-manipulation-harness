@@ -10,11 +10,11 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import grasp_safety as safety
+from . import cloud_strips, grasp_safety as safety
 from .grasp_safety import CLEARANCE, STEP, Refusal, require
 from .wrist_geometry import _reading, _wrist_shell, calibrated_hand
 
-POLICIES = {"cloud": "observed_geometry_v1", "midpoint": "observed_midpoint_v1"}
+POLICIES = {"stable": cloud_strips.POLICY, "cloud": "observed_geometry_v1", "midpoint": "observed_midpoint_v1"}
 INPUTS = ("depth", "mask", "K", "camera_to_world")
 MIN_POINTS = 48
 

@@ -27,7 +27,7 @@ def metrics(case, report, trace, phases):
     orientation = tool_inv * obj
     height = (center - center[0]) @ axis
     hand = calibrated_hand(X650Model("tilt"))
-    # V5 compares joint travel. Actual opposing faces retain a gap at the stop.
+    # benchmark compares joint travel. Actual opposing faces retain a gap at the stop.
     travel = a[:, 15] + a[:, 16]
     residual = hand.aperture(-1.) - hand.closed_width
     gap = (travel + residual) * 1000

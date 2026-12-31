@@ -66,7 +66,7 @@ def _synthetic_plant(out, monkeypatch):
                             stock_pose=lambda: np.r_[stock, quat])
     control = SimpleNamespace(model=model, step=step, nonlinear=True, slew_reference=True,
                               compensation=SimpleNamespace(limits=[6], bias=np.zeros(3)))
-    result = l1._episode(plant, model, case, home, out, False, control, False, False, True, 0., "v4")
+    result = l1._episode(plant, model, case, home, out, False, control, False, False, True, 0., "feedback")
     stats = ArcNMPC.save(SimpleNamespace(samples=samples, actuation=[], native=True), out)
     l1.save_json(out / "result.json", dict(result, nmpc=stats, fast_control=True))
 
@@ -141,7 +141,7 @@ def test_ordinary_or_ineligible_first_view_never_forks(monkeypatch, tmp_path, re
                      seconds=42. if not refusal else 0.)
     monkeypatch.setattr(study, "_replay", lambda *a, **kw: reference)
     monkeypatch.setattr(study, "_first", lambda *a: {})
-    monkeypatch.setattr(study.observation_v4, "evaluate", lambda *a: ("curved", None, refusal))
+    monkeypatch.setattr(study.feedback_observation, "evaluate", lambda *a: ("curved", None, refusal))
     monkeypatch.setattr(study, "_launch", lambda *a: pytest.fail("unexpected physical branch"))
     row = study._pair(tmp_path, dict(references=[str(tmp_path)]), "A1", 202, object())
     assert row["fixed"]["source"] == "shared_active"

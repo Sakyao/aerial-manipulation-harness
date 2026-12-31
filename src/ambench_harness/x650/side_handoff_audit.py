@@ -29,16 +29,16 @@ def read(folder, cell=None, *, expected_protocol=None):
     result = _raw(folder/"result.json")
     check_side._match("solver",result["nmpc"],dict(solver="acados",algorithm="SQP_RTI",
           qp="PARTIAL_CONDENSING_HPIPM", horizon_steps=32, horizon_s=.64))
-    primary = (expected_protocol or {}).get("selector", "adaptive")
+    primary = (expected_protocol or {}).get("selector", "stable")
     if cell is None:
         if "handoff" in result or result.get("proposal_method") != (expected_protocol or {}).get("proposal_method"):
             raise ValueError("Expected a main-arm source, not a study branch")
-        row, data, actors = side_stages._read(folder, False)
+        row, data, actors = side_stages._read(folder)
         expected_route = study.BASE
     else:
         target, strategy = cell["target"], cell["strategy"]
         with study.installed(target, strategy, primary=primary) as marker:
-            row, data, actors = side_stages._read(folder, False)
+            row, data, actors = side_stages._read(folder)
         if result["handoff"] != marker:
             raise ValueError("Activation marker does not match the replayed exposure")
         expected_route = study.route(target, strategy)
@@ -50,11 +50,8 @@ def read(folder, cell=None, *, expected_protocol=None):
     if cell is None and (expected_protocol is not None or (folder.parent/"manifest.json").is_file()):
         manifest = _raw(folder.parent/"manifest.json")
         protocol = manifest["protocol"]
-        if expected_protocol is None:
-            check_side._match("main arm", protocol, dict(version="x650-nine-v1", controller="arc_nmpc",
-                  solver_interface="native", fast_control=True, selector="adaptive", route_version=study.BASE,
-                  station_jitter=["I2","I3"], observation_policy="depth_evidence_v4", retries=0))
-        elif protocol != expected_protocol:
+        from . import benchmark
+        if protocol != (expected_protocol or benchmark.protocol()):
             raise ValueError("Different main-arm protocol")
         if (setup["job"] not in manifest["jobs"] or setup["seed"] not in manifest["seeds"]
                 or manifest["video"] not in ("first","all")

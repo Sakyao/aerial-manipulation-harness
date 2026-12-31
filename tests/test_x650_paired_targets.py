@@ -9,7 +9,7 @@ import pytest
 
 from scripts import x650_paired_targets as tool
 from test_export_x650_benchmark import row, dump
-from test_x650_v2_report import archive  # noqa: F401 - shared synthetic v2 fixture
+from test_x650_report import archive  # noqa: F401 - shared synthetic benchmark fixture
 
 
 def _slots(root, job, issue):
@@ -132,12 +132,12 @@ def test_first_wrist_for_new_lamp_uses_second_cycle_and_not_its_reframe(tmp_path
 
 
 @pytest.mark.parametrize("method", ["geometry", "mask"])
-def test_v2_single_group_reader_and_digest_guard(tmp_path, monkeypatch, archive, method):
-    # Keep real v2 summary and source-audit handling. The fixture lacks physical side telemetry.
+def test_single_group_reader_and_digest_guard(tmp_path, monkeypatch, archive, method):
+    # Keep real benchmark summary and source-audit handling. The fixture lacks physical side telemetry.
     root = archive("shard", method)
-    version = tool.v2.benchmark_v2.VERSIONS[method]
-    with tool.v2._grid(tool.v2.DEFAULT_SEEDS):
-        summary = tool.v2._arm(method, [root], [])
+    version = tool.reports.benchmark.VERSIONS[method]
+    with tool.reports._grid(tool.reports.DEFAULT_SEEDS):
+        summary = tool.reports._arm(method, [root], [])
     path = tmp_path/"summary.json"
     dump(path, summary)
     def fake_side(folder, model, record, audit, edition):
@@ -162,7 +162,7 @@ def test_v2_single_group_reader_and_digest_guard(tmp_path, monkeypatch, archive,
     (root/"audit.json").write_text("{}")
     with pytest.raises(ValueError, match="digest"):
         tool.analyze(path)
-    assert tool.export.batch.PROTOCOL["version"] == "x650-nine-v1"
+    assert tool.export.batch.PROTOCOL["version"] == "x650-nine-measured"
 
 
 def test_unknown_version_and_dual_summary_rejected(tmp_path):

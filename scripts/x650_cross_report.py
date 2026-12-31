@@ -17,7 +17,7 @@ SEEDS = tuple(range(401, 411))
 CELLS = tuple(f"{u}-{c}" for u, c in product(study.UPSTREAM, study.CARRY))
 EVENTS = dict(carry_end="运输末步", arrived="判定到达", stable="放稳确认",
               retreat_stable="撤离后确认", final="最终位置")
-UP = {"v4": "视觉", "center": "中心专家"}
+UP = {"feedback": "视觉", "center": "中心专家"}
 PATH = {"standard": "标准", "bend": "变轨"}
 LABELS = {f"{u}-{c}":UP[u]+" · "+PATH[c] for u,c in product(UP, PATH)}
 REASONS = {"incomplete":"未收齐", "upstream_failed":"未共同抓稳至交接", "reset_mismatch":"复位记录不一致",
@@ -29,9 +29,9 @@ FLAGS = {"nmpc_failures":"求解器失败", "v5_gap_conflict":"夹爪开度触�
          "extraction_100mm":"未独立确认提取 100 mm", "audit_passed":"整段运动复查未通过",
          "hold_consistent":"未独立确认持物", "release_consistent":"未独立确认释放"}
 # Sign convention for the upstream, route and difference-in-differences comparisons.
-CONTRASTS = {"standard": ("v4-standard", "center-standard"),
-             "bend": ("v4-bend", "center-bend"),
-             "v4": ("v4-bend", "v4-standard"),
+CONTRASTS = {"standard": ("feedback-standard", "center-standard"),
+             "bend": ("feedback-bend", "center-bend"),
+             "feedback": ("feedback-bend", "feedback-standard"),
              "center": ("center-bend", "center-standard")}
 
 
@@ -265,7 +265,7 @@ def _text(report):
         f"{sum(j['matched']['count'] for j in jobs.values())} 个可用于条件比较。",
         "",
         "问题是两种上游都把物体抓稳后，交付率和放置误差是否仍不同，运输中横向变轨是否改变这种差异。"
-        "视觉组使用 Geometry Search v4、腕视深度和目标实例掩码。中心专家读取稳定后的真实位姿与已知几何。"
+        "视觉组使用 Geometry Search feedback、腕视深度和目标实例掩码。中心专家读取稳定后的真实位姿与已知几何。"
         "它是特权诊断对照。两组使用同一控制器、轨迹生成器与物理裁判。", "",
         "## 全部已复核回合", "",
         "K1 为岛台搬罐，A1 为分拣台搬果，I1 为毛坯搬运。GSR 要求沿提取轴移动至少 100 mm 并抓稳 0.5 s。"
@@ -335,7 +335,7 @@ def _text(report):
         if r["event"] == "stable" and r["contrast"] == "interaction":
             n = r["delta_mm"]["n"]
             values = " | ".join(f"{r[k]['mean']:.3f}" if n else "—"
-                                for k in ("v4_route_mm","center_route_mm","delta_mm"))
+                                for k in ("feedback_route_mm","center_route_mm","delta_mm"))
             lines.append(f"| {r['job']} | {n} | {values} |")
     lines.extend(["", "## 判据冲突与局限", ""])
     if report["conflicts"]:
@@ -345,7 +345,7 @@ def _text(report):
         lines.append("")
     else:
         lines.extend(["已核验回合未记录判据冲突。" if report["verified"] else "暂无可检查的回合。", ""])
-    lines.extend(["- 独立运动学检查只提示矛盾，保留 V5 原判和全部有效分母。共同运动不能证明实际夹持力。"
+    lines.extend(["- 独立运动学检查只提示矛盾，保留 原判和全部有效分母。共同运动不能证明实际夹持力。"
                   "原始仿真由独立 Isaac Lab 进程执行，此报告只在归档上复核。",
                   "- 每任务最多十个独立种子。四个条件共用同一批种子，跨任务也重复使用种子编号。"
                   "不把四回合当成四个独立样本。共同交接和共同达到事件都存在筛选，不能将其结论外推到未进入的回合。",
@@ -380,7 +380,7 @@ def write(report, output):
     events = []
     for row in report["events"]:
         flat = {k:v for k,v in row.items() if not isinstance(v, dict)}
-        for name in ("left_mm","right_mm","delta_mm","v4_route_mm","center_route_mm"):
+        for name in ("left_mm","right_mm","delta_mm","feedback_route_mm","center_route_mm"):
             flat.update({name+"_"+k:v for k,v in row.get(name, {}).items()})
         events.append(flat)
     text = _text(report)

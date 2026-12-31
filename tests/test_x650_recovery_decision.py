@@ -10,16 +10,15 @@ from ambench_harness.x650 import check_side, recovery_decision as d, side_plan a
 from ambench_harness.x650.flight import HZ
 
 
-def case_for(edition, seed=1101):
-    with d._backend(edition).scene("K3", "geometry"):
+def case_for(seed=1101):
+    with d.benchmark.scene("K3", "geometry"):
         return side_trial.make_case("K3", seed)
 
 
-@pytest.mark.parametrize("edition", ["v3", "v4"])
 @pytest.mark.parametrize("initial", [0., .06, .12])
 @pytest.mark.parametrize("condition", d.CONDITIONS)
-def test_clock_split_and_offline_reconstruction(edition, initial, condition):
-    case = dict(case_for(edition), initial_open_m=initial)
+def test_clock_split_and_offline_reconstruction(initial, condition):
+    case = dict(case_for(), initial_open_m=initial)
     start = plan.start(case, {})
     original = plan.VERSION, plan.access, side_trial.Recorder.step
     for commands in (["continue"]*d.QUESTIONS, ["observe"]*d.QUESTIONS, ["stop"],
@@ -57,16 +56,16 @@ def test_public_packet_adapter_and_feedback(tmp_path):
     wrist = dict(rgb=np.zeros((384,384,3), np.uint8), depth=np.ones((384,384)),
                  K=np.eye(3), camera_to_world=np.eye(4), mask="hidden", frame=121)
     tcp = np.tile(np.r_[plan._handle(.27),0,0,0,1], (11,1))
-    earlier = dict(tcp_m=plan._handle(.00).tolist(), skill="continue")
-    latest = dict(tcp_m=plan._handle(.27).tolist(), skill="continue")
+    earlier = dict(tcp_m=plan._handle(.13).tolist(), skill="continue", diagnosis="normal", valid=True)
+    latest = dict(tcp_m=plan._handle(.27).tolist(), skill="continue", diagnosis="normal", valid=True)
     packet = d.observation(tcp, np.zeros((11,2)), wrist, [earlier, latest])
-    assert set(packet) == {"instruction","goal_tcp_m","next_skill","skills","budget_s","history","wrist",
+    assert set(packet) == {"instruction","command_delta_m","next_skill","skills","budget_s","history","wrist",
                            "period_s","previous"}
     assert set(packet["wrist"]) == {"rgb_png", "depth_mm_png", "K", "camera_to_world"}
     assert packet["period_s"] == .5 and packet["budget_s"] == 12.
     assert d.decide(packet,"continue") == dict(diagnosis="normal",skill="continue")
     assert d.decide(packet,"feedback") == dict(diagnosis="uncertain",skill="observe")
-    packet["previous"].append(dict(latest, skill="observe"))
+    packet["previous"].append(dict(latest, skill="observe", diagnosis="uncertain"))
     assert d.decide(packet,"feedback") == dict(diagnosis="deviation",skill="replan")
     script = tmp_path/"agent.py"
     script.write_text('import json,sys\np=json.load(sys.stdin)\nassert len(sys.argv)==1 and "seed" not in p\n'
@@ -101,11 +100,11 @@ def test_metrics_do_not_reward_repeated_guesses_or_accidental_completion():
 
 
 def test_manifest_and_evidence(tmp_path):
-    meta = d._manifest("v4",[1101],"a"*64,None)
-    assert len(meta["cells"]) == 4 and "shelf_v4.py" in meta["sources"]
-    assert len(d._manifest("v3",[1,2],"a"*64,"b"*64)["cells"]) == 12
+    meta = d._manifest([1101],"a"*64,None)
+    assert len(meta["cells"]) == 4 and "shelf.py" in meta["sources"]
+    assert len(d._manifest([1,2],"a"*64,"b"*64)["cells"]) == 12
     with pytest.raises(ValueError):
-        d._manifest("v4",[1101,1101],"a"*64,None)
+        d._manifest([1101,1101],"a"*64,None)
     d.io._save(tmp_path/"manifest.json",meta)
     with pytest.raises(ValueError,match="Missing or extra"):
         d.verify(tmp_path)
@@ -116,7 +115,7 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
     model = side_trial.X650Model("tilt")
     offset, arm = plan.posture(model)
     cell = dict(condition="interruption", policy="continue", seed=1201)
-    backend = d._backend("v4")
+    backend = d.benchmark
     with backend.scene("K3", "geometry"):
         case = side_trial.make_case("K3", 1201)
         start = plan.start(case, {})
@@ -154,7 +153,7 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
         with d.installed(cell):
             rec.step(0, plan.access(case, report, 0, start))
         rec.close()
-        assert calls == [(d.START+i*d.PERIOD,d.missions.DOOR) for i in range(d.QUESTIONS)]
+        assert calls == [(d.START+i*d.PERIOD,None) for i in range(d.QUESTIONS)]
         assert "mask" not in json.dumps(d.io._read(tmp_path/"input_00.json"))
         data = rec.arrays()
         score = side_trial.side_score.score(case, report, data)
@@ -163,7 +162,7 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
     def replay(path, job, seed, video):
         assert (job, seed, video) == ("K3", 1201, True)
         with backend.scene(job, "geometry"):
-            assert check_side._verify_route(model, case, report, data, path, "adaptive", True) == ([], None)
+            assert check_side._verify_route(model, case, report, data, path, "stable") == ([], None)
         return dict(score=score, video="synthetic")
 
     @contextmanager
@@ -181,12 +180,12 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
 
 @pytest.mark.parametrize("condition", d.CONDITIONS)
 def test_feedback_uses_only_tool_displacements(condition):
-    case = case_for("v4")
+    case = case_for()
     history = []
     push = d.Push(case, condition)
     for _ in range(d.QUESTIONS):
         tcp = plan._handle(push.position).tolist()
-        packet = dict(previous=history, goal_tcp_m=plan._handle(d.GOAL),
+        packet = dict(previous=history, command_delta_m=plan._handle(d.GOAL)-tcp,
                       history=[dict(tcp_xyz_xyzw=tcp+[0, 0, 0, 1])])
         response = d.decide(packet, "feedback")
         history.append(dict(d._action(response), tcp_m=tcp))

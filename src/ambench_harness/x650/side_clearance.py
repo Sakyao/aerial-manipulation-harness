@@ -114,23 +114,10 @@ def _stage(case, report):
 
     job = case["job"]
     _require(case["platform"] == "x650_tilt" and case["seed"] == report["seed"], "Platform or seed mismatch")
-    if case.get("version") == "lamp-v4":
-        from . import lamp_v4
-        lamp_v4.check_report(case, report)
-        return lamp_v4.build(report)
-    if case.get("version") == "lamp-v3":
-        from . import lamp_v3, lamp_asset
-        expected = lamp_v3.make_case(job, case["seed"])
-        if "station_jitter" in case:
-            expected["station_jitter"] = case["station_jitter"]
-        lamp_v3._validate(case, expected)
-        _require(report == dict(expected, layer_sha256=report["layer_sha256"]), "Wrong lamp workbench")
-        return lamp_asset.build(report)
-    if job in ("I2", "I3"):
-        from . import lamp, lamp_asset
-        expected = lamp.make_case(job, case["seed"])
-        _require(report == expected and all(case.get(k) == v for k, v in expected.items()), "Wrong lamp geometry")
-        return lamp_asset.build(report)
+    if job.startswith("I"):
+        from . import high_lamp
+        high_lamp.check_report(case, report)
+        return high_lamp.build(case)
     _require(job in ("K2", "K3", "A2", "A3") and case["mode"] == "native", "Unsupported native case")
     order = missions.order_for(case)
     _require(case["family"] == report["family"] and case["zone"] == missions.JOBS[job][0] and
@@ -170,7 +157,12 @@ def _fixtures(stage, case, a):
         if path.startswith(("/World/old_lamp/", "/World/new_lamp/")):
             continue  # mobile payloads
         moving = path.startswith(DOOR + "/")
-        _require(moving or path.startswith("/World/Set/"), f"Unclassified collider {path}")
+        # Include every static fixture, also those authored outside the Set scope.
+        if not moving:
+            parent = prim
+            while parent and not parent.IsPseudoRoot():
+                _require(not parent.HasAPI(UsdPhysics.RigidBodyAPI), f"Unclassified collider {path}")
+                parent = parent.GetParent()
         xform = UsdGeom.Xformable(prim)
         if moving:
             _require(door is not None and str(prim.GetParent().GetPath()) == DOOR, "Unknown sliding door")
@@ -191,7 +183,13 @@ def _fixtures(stage, case, a):
         elif prim.IsA(UsdGeom.Cube):
             size = scale*float(prim.GetAttribute("size").Get())/2
         elif prim.IsA(UsdGeom.Cylinder):
-            _require(prim.GetAttribute("axis").Get() == "Z" and np.isclose(scale[0], scale[1]), "Unknown rod")
+            # Use a local Z cylinder for all USD axis conventions.
+            axis = prim.GetAttribute("axis").Get()
+            _require(axis in ("X", "Y", "Z"), "Unknown cylinder axis")
+            order = np.roll(np.arange(3), 2 - "XYZ".index(axis))
+            scale = scale[order]
+            T[:3, :3] = T[:3, order]
+            _require(np.isclose(scale[0], scale[1]), "Elliptical rod")
             size = np.array([float(prim.GetAttribute("radius").Get())*scale[0],
                              float(prim.GetAttribute("height").Get())*scale[2]/2])
             kind = "cylinder"

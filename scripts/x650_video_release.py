@@ -1,7 +1,7 @@
 """Release nine unmodified X650 overview MP4s after re-auditing the frozen main matrix.
 
-build [--edition v2] --input KITCHEN AGRICULTURE A3 INDUSTRY --output NEW [--map-root OLD LOCAL]
-verify [--edition v2] --input NEW [--source KITCHEN AGRICULTURE A3 INDUSTRY] [--map-root OLD LOCAL]
+build --input KITCHEN AGRICULTURE A3 INDUSTRY --output NEW [--map-root OLD LOCAL]
+verify --input NEW [--source KITCHEN AGRICULTURE A3 INDUSTRY] [--map-root OLD LOCAL]
 """
 import argparse
 from collections import Counter
@@ -22,44 +22,15 @@ if not __package__:
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
 from scripts import export_x650_benchmark as export
+from ambench_harness.x650 import benchmark, high_lamp
 
 batch = export.batch
 HZ, FPS = batch.check_l1.HZ, batch.check_l1.FPS
-VERSION = "x650-success-originals-v1"
-FORMATS = {"v1": VERSION, "v2": "x650-success-originals-v2", "v3": "x650-success-originals-v3",
-           "v4": "x650-success-originals-v4", "v5": "x650-success-originals-v5"}
-SHARDS = {"v1": r"benchmark-v1-[KAI]3?-301-310",
-          "v2": r"(?:benchmark-v2|v2-geometry)-(?:K|A|A3|I)-801-810",
-          "v3": r"(?:benchmark-v3|v3-geometry)-(?:K|A|A3|I)-1201-1210",
-          "v4": r"(?:benchmark-v4|v4-geometry)-(?:K|A|A3|I)-1201-1210",
-          "v5": r"(?:benchmark-v5|v5-geometry)-(?:K|A|A3|I)-1301-1310"}
+VERSION = "x650-success-originals"
+SHARD = r"(?:[KAI][123]-[0-9]+|geometry-[KAI]3?-[0-9]+-[0-9]+)"
 REQUIRE = export._require
 SUCCESS = dict.fromkeys(export.JOBS, "delivery_success")
-SUCCESS.update(I2="lamp_installed", I3="lamp_exchanged")
-
-
-@contextmanager
-def _protocol(edition):
-    """One serial release per context, including its private verification pass."""
-    REQUIRE(edition in FORMATS and batch.PROTOCOL["version"] == "x650-nine-v1",
-            "Expected a fresh main-arm release context")
-    if edition == "v1":
-        yield
-        return
-    if edition in ("v3", "v4", "v5"):
-        from scripts import x650_v3_report as v3
-        from ambench_harness.x650 import benchmark_v4, benchmark_v5
-        engine = {"v3": v3.benchmark_v3, "v4": benchmark_v4, "v5": benchmark_v5}[edition]
-        with (v3.labels(), v3.reports._grid(engine.SEEDS), engine.audit_context("geometry") as active):
-            REQUIRE(active is batch and batch.PROTOCOL["version"] == f"x650-nine-{edition}", "Wrong release version")
-            yield
-        return
-    from scripts import x650_v2_report as v2
-    REQUIRE(v2.export is export and v2.DEFAULT_SEEDS == tuple(range(801,811)), "Unexpected v2 seed plan")
-    with v2._grid(v2.DEFAULT_SEEDS), v2.benchmark_v2.audit_context("geometry") as active:
-        REQUIRE(active is batch and batch.PROTOCOL["version"] == "x650-nine-v2",
-                "Expected the X650 v2 main protocol")
-        yield
+SUCCESS.update(I1="lamp_recovered", I2="lamp_installed", I3="lamp_exchanged")
 
 
 def _digest(file):
@@ -98,23 +69,14 @@ def _archive(path):
     return (path/"audit.json" if path.is_dir() else path).resolve(strict=True)
 
 
-def _main_result(folder, job, seed, edition="v1"):
+def _main_result(folder, job, seed):
     # Check this even for unsuccessful rows. A variant could otherwise change the selected seed.
     data = export._load(folder/"result.json")
-    # The v2 replay validates the measured inertia record and the scene for every row.
-    if edition != "v1":
-        REQUIRE(data["edition"] == data["edition_evidence"]["edition"] == f"x650-nine-{edition}",
-                f"Missing {edition} main-arm evidence")
-    can = edition == "v2" and job in ("K2", "K3")
-    if edition == "v5":
-        from ambench_harness.x650 import benchmark_v5
-        REQUIRE(all(data.get(k) == v for k, v in benchmark_v5._labels("geometry").items())
-                and data.get("perception") == benchmark_v5.cloud_execution.PERCEPTION
-                and "handoff" not in data, "Expected the v5 main geometry arm")
-    else:
-        REQUIRE("proposal_method" not in data, "Unexpected control or study variant")
-    REQUIRE(("physics_study" in data) == can
-            and ("physics_sha256" in data) == can
+    REQUIRE(data["edition"] == data["edition_evidence"]["edition"] == benchmark.VERSIONS["geometry"]
+            and all(data.get(k) == v for k, v in benchmark._labels("geometry").items())
+            and data.get("perception") == benchmark.cloud_execution.PERCEPTION
+            and "handoff" not in data, "Expected measured geometry")
+    REQUIRE("physics_study" not in data and "physics_sha256" not in data
             and data["engine"] == "isaac_lab_physx" and data["controller"] == "arc_nmpc"
             and data["fast_control"] is True and data["nmpc"]["interface"] == "native"
             and data["retries"] == 0 and data["job"] == job and data["seed"] == seed,
@@ -122,22 +84,13 @@ def _main_result(folder, job, seed, edition="v1"):
     return data
 
 
-def _sources(inputs, pairs, edition="v1"):
+def _sources(inputs, pairs):
     archives = [_archive(path) for path in inputs]
     maps = _mappings(archives,pairs)
     digests = {}
-    try:
-        rows = export.collect(archives,maps,partial=False,digests=digests)
-    except ValueError as exc:
-        if edition in ("v3", "v4", "v5") and str(exc).startswith("Incomplete 301–310 matrix"):
-            raise ValueError(f"Expected all 90 verified {edition} main-arm trials, seeds {export.SEEDS[0]}–{export.SEEDS[-1]}") from exc
-        if edition == "v2" and str(exc).startswith("Incomplete 301–310 matrix"):
-            raise ValueError("Expected all 90 verified v2 main-arm trials, seeds 801–810") from exc
-        raise
-    export.summarize(rows,partial=False)
-    REQUIRE(batch.PROTOCOL["version"] == f"x650-nine-{edition}"
-            and batch.PROTOCOL["observation_policy"] == ("observed_geometry_v1" if edition == "v5" else "depth_evidence_v4"),
-            "Expected the active X650 main protocol")
+    rows = export.collect(archives, maps, partial=False, digests=digests)
+    export.summarize(rows, partial=False)
+    REQUIRE(batch.PROTOCOL == benchmark.protocol(), "Expected the active X650 main protocol")
     # Derive shard labels from the recorded source, never the local name after relocation.
     roots = {}
     for audit in archives:
@@ -151,27 +104,26 @@ def _sources(inputs, pairs, edition="v1"):
         folder = Path(row["directory"])
         REQUIRE(folder.name == f"{job}-{seed}" and folder.resolve() == folder and row["status"] == "verified"
                 and type(row["success"]) is bool, "Invalid source episode")
-        REQUIRE(_main_result(folder, job, seed, edition)["success"] is row["success"], "Changed source result")
+        REQUIRE(_main_result(folder, job, seed)["success"] is row["success"], "Changed source result")
         audit = Path(row["audit"])
         plan = folder.parent/"manifest.json"
         REQUIRE(_digest(audit) == digests[str(audit)], "Source audit changed during verification")
         # Use the protocol and provenance digests instead of exposing absolute machine paths.
         source = dict(audit_sha256=digests[str(audit)], manifest_sha256=_digest(plan))
         label = roots[audit,folder.parent]
-        if re.fullmatch(SHARDS[edition], label):
+        if re.fullmatch(SHARD, label):
             source["shard"] = label
         ledger.append(dict(job=job,seed=seed,success=row["success"],source=source))
         if row["success"] and (job not in selected or seed < selected[job]["seed"]):
             selected[job] = row
-    if edition != "v1":
-        missing = {j:dict(Counter(r["outcome"] for r in rows if r["job"] == j))
-                   for j in export.JOBS if j not in selected}
-        REQUIRE(not missing, f"No successful full delivery in {edition} seeds {export.SEEDS[0]}–{export.SEEDS[-1]}. Outcomes by job: {missing}")
-    _selection(ledger, edition)
+    missing = {j:dict(Counter(r["outcome"] for r in rows if r["job"] == j))
+               for j in export.JOBS if j not in selected}
+    REQUIRE(not missing, f"No successful full delivery in seeds {export.SEEDS[0]}–{export.SEEDS[-1]}. Outcomes by job: {missing}")
+    _selection(ledger)
     return ledger, selected
 
 
-def _selection(ledger, edition="v1"):
+def _selection(ledger):
     REQUIRE(Counter((r["job"],r["seed"]) for r in ledger) == Counter(export.GRID),
             "Expected exactly one main-arm record per job and seed")
     chosen = {}
@@ -180,7 +132,7 @@ def _selection(ledger, edition="v1"):
         REQUIRE(set(r) == {"job","seed","success","source"} and type(r["seed"]) is int
                 and type(r["success"]) is bool and set(source) <= {"audit_sha256","manifest_sha256","shard"}
                 and all(re.fullmatch(r"[a-f0-9]{64}",source[k]) for k in ("audit_sha256","manifest_sha256"))
-                and ("shard" not in source or re.fullmatch(SHARDS[edition],source["shard"])),
+                and ("shard" not in source or re.fullmatch(SHARD,source["shard"])),
                 "Invalid provenance")
         job = r["job"]
         if r["success"] and (job not in chosen or r["seed"] < chosen[job]["seed"]):
@@ -189,29 +141,21 @@ def _selection(ledger, edition="v1"):
     return chosen
 
 
-def _evidence(folder, job, seed, edition="v1"):
+def _evidence(folder, job, seed):
     names = {"case.json","result.json","video_ticks.csv","settle.json","nmpc.csv"}
-    if edition == "v2":
-        layer = f"lamp-v1-{job}-{seed}" if job in batch.LAMPS else f"{job}_native_{seed}"
-        names.update({layer+".json", layer+".usda"})
-        if job in ("K2", "K3"):
-            names.add("physics.json")
-    if edition in ("v3", "v4", "v5"):
-        layout = "v4" if edition == "v5" else edition
-        layer = f"lamp-{layout}-{job}-{seed}" if job in batch.LAMPS else f"{job}_native_{seed}"
-        names.update({layer+".json", layer+".usda"})
+    layer = f"{high_lamp.VERSION}-{job}-{seed}" if job in batch.LAMPS else f"{job}_native_{seed}"
+    names.update({layer+".json", layer+".usda"})
     if batch.top_entry(job):
         names.update({f"{job}_native_{seed}.json","states.csv","flight.csv","wrist.npz","grasp.json"})
-        if export._load(folder/"result.json")["observation_count"] == 2:
-            names.update({"wrist_initial.npz","viewpoint.json"})
+        REQUIRE(export._load(folder/"result.json")["observation_count"] == 1,
+                "Expected one exposure per grasp")
         if (folder/"control_inputs.npz").exists():
             names.add("control_inputs.npz")
     else:
         names.update({"scene.json","states.npz","observations.json"})
         for i in range(1,export.TARGETS[job]+1):
             names.add(f"wrist_{i}.npz")
-            if (folder/f"wrist_{i}_second.npz").exists():
-                names.add(f"wrist_{i}_second.npz")
+            REQUIRE(not (folder/f"wrist_{i}_second.npz").exists(), "Unexpected second exposure")
     return sorted(names)
 
 
@@ -241,39 +185,36 @@ def _clock(folder, data):
                 nominal_playback_s=len(ticks)/FPS)
 
 
-def _entry(folder, row, source, edition="v1"):
+def _entry(folder, row, source):
     """Build the same record from a full source or one reassembled local clip."""
     job, seed = row["job"],row["seed"]
-    data = _main_result(folder, job, seed, edition)
+    data = _main_result(folder, job, seed)
     message = "Selected success has incomplete evidence"
-    if edition != "v1":
-        message += f": {job}-{seed}, video={row['video_status']}, warnings={row['warnings']}"
-    expected = "lamp_delivered" if edition in ("v3", "v4", "v5") and job == "I1" else SUCCESS[job]
+    message += f": {job}-{seed}, video={row['video_status']}, warnings={row['warnings']}"
+    expected = SUCCESS[job]
     REQUIRE(row["success"] is True and data["success"] is True and row["outcome"] == data["outcome"] == expected
             and row["video_requested"] is True and row["video_status"] == "verified" and not row["warnings"]
             and row["entered"] == row["grasped"] == row["targets"] == export.TARGETS[job], message)
     tag = f"{job}-{seed}"
     video = folder/"overview.mp4"
-    evidence = {f"evidence/{tag}/{name}":_digest(folder/name) for name in _evidence(folder,job,seed,edition)}
+    evidence = {f"evidence/{tag}/{name}":_digest(folder/name) for name in _evidence(folder,job,seed)}
     return dict(job=job,seed=seed,source=source,source_video=tag+"/overview.mp4",
                 success=True,outcome=row["outcome"],targets=row["targets"],file=tag+".mp4",
                 sha256=_digest(video),bytes=video.stat().st_size,evidence=evidence,**_clock(folder,data))
 
 
-def _plan(inputs,pairs,edition="v1"):
-    ledger,selected = _sources(inputs,pairs,edition)
-    chosen = _selection(ledger,edition)
+def _plan(inputs,pairs):
+    ledger,selected = _sources(inputs,pairs)
+    chosen = _selection(ledger)
     folders = {j:Path(r["directory"]) for j,r in selected.items()}
-    clips = [_entry(folders[j],selected[j],chosen[j]["source"],edition) for j in export.JOBS]
-    return dict(format=FORMATS[edition],protocol=batch.PROTOCOL,selection="minimum_successful_seed",
+    clips = [_entry(folders[j],selected[j],chosen[j]["source"]) for j in export.JOBS]
+    return dict(format=VERSION,protocol=batch.PROTOCOL,selection="minimum_successful_seed",
                 ledger=ledger,clips=clips),folders
 
 
-def _readme(clips, edition="v1"):
-    seeds = {"v1": "301 至 310", "v2": "801 至 810", "v3": "1201 至 1210", "v4": "1201 至 1210", "v5": "1301 至 1310"}[edition]
-    command = 'python scripts/x650_video_release.py verify'
-    if edition != "v1":
-        command += " --edition "+edition
+def _readme(clips):
+    seeds = f"{export.SEEDS[0]} 至 {export.SEEDS[-1]}"
+    command = 'python -m scripts.x650_video_release verify'
     lines = ["# X650 九项连续任务成功原片", "",
              f"九个 MP4 可直接播放。每项固定取主组 {seeds} 中完整任务成功的最小种子。"
              "原始 overview.mp4 仅改文件名，逐字节复制，不拼接、不转码、不补帧。精选成功示例不能代表成功率。", "",
@@ -304,11 +245,7 @@ def _readme(clips, edition="v1"):
               "evidence 保留精选回合的必要原始数据。SHA256SUMS 覆盖除自身外的所有文件。"
               "校验和用于发现改动，不提供签名认证。独立复验重判九条精选回合，其余回合按清单核对选样。"
               "如需重判全批次并逐字节比对片源，可在命令后追加 --source 和各主组分片目录。"]
-    if edition == "v2":
-        lines[2:2] = ["本包采用 x650-nine-v2 主组。K2、K3 使用同质量均质圆柱的转动惯量，"
-                      "A1、A2、A3 按果实碰撞网格核验水平余量。", ""]
-    if edition in ("v3", "v4", "v5"):
-        lines[2:2] = [f"本包采用 x650-nine-{edition} 主组。厨房统一为肉罐，工业统一为同一灯具维修台。", ""]
+    lines[2:2] = ["厨房使用肉罐，工业共用卷帘门上方的高位灯座。I1 拆旧回收，I2 装新，I3 连续换灯。", ""]
     return "\n".join(lines)+"\n"
 
 
@@ -327,12 +264,12 @@ def _sums(root,names):
     return "".join(f"{_digest(root/n)}  {n}\n" for n in sorted(names))
 
 
-def verify(root, sources=None, pairs=(), *, edition="v1"):
-    with _protocol(edition):
-        return _verify(root, sources, pairs, edition)
+def verify(root, sources=None, pairs=()):
+    with benchmark.audit_context("geometry"):
+        return _verify(root, sources, pairs)
 
 
-def _verify(root, sources, pairs, edition):
+def _verify(root, sources, pairs):
     """Reconstruct each original episode privately and invoke the canonical physical and video checks."""
     REQUIRE(root.is_dir() and not root.is_symlink(), "Expected a regular package directory")
     names = _inventory(root)
@@ -340,10 +277,10 @@ def _verify(root, sources, pairs, edition):
     REQUIRE((root/"SHA256SUMS").read_bytes() == _sums(root,names-{"SHA256SUMS"}).encode(),
             "Package checksum mismatch")
     meta = export._load(root/"manifest.json")
-    REQUIRE(meta["format"] == FORMATS[edition] and meta["protocol"] == batch.PROTOCOL
-            and batch.PROTOCOL["version"] == f"x650-nine-{edition}" and meta["selection"] == "minimum_successful_seed",
+    REQUIRE(meta["format"] == VERSION and meta["protocol"] == batch.PROTOCOL
+            and batch.PROTOCOL["version"] == benchmark.VERSIONS["geometry"] and meta["selection"] == "minimum_successful_seed",
             "Unexpected video package version")
-    chosen = _selection(meta["ledger"],edition)
+    chosen = _selection(meta["ledger"])
     accepted = {"manifest.json","README.md","SHA256SUMS"}
     rebuilt = []
     with TemporaryDirectory(prefix="x650-verify-") as temp:
@@ -354,7 +291,7 @@ def _verify(root, sources, pairs, edition):
             dest = Path(temp)/tag
             dest.mkdir()
             evidence = root/"evidence"/tag
-            for name in _evidence(evidence,job,seed,edition):
+            for name in _evidence(evidence,job,seed):
                 key = f"evidence/{tag}/{name}"
                 REQUIRE(key in names,"Missing episode evidence")
                 accepted.add(key)
@@ -364,25 +301,25 @@ def _verify(root, sources, pairs, edition):
             copyfile(root/(tag+".mp4"),dest/"overview.mp4")
             replay = batch._replay(dest,job,seed,True)
             row = export._episode(dest,dict(replay,video_requested=True))
-            rebuilt.append(_entry(dest,row,sample["source"],edition))
+            rebuilt.append(_entry(dest,row,sample["source"]))
     REQUIRE(accepted == names, "Unlisted files in package")
-    REQUIRE(_json(dict(format=FORMATS[edition],protocol=batch.PROTOCOL,selection="minimum_successful_seed",
+    REQUIRE(_json(dict(format=VERSION,protocol=batch.PROTOCOL,selection="minimum_successful_seed",
                        ledger=meta["ledger"],clips=rebuilt)) == _json(meta), "Replayed clip metadata differs")
-    REQUIRE((root/"README.md").read_bytes() == _readme(rebuilt,edition).encode(), "Changed coverage documentation")
+    REQUIRE((root/"README.md").read_bytes() == _readme(rebuilt).encode(), "Changed coverage documentation")
     if sources:
-        source_plan,_ = _plan(sources,pairs,edition)
+        source_plan,_ = _plan(sources,pairs)
         REQUIRE(_json(source_plan) == _json(meta), "Original main matrix or bytes differ")
     return [r["file"] for r in rebuilt]
 
 
-def build(inputs,output,pairs=(), *, edition="v1"):
-    with _protocol(edition):
-        return _build(inputs,output,pairs,edition)
+def build(inputs,output,pairs=()):
+    with benchmark.audit_context("geometry"):
+        return _build(inputs,output,pairs)
 
 
-def _build(inputs,output,pairs,edition):
+def _build(inputs,output,pairs):
     REQUIRE(not os.path.lexists(output), "Choose a new video directory")
-    plan,folders = _plan(inputs,pairs,edition)
+    plan,folders = _plan(inputs,pairs)
     target = output.resolve()
     REQUIRE(not any(target.is_relative_to(f.parent) for f in folders.values()),
             "Keep deliverables outside the source archives")
@@ -401,9 +338,9 @@ def _build(inputs,output,pairs,edition):
                 copyfile(folder/dest.name,dest)
                 REQUIRE(_digest(dest) == digest,"Source evidence changed during copy")
         (stage/"manifest.json").write_text(_json(plan),encoding="utf8")
-        (stage/"README.md").write_text(_readme(plan["clips"],edition),encoding="utf8")
+        (stage/"README.md").write_text(_readme(plan["clips"]),encoding="utf8")
         (stage/"SHA256SUMS").write_text(_sums(stage,_inventory(stage)),encoding="ascii")
-        files = _verify(stage,None,(),edition)
+        files = _verify(stage,None,())
         REQUIRE(not os.path.lexists(target),"Output appeared while building")
         stage.rename(target)
     return files
@@ -418,15 +355,14 @@ def main(argv=None):
     check.add_argument("--input",type=Path,required=True)
     check.add_argument("--source",type=Path,nargs="+",action="extend")
     for sub in (launch,check):
-        sub.add_argument("--edition",choices=FORMATS,default="v1",help="v1 for 301–310 (default), v2 for 801–810, v3/v4 for 1201–1210, v5 for 1301–1310")
         sub.add_argument("--map-root",type=Path,nargs=2,action="append",default=[],metavar=("OLD","LOCAL"))
     args = parser.parse_args(argv)
     try:
         if args.mode == "build":
-            files = build(args.input,args.output,args.map_root,edition=args.edition)
+            files = build(args.input,args.output,args.map_root)
         else:
             REQUIRE(not args.map_root or args.source, "Mapping is only used with source archives")
-            files = verify(args.input,args.source,args.map_root,edition=args.edition)
+            files = verify(args.input,args.source,args.map_root)
     except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError) as exc:
         parser.error(str(exc))
     print(json.dumps(dict(verified=True,files=files),indent=2))

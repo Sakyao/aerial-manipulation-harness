@@ -17,7 +17,7 @@ from .model import GRIPPER_JOINTS, _origin
 
 
 def calibrated_hand(model):
-    """Convert the URDF wrist, camera and pad collision boxes to V5 tip bounds."""
+    """Convert the URDF wrist, camera and pad collision boxes to benchmark tip bounds."""
     root = ET.parse(model.path).getroot()
     stops = [(model.limits[name].lower, model.limits[name].upper) for name in GRIPPER_JOINTS]
 
@@ -30,7 +30,7 @@ def calibrated_hand(model):
 
     def pads(grip):
         frames = model.fk(grip=grip)
-        # V5 sorts by increasing closing-axis position, right (negative Y) first.
+        # benchmark sorts by increasing closing-axis position, right (negative Y) first.
         return np.stack([bounds(frames, "gripper_finger_" + side) for side in ("right", "left")])
 
     closed, opened = (pads(grip) for grip in stops[0])

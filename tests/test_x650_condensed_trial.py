@@ -33,7 +33,7 @@ def test_preflight_and_frozen_command(tmp_path,monkeypatch):
         live._child(tmp_path,i)
         argv = called[i]
         assert argv[argv.index("--arc-solver")+1]==str(tmp_path/str(n))
-        assert argv[argv.index("--observation-policy")+1]=="v4" and "--fast-control" not in argv
+        assert argv[argv.index("--observation-policy")+1]=="feedback" and "--fast-control" not in argv
         assert {"--timing","--active-view","--arc-native","--slew-reference"} <= set(argv)
         assert argv[argv.index("--compensation-limit-n")+1]=="6"
     assert [r["cond_N"] for r in live._schedule(["K1","I1"],[1,2])]==[32,8,8,32,8,32,32,8]

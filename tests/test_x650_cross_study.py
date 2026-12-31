@@ -17,7 +17,7 @@ def _schedule(tmp_path):
     jobs, seeds = ["K1"], [401]
     plan = dict(protocol=study.PROTOCOL, jobs=jobs, seeds=seeds, items=study.schedule(jobs, seeds),
                 video=False, hz=HZ, handoff_tick=study.HANDOFF, solver_files={}, sources=study._sources(),
-                observation_policy=study.observation_v4.POLICY)
+                observation_policy=study.feedback_observation.POLICY)
     study.l1.save_json(tmp_path/"schedule.json", plan)
     return plan
 
@@ -58,7 +58,7 @@ def test_physical_child_installs_and_removes_hooks_even_if_kit_fails(tmp_path,mo
             expert = item["upstream"] == "center"
             assert study.l1._episode is (study._center_episode if expert else episode)
             assert study.l1.make_control is not factory
-            assert {"--arc-native","--timing","--fast-control","--slew-reference","v4"} <= set(sys.argv)
+            assert {"--arc-native","--timing","--fast-control","--slew-reference","feedback"} <= set(sys.argv)
             assert ("--no-active-view" if expert else "--active-view") in sys.argv
             assert float(sys.argv[sys.argv.index("--carry-offset-m")+1]) == study.CARRY[item["carry"]]
             raise RuntimeError("Fixture stops before Isaac")
@@ -124,7 +124,7 @@ def test_precommand_instrument_has_last_solve_and_current_pose(tmp_path):
 
 
 def _row(upstream,carry):
-    shift = .003 if upstream == "v4" else 0.
+    shift = .003 if upstream == "feedback" else 0.
     target = [0.,1.,.92]
     plan = study.delivery.trajectory(X650Model("tilt"),np.array([.2,0.,1.5]),ARM,
            dict(center=[0.,0.,.95+shift],yaw=0.),target,carry_offset_m=study.CARRY[carry])
@@ -150,7 +150,7 @@ def _row(upstream,carry):
 
 
 def test_prefix_and_measured_midpoint_with_imperfect_tracking():
-    first,second = _row("v4","standard"),_row("v4","bend")
+    first,second = _row("feedback","standard"),_row("feedback","bend")
     second["states"][audit.carry.MID,1] += .005
     second["frames"][0]["rgb"][0] = 1.
     pair = audit._pair(first,second)
@@ -177,7 +177,7 @@ def test_zero_interaction_and_nullable_stability_are_distinct():
 @pytest.mark.parametrize("key",["tilt","velocity","warm","anchor","depth","copied","reset"])
 def test_visible_and_unobserved_mismatches_are_excluded(key):
     cells = {k:_row(*k) for k in product(study.UPSTREAM,study.CARRY)}
-    second = cells["v4","bend"]
+    second = cells["feedback","bend"]
     if key == "tilt":
         second["flight"][2099,12] += 1.e-9
     elif key == "velocity":
@@ -189,7 +189,7 @@ def test_visible_and_unobserved_mismatches_are_excluded(key):
     elif key == "depth":
         second["frames"][0]["depth"][1,1] += .1
     elif key == "copied":
-        second["flight"][:,2:16] = cells["v4","standard"]["flight"][:,2:16]
+        second["flight"][:,2:16] = cells["feedback","standard"]["flight"][:,2:16]
     else:
         second["reset"][0,0] += .001
     group = audit._group("I1",401,cells)
@@ -199,22 +199,22 @@ def test_visible_and_unobserved_mismatches_are_excluded(key):
 
 def test_conditional_pair_requires_all_four_but_all_starts_include_refusals():
     good = {k:_row(*k) for k in product(study.UPSTREAM,study.CARRY)}
-    good["v4","standard"]["record"].update(success=False,outcome="dropped_in_transit")
-    good["v4","standard"]["record"]["placement"]["stable"] = None
+    good["feedback","standard"]["record"].update(success=False,outcome="dropped_in_transit")
+    good["feedback","standard"]["record"]["placement"]["stable"] = None
     group = audit._group("I1",401,good)
     assert group["matched"]
     assert group["between_upstream"]["standard"]["handoff"]["object_in_tcp_mm"] == pytest.approx(3.)
     bad = {k:_row(*k) for k in product(study.UPSTREAM,study.CARRY)}
     for c in study.CARRY:
-        bad["v4",c]["record"].update(success=False,grasp=False,outcome="no_grasp",eligible=False)
+        bad["feedback",c]["record"].update(success=False,grasp=False,outcome="no_grasp",eligible=False)
     failed = audit._group("I1",402,bad)
     report = audit.summarize([group,failed])
     assert report["excluded"] == {"upstream_failed":1}
-    assert report["all_starts"]["v4-standard"]["n"] == 2
-    assert report["all_starts"]["v4-standard"]["GSR"] == .5
-    assert report["all_starts"]["v4-standard"]["TSR"] == 0.
-    assert report["conditional"]["v4-bend"] == dict(n=1,successful=1,delivery_rate=1.)
+    assert report["all_starts"]["feedback-standard"]["n"] == 2
+    assert report["all_starts"]["feedback-standard"]["GSR"] == .5
+    assert report["all_starts"]["feedback-standard"]["TSR"] == 0.
+    assert report["conditional"]["feedback-bend"] == dict(n=1,successful=1,delivery_rate=1.)
     assert report["interaction"] == 1.
-    assert report["matched_v4_minus_center"]["standard"]["stable_radius_delta_mm"] is None
+    assert report["matched_feedback_minus_center"]["standard"]["stable_radius_delta_mm"] is None
     assert audit.summarize([failed])["interaction"] is None
     json.dumps(report,allow_nan=False)

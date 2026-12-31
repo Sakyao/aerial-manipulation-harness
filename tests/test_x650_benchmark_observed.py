@@ -5,24 +5,23 @@ import json
 import numpy as np
 import pytest
 
-from ambench_harness.x650 import benchmark_observed as observed, benchmark_robust as robust
+from ambench_harness.x650 import benchmark as observed
 from ambench_harness.x650 import cloud_strips, entry_bank, expert_view, grasp_safety
 from ambench_harness.x650 import l1, side_plan as plan, side_trial
 from ambench_harness.x650.model import X650Model
-from scripts import x650_benchmark as batch, x650_observed_report, x650_parallel
+from scripts import x650_benchmark as batch, x650_report, x650_parallel
 
 
-def test_full_protocol_preserves_selector_judges_and_old_runner(tmp_path, capsys):
+def test_full_protocol_preserves_selector_judges_and_globals(tmp_path, capsys):
     original = l1.start_position, plan.station, plan.access, plan.transfer, batch.PROTOCOL
-    with robust.audit_context("geometry") as api:
-        previous = dict(api.PROTOCOL)
+    previous = dict(batch.PROTOCOL)
     with observed.audit_context("geometry") as api:
         assert api.PROTOCOL == dict(previous, version=observed.VERSIONS["geometry"],
                                     overhead_station=expert_view.RULE, wall_station=entry_bank.VERSION,
                                     wall_sha256=observed.BANK_SHA256, wall_mode="continuous_survey")
         assert api.PROTOCOL["proposal_method"] == cloud_strips.POLICY
         assert api.PROTOCOL["safety_rule"] == grasp_safety.RULE and api.PROTOCOL["retries"] == 0
-        assert api.PROTOCOL["industry"] == "high-lamp-v6"
+        assert api.PROTOCOL["industry"] == "high-lamp"
         assert (plan.access, plan.transfer) == original[2:4]
         assert l1.start_position is expert_view.overhead_home
         for job in api.JOBS:
@@ -31,7 +30,7 @@ def test_full_protocol_preserves_selector_judges_and_old_runner(tmp_path, capsys
             assert cmd.count("stable") == 1 and "--active-view" not in cmd
             assert ("--no-active-view" in cmd) == api.top_entry(job)
     assert original == (l1.start_position, plan.station, plan.access, plan.transfer, batch.PROTOCOL)
-    args = ["--edition", "observed", "--gpu", "0", "--kit-roots", str(tmp_path/"kit"),
+    args = ["--gpu", "0", "--kit-roots", str(tmp_path/"kit"),
             "--arc-solver", str(tmp_path), "--output", str(tmp_path/"results"), "--dry-run",
             "--seed", *map(str, observed.SEEDS)]
     assert x650_parallel.main(args) == 0
@@ -39,11 +38,11 @@ def test_full_protocol_preserves_selector_judges_and_old_runner(tmp_path, capsys
     assert len(data["cells"]) == 90 and data["versions"] == observed.VERSIONS
     assert set(map(tuple, data["cells"])) == set(product(["geometry"], batch.JOBS, observed.SEEDS))
     assert not list(tmp_path.iterdir())
-    for method in ("mask", "expert"):
+    for method in ("expert", "adaptive"):
         with pytest.raises(SystemExit):
             x650_parallel.main(args+["--methods", method])
     with pytest.raises(SystemExit) as help_exit:
-        x650_observed_report.main(["--help"])
+        x650_report.main(["--help"])
     assert help_exit.value.code == 0
 
 

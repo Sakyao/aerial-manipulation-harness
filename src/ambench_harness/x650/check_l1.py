@@ -1,11 +1,9 @@
 """Offline replay of a level-one directory or a batch containing JOB-<seed> directories.
 
 Run python -m ambench_harness.x650.check_l1 ROOT [--seed 101 102 ...] [--video].
-Use --legacy-flat-k1 only for archives made before the K1 lid search.
 Exit status describes reproducibility, independently of the task and audit verdicts.
 """
 import argparse
-from functools import partial
 import json
 from pathlib import Path
 import re
@@ -15,7 +13,7 @@ from zipfile import BadZipFile
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import cloud_execution, cloud_grasp, delivery, l1, observation_v4, rgbd, workcell
+from . import cloud_execution, cloud_grasp, delivery, l1, feedback_observation, rgbd, workcell
 from .delivery import ARM, BOUNDS, FPS, HZ, PHASES, TICKS, VIEW_TICK
 from .model import X650Model
 from .observation import POLICY, alignment_error, evaluate, view_allowed
@@ -129,24 +127,10 @@ def _video(out, count=TICKS):
               np.column_stack((np.arange(len(ticks)), ticks * int(base[2]) / (HZ * int(base[1])))))
 
 
-def _profile(job, result, legacy_flat_k1):
-    """Choose the algorithm by work order, never by the reported outcome."""
-    if legacy_flat_k1 and job != "K1":
-        raise ValueError("--legacy-flat-k1 is only valid for old K1 recordings")
-    expected = "flat" if legacy_flat_k1 else {"I1": "flat", "A1": "curved", "K1": "lid"}[job]
-    # Before surface_profile was recorded, I1 already used flat and A1 curved.
-    if job == "K1" and not legacy_flat_k1 and result.get("surface_profile", "flat") == "flat":
-        raise ValueError("K1 requires surface_profile=lid. Verify old records separately with --legacy-flat-k1")
-    _match("result.json.surface_profile", result.get("surface_profile", expected), expected)
-    return expected
-
-
 def _settle(out, case, report, result):
     """Repeat the live preflight checks, respecting nonzero rigid-body anchors."""
     path = out / "settle.json"
     job, target = case["job"], case["target"]
-    if job == "I1" and "surface_profile" not in result and not path.exists():
-        return None  # Original I1 recordings predate the settling log.
     record = json.loads(path.read_text())
     expected = Rotation.from_quat(np.roll(report["rotations"][target], -1))
     for key in ("initial", "settled"):
@@ -239,7 +223,7 @@ def _viewpoint(out, model, home, result, wrist, failure, mode, profile, evaluate
     return initial, plan, measured
 
 
-def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False):
+def check_episode(out, *, video=False, point_region=False):
     """Return verified measurements or raise with the first inconsistent artifact."""
     out = Path(out)
     if (out / "failure.txt").exists():
@@ -257,15 +241,13 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
                   base_init_m=home, finger_init_m=l1.OPEN)
     _match("case.json", case, native)
     _match("scene", report, dict(seed=seed, receiver=case["receiver"], destination=case["destination"]))
-    policy = result.get("observation_policy", "legacy")
+    policy = result.get("observation_policy")
     measured = {v: k for k, v in cloud_grasp.POLICIES.items()}.get(policy)
-    current = (POLICY, observation_v4.POLICY, *cloud_grasp.POLICIES.values())
-    if policy not in ("legacy", "depth_evidence_v2", *current) or (legacy_flat_k1 and policy != "legacy"):
+    current = (POLICY, feedback_observation.POLICY, *cloud_grasp.POLICIES.values())
+    if policy not in current:
         raise ValueError("Unknown or incompatible observation policy")
-    legacy = _profile(job, result, legacy_flat_k1) if policy == "legacy" else None
-    evaluate_frame = (observation_v4.evaluate if policy == observation_v4.POLICY
-                      else partial(evaluate, legacy_profile=legacy))
-    profile = result.get("surface_profile", legacy)
+    evaluate_frame = feedback_observation.evaluate if policy == feedback_observation.POLICY else evaluate
+    profile = result.get("surface_profile")
     settled = _settle(out, case, report, result)
     slew = result.get("finger_slew_from", "measurement")
     limit = result.get("compensation_limit_n", 2.)
@@ -275,7 +257,7 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
         if mode != "single":
             raise ValueError("Unexpected second exposure for measured policy")
         evaluate_frame = cloud_execution.TopPolicy(home, measured).evaluate
-    if mode not in ("single", "on_rejection") or (legacy and mode == "on_rejection" and (job != "K1" or profile != "lid")):
+    if mode not in ("single", "on_rejection"):
         raise ValueError("Unsupported observation mode")
     if (controller not in ("linear", "arc_nmpc") or slew not in ("reference", "measurement")
             or type(limit) not in (int, float) or not np.isfinite(limit) or limit <= 0):
@@ -296,7 +278,7 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
     wrist = _wrist(out / "wrist.npz")
     if point_region:
         # The caller verifies model receipts, seed pixels and every generated mask.
-        if legacy_flat_k1 or policy != observation_v4.POLICY or result.get("edition") != "x650-point-l1-v1":
+        if policy != feedback_observation.POLICY or result.get("edition") != "x650-point-flight":
             raise ValueError("Expected an independent RGB-point evaluation")
         method, perception = "point_region_geometry", "wrist_rgb_point_and_axial_depth"
     elif measured:
@@ -308,16 +290,15 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
            seed=seed, frame=wrist["frame"], mask_pixels=int(wrist["mask"].sum()),
            wrist_intrinsic=wrist["K"], wrist_to_world=wrist["camera_to_world"]))
     first = out / "wrist_initial.npz"
-    previous = _wrist(first) if first.exists() and not legacy else None
+    previous = _wrist(first) if first.exists() else None
     computed, grasp, failure = evaluate_frame(model, wrist, previous=previous)
     _match("result.json.surface_profile", profile, computed)
     view = _viewpoint(out, model, home, result, wrist, failure, mode, profile, evaluate_frame)
-    if not legacy:
-        _match("result.json", result, dict(observation_count=2 if view else 1))
-        if view and grasp is not None:
-            failure = alignment_error(model, view[1], grasp)
-            if failure is not None:
-                grasp = None
+    _match("result.json", result, dict(observation_count=2 if view else 1))
+    if view and grasp is not None:
+        failure = alignment_error(model, view[1], grasp)
+        if failure is not None:
+            grasp = None
     info["viewpoint_tick"] = VIEW_TICK if view else None
     count = TICKS if grasp is not None else (VIEW_TICK if view else 0)
     info.update(_nmpc(out, controller, result, count))
@@ -334,10 +315,6 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
             return dict(**info, outcome="no_grasp", success=False, stages=result["stages"],
                         audit_passed=None, video="not_recorded")
     else:
-        if policy == "depth_evidence_v2" and view:
-            # v2 did not serialize the extent discrepancy. The current fit and
-            # extent gate have already been recomputed from both raw frames.
-            grasp["diagnostics"]["evidence"].pop("extent_error_m", None)
         _match("grasp.json", json.loads((out / "grasp.json").read_text()), grasp)
 
     a = _csv(out / "states.csv", "t,x,y,z,qx,qy,qz,qw,tcp_x,tcp_y,tcp_z,tcp_qx,tcp_qy,tcp_qz,tcp_qw,left,right", count)
@@ -347,7 +324,7 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
                                      view=view[1] if view else None, carry_offset_m=offset)
     t, phase, targets, velocities, yaw, grip = (column[:count] for column in trajectory)
     trace_path = out / "control_inputs.npz"
-    if trace_path.exists() or (not legacy and "timing" in result):
+    if trace_path.exists() or "timing" in result:
         from .control_replay import validate_trace
         with np.load(trace_path, allow_pickle=False) as recorded:
             trace = recorded["data"]
@@ -409,7 +386,7 @@ def check_episode(out, *, video=False, legacy_flat_k1=False, point_region=False)
                 audit_passed=replay.get("audit", {}).get("audit_passed"), video=video_status, **ros)
 
 
-def check(root, *, seeds=None, video=False, legacy_flat_k1=False):
+def check(root, *, seeds=None, video=False):
     """Check every discovered seed. Supply seeds to detect unstarted or extra episodes."""
     root = Path(root)
     episodes, errors = [], []
@@ -418,7 +395,7 @@ def check(root, *, seeds=None, video=False, legacy_flat_k1=False):
         errors.append("Batch failure.txt present")
     for path in paths:
         try:
-            episodes.append(check_episode(path, video=video, legacy_flat_k1=legacy_flat_k1))
+            episodes.append(check_episode(path, video=video))
         except (ValueError, TypeError, KeyError, OSError, RuntimeError, ImportError, BadZipFile,
                 EOFError, subprocess.TimeoutExpired) as error:
             errors.append(f"{path.name}: {error}")
@@ -442,9 +419,8 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--seed", type=int, nargs="+", help="Expected complete set of seeds")
     parser.add_argument("--video", action="store_true", help="Decode and verify all recorded videos")
-    parser.add_argument("--legacy-flat-k1", action="store_true", help="Only verify old K1 flat-search records")
     args = parser.parse_args()
-    report = check(args.root, seeds=args.seed, video=args.video, legacy_flat_k1=args.legacy_flat_k1)
+    report = check(args.root, seeds=args.seed, video=args.video)
     print(json.dumps(report, indent=2))
     return 0 if report["verified"] else 1
 

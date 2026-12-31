@@ -5,12 +5,12 @@ import json
 import numpy as np
 import pytest
 
-from ambench_harness.x650 import lamp, side_plan, side_stages as s, side_score
+from ambench_harness.x650 import high_lamp, high_score, side_plan, side_stages as s, side_score
 
 
-def lamp_exchange(tmp_path):
+def lamp_exchange(tmp_path, seed=1501):
     """Use real reference timings and artificial perfect motion to exercise event alignment."""
-    case = lamp.make_case("I3")
+    case = high_lamp.make_case("I3", seed)
     chunks, ids, records = [], [], []
     for i, target in enumerate(side_plan.targets(case)):
         if i:
@@ -27,17 +27,18 @@ def lamp_exchange(tmp_path):
     segment = np.concatenate([r.segments for r in chunks])
     phase = np.concatenate([r.phases for r in chunks])
     tcp = np.c_[np.concatenate([r.tcp for r in chunks]), q]
+    tcp[:,3:] = high_score.tool_rotation.as_quat()
     fingers = np.full((n, 2), .031)
     data = dict(t=np.arange(n)/s.HZ, tcp=tcp, base=tcp.copy(), cycle=cycle,
                 fingers=fingers, segment=segment, phase=phase)
     for i, key in enumerate(("old_lamp", "new_lamp")):
-        source, goal = ((lamp.SEAT, lamp.RECYCLE), (lamp.SUPPLY, lamp.SEAT))[i]
+        source, goal = ((high_lamp.WALL, high_lamp.RETURN), (high_lamp.SPARE, high_lamp.WALL))[i]
         values = np.c_[np.tile(source, (n,1)), q]
         closed = np.flatnonzero((cycle == i) & (segment == "close"))[0]
         opened = np.flatnonzero((cycle == i) & (segment == "open"))[0]
-        values[closed:opened] = tcp[closed:opened]
+        values[closed:opened, :3] = tcp[closed:opened, :3]
         values[opened:, :3] = goal
-        fingers[closed:opened] = .0213
+        fingers[closed:opened] = .0193
         data[key] = values
     end = np.flatnonzero(cycle == 1)[0]
     prefix = {key:array[:end] for key, array in data.items()}
@@ -62,7 +63,7 @@ def test_i3_full_exchange_uses_eight_ordered_events_and_the_actual_gate(tmp_path
         assert item["stages"]["transport"]["success"] is None
         assert item["stages"]["place"]["success"]
         assert item["stages"]["retreat"]["success"]
-    assert new["evidence"]["measurements"]["final_depth_m"] == pytest.approx(.030)
+    assert new["evidence"]["measurements"]["final_depth_m"] == pytest.approx(.0148)
 
 
 @pytest.mark.parametrize("fault", ["old_moved_after_release", "new_only_partly_inserted", "lost_in_transit"])

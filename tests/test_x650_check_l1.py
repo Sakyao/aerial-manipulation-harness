@@ -28,7 +28,10 @@ def record(out, seed, *, visible, job="I1"):
     case.update(platform="x650_tilt", arm_init_deg=np.rad2deg(ARM), reset_link="gripper_tcp_link",
                 base_init_m=home, finger_init_m=l1.OPEN)
     l1.save_json(out / "case.json", case)
-    if job != "I1":
+    if job == "I1":
+        pose = np.r_[[x, y, z+.024], rot.as_quat()]
+        l1.save_json(out / "settle.json", dict(initial=pose, settled=pose, displacement_m=.002, turn_rad=0.))
+    else:
         # No-grasp archives with a landmark offset and a rotating free body.
         assert not visible
         anchor = np.array([.003, 0., .026])
@@ -51,13 +54,15 @@ def record(out, seed, *, visible, job="I1"):
     np.savez_compressed(out / "wrist.npz", frame=8, mask=mask, depth=depth, K=k, camera_to_world=pose)
     meta = dict(platform="x650_tilt", engine="isaac_lab_physx", job=job, method="geometry",
                 perception="wrist_axial_depth_and_instance_mask", retries=0, hz=HZ, seed=seed,
-                frame=8, mask_pixels=int(mask.sum()), wrist_intrinsic=k, wrist_to_world=pose)
+                frame=8, mask_pixels=int(mask.sum()), wrist_intrinsic=k, wrist_to_world=pose,
+                observation_policy=check_l1.POLICY, observation_count=1,
+                surface_profile="flat" if visible else "unknown")
     if not visible:
         l1.save_json(out / "result.json", dict(meta, outcome="no_grasp", success=False,
                      detail="geometry_search_requires_target_mask",
                      stages=dict(grasp=False, transport=None, release=None, place=None, retreat=None)))
         return
-    grasp = search(model, depth, mask, k, pose)
+    grasp = search(model, depth, mask, k, pose, evidence=True)
     l1.save_json(out / "grasp.json", grasp)
     t, _, base, _, yaw, _ = delivery.trajectory(model, home, ARM, grasp, case["destination"])
     turn = Rotation.from_euler("z", yaw[:, None])
@@ -193,7 +198,7 @@ def test_batch_including_reproducible_no_grasp(episode):
     assert data["verified"], data
     first, second = data["episodes"]
     assert first["success"] and first["audit_passed"] and first["video"] == "not_recorded"
-    assert first["surface_profile"] == "flat" and not first["settle_checked"]
+    assert first["surface_profile"] == "flat" and first["settle_checked"]
     assert "ros_reference_ticks" not in first
     assert not second["success"] and second["audit_passed"] is None and second["outcome"] == "no_grasp"
     assert "Expected seeds" in check_l1.check(root, seeds=[101, 102, 103])["errors"][0]
@@ -202,36 +207,30 @@ def test_batch_including_reproducible_no_grasp(episode):
     assert not data["verified"] and data["episodes"] == [first] and "failure.txt" in data["errors"][0]
 
 
-def test_profiles_are_fixed_even_when_no_grasp(tmp_path):
+def test_no_pixels_yields_unknown_profile_regardless_of_task(tmp_path):
     a1 = tmp_path / "A1-101"
     record(a1, 101, job="A1", visible=False)
     old = check_l1.check_episode(a1)
-    assert old["surface_profile"] == "curved" and old["settle_checked"]
-    assert not check_l1.check(a1, legacy_flat_k1=True)["verified"]
+    assert old["surface_profile"] == "unknown" and old["settle_checked"]
     path = a1 / "result.json"
     l1.save_json(path, dict(json.loads(path.read_text()), surface_profile="flat"))
     assert "surface_profile" in check_l1.check(a1)["errors"][0]
 
 
-def test_k1_legacy_mode_cannot_mix_profiles(tmp_path, monkeypatch):
-    old, new = tmp_path / "K1-101", tmp_path / "K1-102"
-    record(old, 101, job="K1", visible=False)
-    record(new, 102, job="K1", visible=False)
-    path = new / "result.json"
-    l1.save_json(path, dict(json.loads(path.read_text()), surface_profile="lid"))
-    assert "--legacy-flat-k1" in check_l1.check(old)["errors"][0]
-    monkeypatch.setattr("sys.argv", ["check_l1", str(old), "--legacy-flat-k1"])
-    assert check_l1.main() == 0
-    path = old / "result.json"
-    l1.save_json(path, dict(json.loads(path.read_text()), surface_profile="flat"))
-    assert check_l1.check_episode(old, legacy_flat_k1=True)["surface_profile"] == "flat"
-    assert check_l1.check_episode(new)["surface_profile"] == "lid"
-    for legacy in (True, False):
-        data = check_l1.check(tmp_path, legacy_flat_k1=legacy)
-        assert not data["verified"] and len(data["episodes"]) == 1
+def test_replay_rejects_missing_or_task_specific_profile(tmp_path):
+    out = tmp_path / "K1-101"
+    record(out, 101, job="K1", visible=False)
+    assert check_l1.check_episode(out)["surface_profile"] == "unknown"
+    path = out / "result.json"
+    raw = json.loads(path.read_text())
+    l1.save_json(path, dict(raw, surface_profile="lid"))
+    assert "surface_profile" in check_l1.check(out)["errors"][0]
+    raw.pop("observation_policy")
+    l1.save_json(path, raw)
+    assert "observation policy" in check_l1.check(out)["errors"][0]
 
 
-def _record_view(out, monkeypatch, *, reject_again, video=False, observation_policy="v3"):
+def _record_view(out, monkeypatch, *, reject_again, video=False, observation_policy="surface"):
     """Drive the real two-view recorder with raycast depth and an ideal base servo."""
     from test_x650_search import render
 
@@ -336,7 +335,7 @@ def test_no_view_possible_and_single_view_can_not_mix(tmp_path):
         out = tmp_path / f"K1-{seed}"
         record(out, seed, visible=False, job="K1")
         file = out / "result.json"
-        data = dict(json.loads(file.read_text()), surface_profile="lid")
+        data = json.loads(file.read_text())
         if seed == 102:
             data.update(viewpoint_mode="on_rejection", viewpoint_error="geometry_search_viewpoint_no_target_depth")
         l1.save_json(file, data)
@@ -349,6 +348,7 @@ def test_no_view_possible_and_single_view_can_not_mix(tmp_path):
 def test_current_i1_requires_settling_and_matching_first_pose(episode):
     path = episode / "result.json"
     l1.save_json(path, dict(json.loads(path.read_text()), surface_profile="flat"))
+    (episode / "settle.json").unlink()
     assert "settle.json" in check_l1.check(episode)["errors"][0]
     root = np.loadtxt(episode / "states.csv", skiprows=1, delimiter=",", max_rows=1)[1:8]
     initial = root.copy()

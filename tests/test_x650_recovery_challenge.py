@@ -10,16 +10,15 @@ from ambench_harness.x650 import check_side, recovery_challenge as door, side_pl
 from ambench_harness.x650.flight import HZ
 
 
-@pytest.mark.parametrize("edition", ["v2", "v3"])
 @pytest.mark.parametrize("condition", ["nominal", "short"])
 @pytest.mark.parametrize("skill", ["continue", "finish_push"])
-def test_same_budget_and_exact_reconstruction(edition, condition, skill):
-    backend = door._backend(edition)
-    scene = backend.scene("K3", "geometry") if edition == "v3" else nullcontext()
+def test_same_budget_and_exact_reconstruction(condition, skill):
+    backend = door.benchmark
+    scene = backend.scene("K3", "geometry")
     original = plan.VERSION, plan.access, side_trial.Recorder.step
     with scene:
         case = side_trial.make_case("K3", 1201)
-        assert case["target"].endswith("meat_can" if edition == "v3" else "cabinet_can")
+        assert case["target"].endswith("meat_can")
         for initial in (0., .06, .12):
             case["initial_open_m"] = initial
             start = plan.start(case, {})
@@ -90,7 +89,7 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
     model = side_trial.X650Model("tilt")
     offset, arm = plan.posture(model)
     cell = dict(condition="short", policy="continue", seed=1201)
-    backend = door._backend("v3")
+    backend = door.benchmark
     with backend.scene("K3", "geometry"):
         case = side_trial.make_case("K3", 1201)
         start = plan.start(case, {})
@@ -137,7 +136,7 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
     def replay(path, job, seed, video):
         assert (job, seed, video) == ("K3", 1201, True)
         with backend.scene(job, "geometry"):
-            assert check_side._verify_route(model, case, report, data, path, "adaptive", True) == ([], None)
+            assert check_side._verify_route(model, case, report, data, path, "stable") == ([], None)
         return dict(score=score, video="synthetic")
 
     @contextmanager
@@ -154,12 +153,12 @@ def test_clocked_live_recorder_to_real_blocked_judge_and_route_replay(tmp_path, 
 
 
 def test_schedule_and_evidence_lock(tmp_path, monkeypatch):
-    meta = door._manifest("v3", [101], "a"*64, None)
+    meta = door._manifest([101], "a"*64, None)
     assert {(c["condition"], c["policy"]) for c in meta["cells"]} == {
         (c, p) for c in door.ENDPOINTS for p in door.BUILTINS}
-    assert len(door._manifest("v2", [101, 102], "a"*64, "b"*64)["cells"]) == 12
+    assert len(door._manifest([101, 102], "a"*64, "b"*64)["cells"]) == 12
     with pytest.raises(ValueError):
-        door._manifest("v3", [101, 101], "a"*64, None)
+        door._manifest([101, 101], "a"*64, None)
     door._save(tmp_path/"manifest.json", meta)
     with pytest.raises(ValueError, match="Missing or extra"):
         door.verify(tmp_path)

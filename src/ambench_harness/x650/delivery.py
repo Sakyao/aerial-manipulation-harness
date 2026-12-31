@@ -27,7 +27,7 @@ def trajectory(model, start, arm, grasp, destination, *, view=None, carry_offset
     t = np.arange(TICKS) / HZ
     phase = np.searchsorted(BOUNDS, t, side="right")
     # Interpolate at the TCP so that turning the body does not sweep the
-    # gripper around a half-metre arc. Use the V5 peak speed limits.
+    # gripper around a half-metre arc. Use the benchmark peak speed limits.
     offset = -base_for_pad_center(model, np.zeros(3), yaw=0., arm=arm)
     initial = start + offset
     tcp = np.tile(initial, (len(t), 1))
@@ -55,7 +55,7 @@ def trajectory(model, start, arm, grasp, destination, *, view=None, carry_offset
     extraction = center + [0., 0., .14]
     across = extraction.copy()
     across[:2] = destination[:2]
-    # Same public tray heights and 15 mm release clearance as V5.
+    # Same public tray heights and 15 mm release clearance as the benchmark.
     release = across.copy()
     release[2] = center[2] + destination[2] - .920 + .015
     for t0, t1, a, b in ((begin, end, first, above), (5.5, 11.1, above, center),

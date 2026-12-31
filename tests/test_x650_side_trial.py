@@ -39,9 +39,13 @@ def test_seeded_route_envelope(job):
                 assert len(pre)/HZ <= (28 if job == "K3" else 25)
                 last = pre.tcp[-1]
             recordings = []
-            point, refusal = side_policy.cycle(model, c, r, i, "nominal", recordings.append,
-                                                 lambda *_: ({}, {}))
-            assert refusal is None
+            view = plan.station(c, r, i)
+            survey = plan.observation_prefix(c, view)
+            if survey is not None:
+                recordings.append(survey)
+                view = survey.tcp[-1]
+            recordings.append(plan.transfer(c, view, plan.nominal_pick(c, r, i), i))
+            point = recordings[-1].tcp[-1]
             np.testing.assert_allclose(recordings[0].tcp[0], last)
             for a, b in zip(recordings, recordings[1:]):
                 np.testing.assert_allclose(a.tcp[-1], b.tcp[0])
@@ -49,7 +53,7 @@ def test_seeded_route_envelope(job):
             tcp = np.vstack([rec.tcp for rec in recordings])
             grip = np.concatenate([rec.grip for rec in recordings])
             assert (phase == "pick").sum()/HZ <= 18
-            assert (phase != "pick").sum()/HZ < 36
+            assert (phase != "pick").sum()/HZ < (42 if job in ("I2", "I3") else 36)
             assert HZ*np.linalg.norm(np.diff(tcp, axis=0), axis=1).max() <= .15001
             assert len(np.flatnonzero(np.diff((grip < .02).astype(int)) > 0)) == 1
             np.testing.assert_allclose(recordings[-1].heading[-1], 0.)
@@ -90,53 +94,22 @@ def test_replay_uses_exact_transmitted_point_only_after_recomputing_decision():
         _command_values(packet, "decision", dict(choice, yaw=.19000002))
 
 
-@pytest.mark.parametrize("angle", [-39., 24., 39.])
-def test_rotated_view_and_yaw_without_teleport(monkeypatch, angle):
-    model = X650Model("tilt")
-    offset, _ = plan.posture(model)
-    c, r = example("A2")
-    center = r["objects"][c["target"]]
-    yaw = np.deg2rad(angle)
-    goal = center - .33*np.array([np.cos(yaw), np.sin(yaw), 0.])+[0, 0, .055]
-    initial = {"depth":1}
-    second = {"depth":2}
-    def choose(model, image, previous=None):
-        if previous is None:
-            assert image is initial
-            raise ValueError("side_yaw_needs_view: not_visible")
-        assert image is second and previous is initial
-        return dict(center=center, yaw=yaw*.75)
-    monkeypatch.setattr(side_policy.side_yaw, "evaluate", choose)
-    monkeypatch.setattr(side_policy.side_yaw, "plan_view", lambda *_: dict(tcp=goal, yaw=yaw))
-    motions = []
-    state, refusal = side_policy.cycle(model, c, r, 0, "adaptive", motions.append,
-                                    lambda i, name, again: (second if again else initial, {}))
-    assert refusal is None and state is not None
-    assert len(motions) == 3
-    assert sum((s.phases == "pick").sum() for s in motions) <= HZ*18
-    tcp = np.vstack([s.tcp for s in motions])
-    heading = np.concatenate([s.heading for s in motions])
-    base = np.vstack([s.base(offset)[0] for s in motions])
-    np.testing.assert_allclose(base+Rotation.from_euler("z", heading[:, None]).apply(offset), tcp, atol=1e-8)
-    assert np.linalg.norm(np.diff(tcp, axis=0), axis=1).max()*HZ < .15001
-    assert np.max(abs(np.diff(heading)))*HZ < .60
-    assert np.isclose(heading[-1], 0.)
-    assert all(np.allclose(s.grip, plan.OPEN) for s in motions[:2])
-    extraction = motions[-1].tcp[motions[-1].segments == "extract"]
-    np.testing.assert_allclose(extraction[-1]-extraction[0], [-.14, 0., 0.], atol=1e-9)
+@pytest.mark.parametrize("selector", ["nominal", "adaptive", "wrist"])
+def test_task_specific_selector_cannot_reach_the_worker(selector):
+    with pytest.raises(ValueError, match="Unknown side grasp selector"):
+        side_policy.cycle(None, {}, {}, 0, selector, None, None)
 
 
 def test_refusal_cannot_trigger_an_unobserved_second_attempt(monkeypatch):
-    c, r = example("A3")
-    def reject(*args, **kwargs):
-        raise ValueError("side_yaw_truncated_target")
-    monkeypatch.setattr(side_policy.side_yaw, "evaluate", reject)
-    motions, seen = [], []
-    def observe(i, name, again):
-        seen.append((name, again))
+    c, r = example("A2")
+    seen, motions = [], []
+    def observe(i, name, second):
+        seen.append((name, second))
         return {}, {}
-    end, reason = side_policy.cycle(None, c, r, 0, "adaptive", motions.append, observe)
-    assert end is None and reason == "side_yaw_truncated_target"
+    monkeypatch.setattr(side_policy.cloud_execution, "side",
+                        lambda *args: (None, "truncated_target"))
+    end, reason = side_policy.cycle(None, c, r, 0, "stable", motions.append, observe)
+    assert end is None and reason == "truncated_target"
     assert seen == [(c["target"], False)]
     assert all(np.allclose(s.grip, plan.OPEN) for s in motions)
 

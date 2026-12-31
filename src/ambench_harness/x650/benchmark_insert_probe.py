@@ -1,12 +1,12 @@
-"""Isolated V6 insertion ablation with the original single measured pickup."""
+"""Isolated high-fixture insertion ablation with the original single measured pickup."""
 from contextlib import contextmanager
 import sys
 from unittest.mock import patch
 
-from . import benchmark_robust as robust, cloud_execution, cloud_grasp, high_lamp, insertion, side_plan
+from . import benchmark, cloud_execution, cloud_grasp, high_lamp, insertion, side_plan
 
 MODULE = "ambench_harness.x650.benchmark_insert_probe"
-VERSIONS = {"geometry": "x650-high-v6-round-section-diagnostic"}
+VERSIONS = {"geometry": "x650-round-section-diagnostic"}
 JOBS = ("I2", "I3")
 
 
@@ -42,7 +42,7 @@ def installed():
             return original(model, case, report, index, method, move, view, frame, receipt,
                             before, replay_command)
 
-    with (robust.installed(module=MODULE, versions=VERSIONS),
+    with (patch.object(benchmark, "MODULE", MODULE), patch.object(benchmark, "VERSIONS", VERSIONS),
           patch.object(cloud_execution, "after_observation", after_observation)):
         yield
 
@@ -51,18 +51,20 @@ def installed():
 def audit_context(method):
     if method not in VERSIONS:
         raise ValueError("Expected measured geometry")
-    with installed(), robust.high.audit_context(method) as batch:
+    with installed(), benchmark.audit_context(method) as batch:
         batch.PROTOCOL.update(insertion=insertion.METHOD, diagnostic=True)
         with patch.object(batch, "JOBS", JOBS):
             yield batch
 
 
 def main(argv):
-    if argv[0] == "_worker":
+    if argv[:1] == ["_worker"]:
+        if argv[1] not in VERSIONS:
+            raise ValueError("Expected measured geometry")
         if argv[argv.index("--job")+1] not in JOBS:
             raise ValueError("Expected an insertion diagnostic")
         with installed():
-            return robust.high.main(argv)
+            return benchmark.main(argv)
     with audit_context(argv[0]) as batch:
         return batch.main(argv[1:])
 

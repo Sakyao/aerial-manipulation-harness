@@ -92,8 +92,8 @@ def test_reject_malformed_images_and_calibration():
 
 
 @pytest.mark.parametrize("blocker", [False, True])
-def test_segment_to_v4_keeps_non_target_obstacles(blocker):
-    from ambench_harness.x650 import observation_v4
+def test_segment_to_feedback_keeps_non_target_obstacles(blocker):
+    from ambench_harness.x650 import feedback_observation
     from ambench_harness.x650.model import X650Model
     from test_x650_search import render
 
@@ -104,7 +104,7 @@ def test_segment_to_v4_keeps_non_target_obstacles(blocker):
     assert region.sum() > .98 * expected.sum() and not np.any(region & ~expected)
     # Only the downstream calibrated grasp planner sees camera_to_world.
     frame = dict(depth=depth, K=k, camera_to_world=pose, mask=region)
-    _, proposal, reason = observation_v4.evaluate(model, frame)
+    _, proposal, reason = feedback_observation.evaluate(model, frame)
     if blocker:
         assert proposal is None and reason.startswith("geometry_search_confirmed_collision")
     else:

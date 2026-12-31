@@ -20,9 +20,9 @@ def test_example_entry_is_standalone_and_never_retries(tmp_path, job):
     info = json.loads(data)
     args = info["command"]
     assert info["job"] == job and info["retries"] == 0
-    assert info["edition"] == "v5" and info["seed"] == 1301
-    assert args[1:9] == ["-m", "ambench_harness.x650.benchmark_v5", "geometry", "run",
-                         "--jobs", job, "--seed", "1301"]
+    assert info["method"] == "geometry" and info["seed"] == 1501
+    assert args[1:9] == ["-m", "ambench_harness.x650.benchmark", "geometry", "run",
+                         "--jobs", job, "--seed", "1501"]
     assert "--video-all" in args and "--resume" not in args
     assert Path(args[args.index("--kit-root")+1]) == tmp_path/"isolated kit"
     assert not (tmp_path/"fresh").exists()
@@ -50,23 +50,3 @@ def test_existing_output_and_overlapping_paths_blocked(tmp_path):
         with pytest.raises(SystemExit):
             x650_demo.main(["K3", "--kit-root", str(kit), "--output", str(out),
                             "--arc-solver", str(tmp_path), "--dry-run"])
-
-
-@pytest.mark.parametrize("job", x650_demo.SEEDS)
-def test_same_expert_entry_accepts_revised_edition(job, tmp_path, capsys):
-    x650_demo.main([job, "--edition", "v2", "--kit-root", str(tmp_path/"cache"),
-                    "--output", str(tmp_path/"trial"), "--arc-solver", str(tmp_path), "--dry-run"])
-    record = json.loads(capsys.readouterr().out)
-    assert record["edition"] == "v2" and record["retries"] == 0
-    assert record["command"][1:9] == ["-m", "ambench_harness.x650.benchmark_v2", "geometry",
-                                     "run", "--jobs", job, "--seed", "801"]
-
-@pytest.mark.parametrize("job", x650_demo.SEEDS)
-def test_explicit_legacy_edition_keeps_original_seed_and_command(job, tmp_path, capsys):
-    x650_demo.main([job, "--edition", "v1", "--kit-root", str(tmp_path/"cache"),
-                    "--output", str(tmp_path/"fresh"), "--arc-solver", "build", "--dry-run"])
-    info = json.loads(capsys.readouterr().out)
-    args = info["command"]
-    assert info["seed"] == x650_demo.SEEDS[job] and 301 <= info["seed"] <= 310
-    assert Path(args[1]).resolve() == ROOT/"scripts"/"x650_benchmark.py"
-    assert args[2:7] == ["run", "--jobs", job, "--seed", str(info["seed"])]

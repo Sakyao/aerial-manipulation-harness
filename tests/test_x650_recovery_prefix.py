@@ -15,6 +15,9 @@ def _episode(folder, monkeypatch, stop, *, video=False, job="K1"):
     report = dict(seed=201, receiver=case["receiver"], destination=case["destination"],
                   objects={target: source}, sizes={target: [.05, .05, .048]},
                   anchors={target: [0., 0., 0.]}, rotations={target: [1., 0., 0., 0.]})
+    if job == "A1":
+        report["support_vertices"] = {target:[[x,y,z] for x in (-.025, .025)
+            for y in (-.025,.025) for z in (-.024,.024)]}
     home = r.l1.start_position(model, case, report)
     case.update(platform="x650_tilt", arm_init_deg=np.rad2deg(r.ARM), reset_link="gripper_tcp_link",
                 base_init_m=home, finger_init_m=r.OPEN)
@@ -151,8 +154,8 @@ def test_zero_steps_do_not_generate_motion_or_video(tmp_path, monkeypatch):
 
 def test_point_trial_transfer_preserves_lateral_references_without_video(tmp_path, monkeypatch):
     from scripts import x650_agent_trial as agent
-    with agent._context("I1"):
-        result, read = _episode(tmp_path, monkeypatch, "direct", job="I1")
+    with agent._context("A1"):
+        result, read = _episode(tmp_path, monkeypatch, "direct", job="A1")
         assert result["excluded"] == "handoff_not_realized"
         assert r.protocol.path is agent.carry_limits.path and result["video_frames"] == 0
         (tmp_path/"video_ticks.csv").touch()

@@ -1,10 +1,12 @@
 # X650 三项 L1 控制器闭环对照
 
-[独立入口](../src/ambench_harness/x650/compact_trial.py)用 K1 岛台搬罐、A1 分拣台搬果和 I1 毛坯搬运检验两件事。第一，在相同的实测状态与参考命令下，compact 与 fast 是否给出逐位一致的控制输出。第二，分别接入物理仿真后，抓取、交付和每步耗时如何变化。协议名为 `x650-compact-l1-physical-v1`，独立于九任务主组、掩码对照及[旧输入交错回放](X650_COMPACT.md)。
+本页是单独的飞控校准。校准用台架和试件不参与高位灯具任务的统计，时延和回放也不计入整程成绩。
+
+[独立入口](../src/ambench_harness/x650/compact_trial.py)用 K1 岛台搬罐、A1 分拣台搬果和 I1 毛坯搬运检验两件事。第一，在相同的实测状态与参考命令下，compact 与 fast 是否给出逐位一致的控制输出。第二，分别接入物理仿真后，抓取、交付和每步耗时如何变化。协议名为 独立控制协议，独立于九任务主组、掩码对照及[旧输入交错回放](X650_COMPACT.md)。
 
 ## 运行与复核
 
-在已能运行 [X650 原生 ARC](X650_ARC_PORT.md) 和 [L1 v4](X650_NINE.md) 的服务器环境中，从仓库根目录运行。`BUILD` 指向已有的原生求解器目录。父进程与子进程使用同一 Python 及动态库环境。输出须为新目录，Kit 缓存仅供本批串行复用。
+在已能运行 [X650 原生 ARC](X650_ARC_PORT.md) 和 [任务协议](X650_BENCHMARK.md) 的服务器环境中，从仓库根目录运行。`BUILD` 指向已有的原生求解器目录。父进程与子进程使用同一 Python 及动态库环境。输出须为新目录，Kit 缓存仅供本批串行复用。
 
 ```bash
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
@@ -21,7 +23,7 @@ python -m ambench_harness.x650.compact_trial verify --input "$D/trial"
 
 ## 哪些条件相同
 
-三路均从 [l1.main](../src/ambench_harness/x650/l1.py) 启动，采用 X650 倾转机体、Isaac Lab CPU PhysX、腕部观测 v4、120 Hz、参考夹指限速、6 N 扰动补偿限幅、标准运输轨迹、闭爪前有条件重拍一次。无 ROS、失败重抓或外部位姿修正。首个稳定段 120 步，动作段正常为 5,040 步。拒绝可能只留下稳定段，或在第 630 个动作步之后补拍拒绝。动作段为空时保留拒绝和稳定证据，耗时无样本。
+三路均从 [l1.main](../src/ambench_harness/x650/l1.py) 启动，采用 X650 倾转机体、Isaac Lab CPU PhysX、腕部观测 反馈策略、120 Hz、参考夹指限速、6 N 扰动补偿限幅、标准运输轨迹、闭爪前有条件重拍一次。无 ROS、失败重抓或外部位姿修正。首个稳定段 120 步，动作段正常为 5,040 步。拒绝可能只留下稳定段，或在第 630 个动作步之后补拍拒绝。动作段为空时保留拒绝和稳定证据，耗时无样本。
 
 | 路径 | 飞行控制与补偿 | 数值比较 |
 |---|---|---|
@@ -33,7 +35,7 @@ python -m ambench_harness.x650.compact_trial verify --input "$D/trial"
 
 ## 如何判断数值是否一致
 
-1. 对每次独立飞行，调用 [check_episode](../src/ambench_harness/x650/check_l1.py) 重算 v4 视觉、抓取与交付判据，核对实际轨迹、参考、稳定期和原生求解状态。另核验 `timing.csv` 的每步嵌套、`allocation.csv` 全部 18 维，以及飞行日志中的推力和补偿量。
+1. 对每次独立飞行，调用 [check_episode](../src/ambench_harness/x650/check_l1.py) 重算 反馈策略 视觉、抓取与交付判据，核对实际轨迹、参考、稳定期和原生求解状态。另核验 `timing.csv` 的每步嵌套、`allocation.csv` 全部 18 维，以及飞行日志中的推力和补偿量。
 2. 分开报告首图几何输入、稳定记录、控制输入、目标与末端轨迹和物理裁决是否一致。`same_first_frame` 比较深度、指定实例掩码、相机内外参，不衡量 RGB 像素。`same_inputs` 要求 `control_inputs.npz` 从首次稳定到结束的全部 38 维浮点输入逐位相同。`matched_prefix_steps` 包含稳定段。相同种子仍可能出现不同反馈。
 3. 对完全相同的输入，直接比较两次物理执行时在模拟器入口记录的 `trial_outputs.npz`。每步 33 维依次是 4 个推力、4 个倾角、3 个臂关节、1 个夹指指令、原始及补偿后和分配器预测的三组 6 维合力力矩、3 个补偿值。要求有限且 float64 逐位相同，包括正负零。线性分支保存 15 维，省去 ARC 的三组力矩数据。
 4. 若反馈或长度分叉，保留各自独立的物理结果。服务器父进程分别用新建的另一套控制器，从稳定首步完整回放两条输入。`compact-on-fast.npz` 与 `fast-on-compact.npz` 分别对照原飞行的 33 维输出。`same_input_evidence=cross_replay` 表示逐位一致性来自这组回放。它不产生新的物理交付或闭环计时样本。
@@ -48,7 +50,7 @@ python -m ambench_harness.x650.compact_trial verify --input "$D/trial"
 
 ## 本机检查边界
 
-Mac 对既有服务器 K1-401 的 `v4-standard` 存档复核了 5,040 个动作步时间关系。用 Mac 原生求解器分别重放该轨迹含稳定段的 5,160 个输入，fast 和 compact 每步 33 维输出均逐位相同。这是离线控制回放。本文未将其计为新闭环样本。独立闭环结果以新批次 `comparison.json` 为准。
+Mac 对既有服务器 K1-401 的 `反馈策略-standard` 存档复核了 5,040 个动作步时间关系。用 Mac 原生求解器分别重放该轨迹含稳定段的 5,160 个输入，fast 和 compact 每步 33 维输出均逐位相同。这是离线控制回放。本文未将其计为新闭环样本。独立闭环结果以新批次 `comparison.json` 为准。
 
 ```bash
 X650_ARC_BUILD="$BUILD" python -m pytest -q tests/test_x650_compact_trial.py \

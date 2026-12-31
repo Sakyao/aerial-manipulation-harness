@@ -175,12 +175,12 @@ def test_fast_l1_records_flag_and_propagates_to_orchard_children(tmp_path, monke
         (dest / "result.json").write_text("{}")
 
     monkeypatch.setattr(subprocess, "run", child)
-    args = SimpleNamespace(kit_root=tmp_path, seed=[1, 2], device="cpu", observation_policy="v4",
+    args = SimpleNamespace(kit_root=tmp_path, seed=[1, 2], device="cpu", observation_policy="feedback",
                            compensation_limit_n=6, video=False, video_first=False, arc_solver=tmp_path,
                            arc_native=True, fast_control=True, slew_reference=True)
     l1.orchard_batch(tmp_path, args)
     assert len(calls) == 2
-    assert all({"--arc-native", "--fast-control", "v4"} <= set(cmd) for cmd in calls)
+    assert all({"--arc-native", "--fast-control", "feedback"} <= set(cmd) for cmd in calls)
 
 
 @pytest.mark.skipif(not os.getenv("X650_ARC_BUILD"), reason="Requires the precompiled native RTI adapter")

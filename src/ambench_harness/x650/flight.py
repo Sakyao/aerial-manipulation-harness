@@ -274,7 +274,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--ros", action="store_true")
     parser.add_argument("--stock-lift", action="store_true",
-                        help="Isaac Lab only, scripted lift of a block with I1 dimensions")
+                        help="Isaac Lab only, scripted lift of the calibration block")
     parser.add_argument("--compensate-load", action="store_true",
                         help="Estimate the external vertical force and moments during the fixed-arm lift")
     parser.add_argument("--output", required=True, type=Path)

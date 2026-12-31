@@ -1,6 +1,6 @@
 """Serial X650 trials, one Kit process per task and seed. Run from the project root.
 
-run --jobs K1 I2 --seed 301 302 --kit-root KIT --arc-solver BUILD --output NEW
+run --jobs K1 I2 --seed 1501 1502 --kit-root KIT --arc-solver BUILD --output NEW
 verify --input NEW
 verify --input SHARD_A SHARD_B --output MERGED [--jobs ...] [--seed ...]
 
@@ -18,15 +18,13 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, mkdtemp
 
-from ambench_harness.x650 import check_l1, check_side
+from ambench_harness.x650 import benchmark, check_l1, check_side
 from ambench_harness.x650.recover_vlm_worker import WorkerUnavailable
 
 
-JOBS = ("K1", "K2", "K3", "A1", "A2", "A3", "I1", "I2", "I3")
-LAMPS = ("I2", "I3")
-PROTOCOL = dict(version="x650-nine-v1", controller="arc_nmpc", solver_interface="native",
-                fast_control=True, observation_policy="depth_evidence_v4", selector="adaptive",
-                route_version=check_side.plan.VERSION, station_jitter=list(LAMPS), retries=0)
+JOBS = benchmark.JOBS
+LAMPS = benchmark.LAMPS
+PROTOCOL = benchmark.protocol()
 
 
 def _save(path, data):
@@ -61,15 +59,14 @@ def top_entry(job):
 
 
 def _command(plan, out, job, seed):
-    module = "l1" if top_entry(job) else "side_trial"
-    cmd = [sys.executable, "-u", "-m", f"ambench_harness.x650.{module}", "--job", job,
-           "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
+    cmd = [sys.executable, "-u", "-m", benchmark.MODULE, "_worker", PROTOCOL["method"],
+           "--job", job, "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
            "--arc-solver", plan["arc_solver"], "--arc-native", "--fast-control"]
-    if module == "l1":
-        cmd.extend(["--observation-policy", "v4", "--active-view", "--slew-reference",
+    if top_entry(job):
+        cmd.extend(["--observation-policy", PROTOCOL["selector"], "--no-active-view", "--slew-reference",
                     "--compensation-limit-n", "6", "--carry-offset-m", "0"])
     else:
-        cmd.extend(["--selector", "adaptive"])
+        cmd.extend(["--selector", PROTOCOL["selector"]])
         if job in LAMPS:
             cmd.append("--station-jitter")
     if _video(plan, seed):
@@ -78,6 +75,10 @@ def _command(plan, out, job, seed):
 
 
 def _replay(out, job, seed, video):
+    return benchmark.verify_episode(out, job, seed, video, PROTOCOL["method"], _check_record)
+
+
+def _check_record(out, job, seed, video):
     raw = json.loads((out / "result.json").read_text())
     if "edition" in raw and raw["edition"] != PROTOCOL["version"]:
         raise ValueError("Trial belongs to a different benchmark edition")
@@ -86,7 +87,7 @@ def _replay(out, job, seed, video):
         raise ValueError("Expected fast native ARC without grasp retries")
     if top_entry(job):
         row = check_l1.check_episode(out, video=True)
-        expected = dict(observation_policy=PROTOCOL["observation_policy"], viewpoint_mode=PROTOCOL.get("viewpoint_mode", "on_rejection"),
+        expected = dict(observation_policy=PROTOCOL["observation_policy"], viewpoint_mode=PROTOCOL["viewpoint_mode"],
                         finger_slew_from="reference", compensation_limit_n=6., carry_offset_m=0.,
                         settle_checked=True, solver_interface="native", controller="arc_nmpc")
         if "ros_reference_ticks" in row:
@@ -278,4 +279,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(benchmark.main(["geometry", *sys.argv[1:]]))

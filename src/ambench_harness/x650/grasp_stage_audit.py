@@ -6,7 +6,7 @@ import numpy as np
 
 from ..unified import missions
 from ..unified.stages import digest
-from . import benchmark_high as high, check_l1, delivery, entry_bank, expert_view as qa
+from . import benchmark as high, check_l1, delivery, entry_bank, expert_view as qa
 from . import grasp_stage as stage, side_plan as plan, side_score, side_trial, workcell
 from .model import X650Model
 

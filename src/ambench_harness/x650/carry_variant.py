@@ -60,7 +60,7 @@ def apply(plan, *, offset_m=OFFSET_M):
     vt = length * (15./8.) / (31.75-17.5)
     vn = abs(offset_m) * 192. / (25.*np.sqrt(5.)*(END_S-START_S))
     if np.hypot(vt, vn) > MAX_SPEED_M_S:
-        raise ValueError("Transport exceeds the nominal V5 speed budget")
+        raise ValueError("Transport exceeds the nominal benchmark speed budget")
     u = np.clip((t-START_S)/(END_S-START_S), 0., 1.)
     bump = offset_m * (4.*u*(1.-u))**3
     active = (t >= START_S) & (t <= END_S)

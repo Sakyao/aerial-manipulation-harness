@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import benchmark_high as bench, high_lamp as high, high_score
-from ambench_harness.x650 import cloud_execution, side_plan as plan, lamp
+from ambench_harness.x650 import benchmark as bench, high_lamp as high, high_score
+from ambench_harness.x650 import cloud_execution, side_plan as plan
 from ambench_harness.x650.model import X650Model
 from scripts import x650_benchmark as batch
 
@@ -15,7 +15,7 @@ from scripts import x650_benchmark as batch
 def test_physics_is_separate_from_review(job, tmp_path):
     pytest.importorskip("pxr")
     from pxr import Usd, UsdPhysics
-    from ambench_harness.x650 import lamp_v6 as preview
+    from ambench_harness.x650 import lamp_preview as preview
     case = high.make_case(job, 1401)
     original = preview.build(case["preview_order"])
     assert original.GetDefaultPrim().GetCustomDataByKey("previewOnly")
@@ -39,18 +39,18 @@ def test_physics_is_separate_from_review(job, tmp_path):
 
 @pytest.mark.parametrize("job", batch.JOBS)
 def test_launch_identity(job):
-    original = batch.PROTOCOL, plan.posture, lamp.make_case
+    original = batch.PROTOCOL, plan.posture, high.make_case
     with bench.audit_context("geometry") as api:
         cmd = api._command(dict(kit_root="k", arc_solver="s", video="all"), "test", job, 1301)
         assert cmd[3:6] == [bench.MODULE, "_worker", "geometry"]
         assert api.PROTOCOL["industry"] == high.VERSION and api.PROTOCOL["retries"] == 0
-        assert "nominal" not in cmd and "cloud" in cmd
+        assert "nominal" not in cmd and "stable" in cmd
         with bench.scene(job, "geometry"):
             if job in high.ORDERS:
-                case = lamp.make_case(job, 1301)
+                case = high.make_case(job, 1301)
                 assert plan.targets(case) == ["/World/"+name for name in high.ORDERS[job]]
                 assert case["seat"][2] == 3.05
-    assert original == (batch.PROTOCOL, plan.posture, lamp.make_case)
+    assert original == (batch.PROTOCOL, plan.posture, high.make_case)
 
 
 def synthetic(job):
@@ -135,50 +135,11 @@ def test_lamp_approach_and_heading():
         assert np.allclose(transition.tcp[-1], plan.station(case, case, 1))
 
 
-def test_separate_expert_and_measured_protocols(tmp_path):
+def test_privileged_expert_cannot_be_registered_as_a_measured_method(tmp_path):
     from scripts import x650_parallel
-    params = ["--gpu","0","--jobs","I1","I2","I3","--seed","1401","--kit-roots",str(tmp_path/"k"),
-              "--output",str(tmp_path/"out"),"--arc-solver",str(tmp_path/"s"),"--dry-run"]
+    args = ["--gpu","0","--jobs","I1","I2","I3","--seed","1501","--kit-roots",str(tmp_path/"k"),
+            "--output",str(tmp_path/"out"),"--arc-solver",str(tmp_path/"s"),"--dry-run"]
     with pytest.raises(SystemExit):
-        x650_parallel.main(params+["--edition","v5","--methods","expert"])
-    with pytest.raises(SystemExit):
-        x650_parallel.main(params+["--edition","high","--methods","expert","geometry"])
-    assert x650_parallel.main(params+["--edition","high","--methods","expert"]) == 0
-    with bench.audit_context("expert") as api:
-        cmd = api._command(dict(kit_root="k", arc_solver="s", video="all"), "test", "I3", 1401)
-        assert "nominal" in cmd and "cloud" not in cmd
-        assert api.PROTOCOL["observation_policy"] == "privileged_reference"
-        assert api.PROTOCOL["version"] != bench.VERSIONS["geometry"]
-
-
-def test_offline_offset_summary_preserves_failure(tmp_path):
-    from scripts.x650_lamp_drift import rows
-    d = tmp_path/"I2-1401"
-    d.mkdir()
-    args = synthetic("I2")
-    args["tcp"][:, 0] -= .016
-    result = high_score.evaluate(**args)
-    case = args["case"]
-    case["arm_init_deg"] = np.rad2deg(high.posture(X650Model("tilt"))[1]).tolist()
-    result.update(seed=case["seed"], engine="isaac_lab_physx", task_version=case["version"], retries=0)
-    record = dict(verified=True, outcome=result["outcome"], seed=case["seed"])
-    audit = dict(verified=True, protocol=dict(version="synthetic"), jobs={"I2":[record]})
-    (tmp_path/"audit.json").write_text(json.dumps(audit))
-    (d/"result.json").write_text(json.dumps(result))
-    (d/"case.json").write_text(json.dumps(case))
-    (d/"observations.json").write_text(json.dumps([dict(tick=0,target="/World/new_lamp")]))
-    n = len(args["t"])
-    names = np.full(n, "carry", dtype="<U10")
-    names[:1000] = "pick"
-    close = np.flatnonzero(args["fingers"][:, 0] <= .0193)
-    names[close[0]:close[0]+8] = "close"
-    names[close[-1]+1:] = "open"
-    phase = np.where(np.arange(n) <= int(.25*n), "pick", "carry")
-    phase[close[-1]+1:] = "open"
-    np.savez(d/"states.npz", cycle=np.zeros(n, dtype=int), segment=names, phase=phase, heading=np.zeros(n),
-             base=args["tcp"], **{k:args[k] for k in ("t","tcp","fingers","new_lamp")})
-    row, = rows(d)
-    assert row["offset_close_mm"] == pytest.approx(16.)
-    assert row["grasp"] is False and row["outcome"] == "new_no_grip"
-    assert row["gate_mm"] == 11
-    assert row["peak_tool_tracking_error_deg"] == 0
+        x650_parallel.main(args + ["--methods","expert"])
+    assert x650_parallel.main(args) == 0
+    assert not (tmp_path/"out").exists()

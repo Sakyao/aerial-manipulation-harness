@@ -1,4 +1,4 @@
-"""Check first-exposure pose proposals and reference sweeps on archived v4 wrist frames.
+"""Check first-exposure pose proposals and reference sweeps on archived wrist frames.
 
 No physics, ground-truth grasp, contact score, retry, or simulated continuation.
 Each available exposure is a separate fixed input including later targets.
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ambench_harness.x650 import benchmark_v4 as archive, benchmark_v5 as protocol
+from ambench_harness.x650 import benchmark as protocol
 from ambench_harness.x650 import cloud_execution, side_plan, side_policy, side_stages
 from ambench_harness.x650.model import X650Model
 
@@ -32,7 +32,7 @@ def _audit_source(folder, reference):
     case = json.loads((reference / "case.json").read_text())
     job, seed = case["job"], case["seed"]
     root = folder.parent
-    with archive.audit_context("geometry") as batch:
+    with protocol.audit_context("geometry") as batch:
         plan = batch._manifest(root)
         if folder.name != f"{job}-{seed}" or job not in plan["jobs"] or seed not in plan["seeds"]:
             raise ValueError("Wrong source episode")
@@ -45,7 +45,7 @@ def _audit_source(folder, reference):
                 raise ValueError(f"Source does not match replay input: {name}")
         if top:
             return [dict(file=_first(folder, 0, True))]
-        with archive.scene(job, "geometry"), np.load(folder/"states.npz", allow_pickle=False) as data:
+        with protocol.scene(job, "geometry"), np.load(folder/"states.npz", allow_pickle=False) as data:
             stages = side_stages._manifest(folder, case, json.loads((folder/"scene.json").read_text()),
                                            dict(data), checked["score"],
                                            json.loads((folder/"observations.json").read_text()))
@@ -87,10 +87,10 @@ def replay(model, frames, reference, method, *, slots=None):
     selector = protocol.SELECTORS[method]
     top = job in ("K1", "A1")
     report = None if top else json.loads((reference / "scene.json").read_text())
-    count = 1 if top else len(side_plan.targets(case))
+    count = 1 if top else len(protocol.high_lamp.targets(case) if job in protocol.LAMPS else side_plan.targets(case))
     if slots is not None and len(slots) != count:
         raise ValueError("Inconsistent number of source targets")
-    with protocol.scene(job, method):
+    with protocol.installed(), protocol.scene(job, method):
         for index in range(count):
             slot = slots[index] if slots is not None else None
             file = _resolve(_first(frames, index, top), slot)
@@ -125,7 +125,7 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--input", type=Path, required=True, help="Tree of JOB-SEED folders")
     cli.add_argument("--reference", type=Path, help="Matching tree of scene/case files if stored separately")
-    cli.add_argument("--evidence", type=Path, help="Original v4 geometry tree for any shortened recordings")
+    cli.add_argument("--evidence", type=Path, help="Original geometry tree for any shortened recordings")
     cli.add_argument("--output", type=Path, required=True, help="New JSON Lines file")
     cli.add_argument("--seeds", nargs="+", type=int)
     cli.add_argument("--methods", choices=protocol.VERSIONS, nargs="+", default=list(protocol.VERSIONS))

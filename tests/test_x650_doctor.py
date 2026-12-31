@@ -43,11 +43,8 @@ def test_failed_paths_are_redacted_and_no_cache_created(tmp_path, monkeypatch, c
     data = json.loads(text)
     assert missing not in text and data["static_only"] and not data["ok"]
     assert not data["checks"]["FFmpeg executable"] and not data["checks"]["X650_ARC_BUILD native SQP_RTI"]
-    assert data["edition"] == "v5" and "cabinet_can" not in text and "AIRVLA_ROOT" in text
+    assert "edition" not in data and "cabinet_can" not in text and "AIRVLA_ROOT" in text
     assert "lemon" not in text
-    assert doctor.main(["--profile","sim","--edition","v1","--jobs","K2","--json"]) == 1
-    text = capsys.readouterr().out
-    assert missing not in text and "cabinet_can" in text and "lemon" not in text and "AIRVLA_ROOT" not in text
     assert not list(tmp_path.iterdir())
     with pytest.raises(SystemExit):
         doctor.main(["--profile",missing])
@@ -66,65 +63,62 @@ def test_external_entries_match_scene_lookup_and_enable_no_execution(tmp_path):
     assert all(not result["checks"][name+"/"+path] for name,path in doctor._assets("K1"))
 
 
-def test_v2_asset_pins_match_the_actual_workers():
-    from ambench_harness.x650 import benchmark_v2, can_study
+def test_asset_pins_match_the_actual_workers():
+    from ambench_harness.x650 import scene_evidence
 
-    layers = {str(benchmark_v2.LEMON_DIR/name): sha for name, sha in benchmark_v2.LEMON_LAYERS.items()}
+    layers = {str(scene_evidence.LEMON_DIR/name): sha for name, sha in scene_evidence.LEMON_LAYERS.items()}
     assert len(layers) == 4
-    assert doctor.V2_SHA256 == {"cabinet_can/can.usd": can_study.ASSET_SHA256, **layers}
+    assert doctor.ASSET_SHA256 == layers
     for job in ("A1", "A2", "A3"):
-        assert set(layers) <= {rel for _, rel in doctor._assets(job, "v2")}
+        assert set(layers) <= {rel for _, rel in doctor._assets(job)}
 
 
-def test_v2_detects_missing_or_changed_layers_and_expands_home(tmp_path, monkeypatch):
-    from ambench_harness.x650 import benchmark_v2
+def test_detects_missing_or_changed_layers_and_expands_home(tmp_path, monkeypatch):
+    from ambench_harness.x650 import scene_evidence
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("AMBENCH_ASSET_CACHE", "~/fruit")
-    for _, rel in doctor._assets("A3", "v2"):
+    for _, rel in doctor._assets("A3"):
         path = tmp_path/"fruit"/rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(rel.encode())
-        if rel in doctor.V2_SHA256:
+        if rel in doctor.ASSET_SHA256:
             sha = hashlib.sha256(rel.encode()).hexdigest()
-            monkeypatch.setitem(doctor.V2_SHA256, rel, sha)
-            monkeypatch.setitem(benchmark_v2.LEMON_LAYERS, path.name, sha)
-    folder = tmp_path/"fruit"/benchmark_v2.LEMON_DIR
-    assert benchmark_v2._assets() == folder
-    checks = doctor.check("sim", ["A1", "A3"], edition="v2")["checks"]
+            monkeypatch.setitem(doctor.ASSET_SHA256, rel, sha)
+            monkeypatch.setitem(scene_evidence.LEMON_LAYERS, path.name, sha)
+    folder = tmp_path/"fruit"/scene_evidence.LEMON_DIR
+    assert scene_evidence._assets() == folder
+    checks = doctor.check("sim", ["A1", "A3"])["checks"]
     assert all(ok for key, ok in checks.items() if key.startswith("AMBENCH_ASSET_CACHE"))
     assert sum(key.endswith(" SHA256") for key in checks) == 4
     (folder/"lemon_01_inst.usd").write_bytes(b"different layer")
     (folder/"lemon_01_base.usd").unlink()
-    checks = doctor.check("sim", ["A2"], edition="v2")["checks"]
+    checks = doctor.check("sim", ["A2"])["checks"]
     prefix = "AMBENCH_ASSET_CACHE/"+doctor.LEMON_DIR+"/"
     assert checks[prefix+"lemon_01_inst.usd"]
     assert not checks[prefix+"lemon_01_inst.usd SHA256"]
     assert not checks[prefix+"lemon_01_base.usd"]
     assert checks[prefix+"lemon_01.usd SHA256"]
-    assert not any(key.endswith(" SHA256") for key in doctor.check("sim", ["A1"])["checks"])
+    assert sum(key.endswith(" SHA256") for key in doctor.check("sim", ["A1"])["checks"]) == 4
 
 
-def test_v2_cli_checks_only_requested_assets_and_flags_missing_roots(tmp_path, monkeypatch, capsys):
+def test_cli_checks_only_requested_assets_and_flags_missing_roots(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AMBENCH_OBJECTS", "relative/path")
     monkeypatch.setenv("X650_ARC_BUILD", "relative/build")
-    assert doctor.main(["--profile", "sim", "--edition", "v2", "--jobs", "K3", "--demo", "--json"]) == 1
+    assert doctor.main(["--profile", "sim", "--jobs", "K3", "--demo", "--json"]) == 1
     text = capsys.readouterr().out
     report = json.loads(text)
-    assert report["edition"] == "v2" and report["demo"] and "relative/" not in text and "lemon" not in text
+    assert report["demo"] and "relative/" not in text and "lemon" not in text
     assert not report["checks"]["AMBENCH_OBJECTS directory"]
     assert not report["checks"]["X650_ARC_BUILD directory"]
     monkeypatch.setenv("AMBENCH_OBJECTS", str(tmp_path))
-    can = tmp_path/"cabinet_can/can.usd"
-    can.parent.mkdir()
-    can.write_bytes(b"another model")
-    checks = doctor.check("sim", ["K2"], edition="v2")["checks"]
-    assert checks["AMBENCH_OBJECTS/cabinet_can/can.usd"]
-    assert not checks["AMBENCH_OBJECTS/cabinet_can/can.usd SHA256"]
-    assert not any(k.startswith("AMBENCH_") for k in doctor.check("sim", ["I1"], edition="v2")["checks"])
+    checks = doctor.check("sim", ["K2"])["checks"]
+    assert not any("cabinet_can" in key for key in checks)
+    assert "AIRVLA_ROOT/amg_generated/manipulation_room.usda" in checks
+    assert not any(k.startswith("AMBENCH_") for k in doctor.check("sim", ["I1"])["checks"])
     with pytest.raises(SystemExit) as exc:
-        doctor.main(["--profile", "tests", "--edition", "v2"])
+        doctor.main(["--profile", "tests", "--edition", "obsolete"])
     assert exc.value.code == 2
     with pytest.raises(SystemExit) as exc:
         doctor.main(["--profile", "arc", "--demo"])
@@ -203,13 +197,13 @@ def test_relative_assets_and_solver_follow_launch_directories(tmp_path, monkeypa
     encoder.write_bytes(b"dummy")
     encoder.chmod(0o700)
     for job in ("A1", "K1", "K2"):
-        for key, rel in doctor._assets(job, "v2"):
+        for key, rel in doctor._assets(job):
             file = assets/env[key]/rel
             file.parent.mkdir(exist_ok=True, parents=True)
             file.write_bytes(rel.encode())
-            if rel in doctor.V2_SHA256:
-                monkeypatch.setitem(doctor.V2_SHA256, rel, hashlib.sha256(rel.encode()).hexdigest())
-    kwargs = dict(profile="sim", jobs=["A1","K1","K2"], env=env, root=project, edition="v2")
+            if rel in doctor.ASSET_SHA256:
+                monkeypatch.setitem(doctor.ASSET_SHA256, rel, hashlib.sha256(rel.encode()).hexdigest())
+    kwargs = dict(profile="sim", jobs=["A1","K1","K2"], env=env, root=project)
     checks = doctor.check(**kwargs, demo=demo)["checks"]
     assert all(ok for label, ok in checks.items() if label.startswith(("AMBENCH_", "AIRVLA_", "X650_ARC_BUILD")))
     assert checks["FFmpeg executable"] and not checks["ACADOS_SOURCE_DIR absolute path"]

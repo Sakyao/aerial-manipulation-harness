@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
-from importlib import import_module
 import itertools
 import json
 from pathlib import Path
@@ -15,14 +14,15 @@ from unittest.mock import patch
 
 import numpy as np
 
+from ..recovery import progress
 from ..unified import missions
 from ..unified.stages import digest
-from . import check_l1, recovery_challenge as io, side_plan as plan, side_trial
+from . import benchmark, check_l1, recovery_challenge as io, side_plan as plan, side_trial
 from .flight import HZ
 
-PROTOCOL = "x650-k3-periodic-decision-v1"
+PROTOCOL = "x650-k3-periodic-observed"
 CONDITIONS = ("nominal", "interruption")
-POLICIES = ("continue", "feedback")
+POLICIES = progress.POLICIES
 SKILLS = ("continue", "observe", "replan", "stop")
 START = 4 * HZ
 PERIOD = HZ // 2
@@ -135,32 +135,30 @@ def _grid(tick):
     return range(tick-HZ, tick+1, HZ//10)
 
 
+def _previous(action):
+    """Copy only the agent's past actions and corresponding measured tool positions."""
+    pose = np.asarray(action["tcp_m"], dtype=float)
+    if pose.shape != (3,) or not np.isfinite(pose).all():
+        raise ValueError("Invalid past tool position")
+    response = _action(dict(skill=action["skill"], diagnosis=action["diagnosis"]))
+    if action["valid"] is not response["valid"]:
+        raise ValueError("Invalid previous action")
+    return dict(response, tcp_m=pose.tolist())
+
+
 def observation(tcp, fingers, wrist, history):
-    """The public input consists only of sensor readings, past responses and task constants."""
-    packet = io.observation(tcp, fingers, wrist)
-    packet.update(skills=list(SKILLS), next_skill="push", period_s=PERIOD/HZ,
-                  budget_s=(QUESTIONS-len(history))*PERIOD/HZ, previous=list(history))
-    return packet
+    """The reference endpoint is a public expert command, independent of fault and actual door travel."""
+    sensor = io.observation(tcp, fingers, wrist)
+    if GOAL != io.GOAL_M:
+        raise ValueError("Unmatched public command")
+    delta = np.subtract(sensor["goal_tcp_m"], sensor["history"][-1]["tcp_xyz_xyzw"][:3])
+    return dict(instruction=sensor["instruction"], next_skill="push", skills=list(SKILLS),
+                command_delta_m=delta.tolist(), period_s=PERIOD/HZ,
+                budget_s=(QUESTIONS-len(history))*PERIOD/HZ,
+                history=sensor["history"], previous=[_previous(a) for a in history], wrist=sensor["wrist"])
 
 
-def decide(packet, policy):
-    """Reference agent. Infer a stall from measured tool progress, then request another look."""
-    if policy not in POLICIES:
-        raise ValueError("Unknown reference policy")
-    answer = dict(diagnosis="normal", skill="continue")
-    history = packet["previous"]
-    if policy == "continue" or not history:
-        return answer
-    y = packet["history"][-1]["tcp_xyz_xyzw"][1]
-    moved = y-history[0]["tcp_m"][1]
-    gap = packet["goal_tcp_m"][1]-y
-    recent = y-history[-1]["tcp_m"][1]
-    if moved > .06 and gap > .09 and abs(recent) < .005:
-        if history[-1]["skill"] == "observe":
-            return dict(diagnosis="deviation", skill="replan")
-        if history[-1]["skill"] == "continue":
-            return dict(diagnosis="uncertain", skill="observe")
-    return answer
+decide = progress.decide
 
 
 def _action(response):
@@ -172,15 +170,17 @@ def _action(response):
 
 
 def _query(rec, tick, cell, script, history):
-    if tick != len(rec.rows["t"]):
+    if tick != len(rec.rows["t"]) or tick != START + len(history)*PERIOD:
         raise ValueError("Unexpected control tick")
     state = rec.plant.state()
-    frame = side_trial.rgbd.snapshot(rec.plant.sim, rec.plant.scene, rec.control.model, state, target=missions.DOOR)
-    view = {k:frame[k] for k in ("rgb", "depth", "K", "camera_to_world")}
-    tcp = [rec.rows["tcp"][k] for k in _grid(tick)[:-1]] + [side_trial.tcp_pose(rec.control.model, state)]
-    fingers = [rec.rows["fingers"][k] for k in _grid(tick)[:-1]] + [state[5]]
+    camera = side_trial.rgbd.snapshot(rec.plant.sim, rec.plant.scene, rec.control.model, state, target=None)
+    view = {k: camera[k] for k in ("rgb", "depth", "K", "camera_to_world")}
+    rows = _grid(tick)[:-1]
+    tcp = [rec.rows["tcp"][i] for i in rows] + [side_trial.tcp_pose(rec.control.model, state)]
+    fingers = [rec.rows["fingers"][i] for i in rows] + [state[5]]
     packet = observation(tcp, fingers, view, history)
-    response = io._external(script, packet) if cell["policy"] == "external" else decide(packet, cell["policy"])
+    response = (io._external(script, packet) if cell["policy"] == "external"
+                else decide(packet, cell["policy"]))
     action = _action(response)
     number = len(history)
     np.savez_compressed(rec.out/f"view_{number:02d}.npz", **view)
@@ -192,7 +192,7 @@ def _query(rec, tick, cell, script, history):
 
 @contextmanager
 def installed(cell, *, script=None, decisions=None):
-    """Install the live controller or regenerate its commands inside a single edition."""
+    """Install the live controller or regenerate its commands for this experiment."""
     step = side_trial.Recorder.step
     evidence = {}
 
@@ -320,12 +320,6 @@ def _answers(folder, data, policy):
     return results
 
 
-def _backend(edition):
-    if edition not in ("v3", "v4"):
-        raise ValueError("Expected v3 or v4")
-    return import_module(".benchmark_"+edition, __package__)
-
-
 def _replay(folder, cell, backend):
     with np.load(folder/"states.npz", allow_pickle=False) as raw:
         data = {k:raw[k] for k in ("base", "arm", "tcp", "fingers", "SlidingDoor")}
@@ -339,31 +333,29 @@ def _replay(folder, cell, backend):
     return dict(cell, **result, initial_input=digest(folder/"input_00.json"), video=row["video"])
 
 
-def _manifest(edition, seeds, solver, script):
-    # v4 reuses the v3 scene and benchmark, so pin both implementations for v4.
-    _backend(edition)
-    sources = io._manifest("v3", seeds, solver, script)["sources"]
-    for name in ["recovery_decision.py"] + (["shelf_v4.py", "benchmark_v4.py"] if edition == "v4" else []):
-        sources[name] = digest(Path(__file__).with_name(name))
+def _manifest(seeds, solver, script):
+    sources = io._manifest(seeds, solver, script)["sources"]
+    for p in (Path(__file__), Path(progress.__file__)):
+        sources[p.name] = digest(p)
     policies = POLICIES + (("external",) if script else ())
     cells = [dict(seed=s, condition=c, policy=p) for s, c, p in itertools.product(seeds, CONDITIONS, policies)]
     cells.sort(key=lambda cell:sha256(json.dumps(cell).encode()).digest())
     for index, cell in enumerate(cells):
         cell["folder"] = f"trial_{index:04d}"
-    return dict(protocol=PROTOCOL, edition=edition, seeds=seeds, cells=cells, hz=HZ,
+    return dict(protocol=PROTOCOL, benchmark=benchmark.VERSIONS["geometry"], selector=benchmark.SELECTORS["geometry"], seeds=seeds, cells=cells, hz=HZ,
                 min_open_m=missions.MIN_OPEN, first_tick=START, interval_ticks=PERIOD,
                 max_questions=QUESTIONS, solver=solver, script=script, sources=sources)
 
 
 def _config(args):
-    return _manifest(args.edition, args.seed, io._build(args.arc_solver), digest(args.policy) if args.policy else None)
+    return _manifest(args.seed, io._build(args.arc_solver), digest(args.policy) if args.policy else None)
 
 
 def verify(root):
     meta = io._read(root/"manifest.json")
-    if meta != _manifest(meta["edition"], meta["seeds"], meta["solver"], meta["script"]):
+    if meta != _manifest(meta["seeds"], meta["solver"], meta["script"]):
         raise ValueError("Schedule, conditions or implementation changed")
-    backend = _backend(meta["edition"])
+    backend = benchmark
     expected = {c["folder"]+ext for c in meta["cells"] for ext in ("", ".log", ".json")}
     if {p.name for p in root.glob("trial_*")} != expected:
         raise ValueError("Missing or extra K3 flight")
@@ -376,7 +368,7 @@ def verify(root):
         rows.append(_replay(folder, cell, backend))
     groups = [[r for r in rows if (r["seed"], r["condition"]) == key]
               for key in itertools.product(meta["seeds"], CONDITIONS)]
-    return dict(protocol=PROTOCOL, edition=meta["edition"], summary=summarize(rows), flights=rows,
+    return dict(protocol=PROTOCOL, benchmark=meta["benchmark"], summary=summarize(rows), flights=rows,
                 groups=len(groups), identical_initial_inputs=sum(
                     len({r["initial_input"] for r in group}) == 1 for group in groups))
 
@@ -388,9 +380,9 @@ def _worker(args):
     cell = meta["cells"][args.index]
     argv = ["--job", "K3", "--seed", str(cell["seed"]), "--output", str(args.output/cell["folder"]),
             "--kit-root", str(args.kit_root), "--arc-solver", str(args.arc_solver),
-            "--arc-native", "--fast-control", "--selector", "adaptive", "--video"]
+            "--arc-native", "--fast-control", "--selector", benchmark.SELECTORS["geometry"], "--video"]
     with installed(cell, script=args.policy):
-        return _backend(meta["edition"])._worker("geometry", argv)
+        return benchmark._worker("geometry", argv)
 
 
 def _run(args, options):
@@ -426,7 +418,6 @@ def main(argv=None):
         launch = modes.add_parser(mode)
         if mode == "_worker":
             launch.add_argument("index", type=int)
-        launch.add_argument("--edition", choices=("v3", "v4"), required=True)
         launch.add_argument("--seed", nargs="+", type=int, required=True)
         for arg in ("output", "kit-root", "arc-solver", "policy"):
             launch.add_argument("--"+arg, type=lambda value:Path(value).resolve(), required=arg != "policy")

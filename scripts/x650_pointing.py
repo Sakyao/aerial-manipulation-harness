@@ -26,12 +26,12 @@ else:
 PROTOCOL = "x650-first-rgb-point-v1"
 TARGETS = {
     "K1": ("the food can on the kitchen island",),
-    "K2": ("the red can on the shelf",),
-    "K3": ("the red can on the shelf",),
+    "K2": ("the meat can on the shelf",),
+    "K3": ("the meat can on the shelf",),
     "A1": ("the loose yellow lemon on the sorting table",),
     "A2": ("a ripe yellow lemon on the tree",),
     "A3": ("a ripe yellow lemon on the tree",)*3,
-    "I1": ("the rectangular metal workpiece on the table",),
+    "I1": ("the old lamp module in the wall socket",),
     "I2": ("the replacement lamp module in the supply rack",),
     "I3": ("the old lamp module in the wall socket", "the replacement lamp module in the supply rack"),
 }
@@ -72,7 +72,7 @@ def _questions(rows):
             views = spans[index-1]["views"]
             if views not in (1, 2):
                 raise ValueError("Unexpected number of observations")
-            if job.endswith("1"):
+            if benchmark.batch.top_entry(job):
                 filename = "wrist_initial.npz" if views == 2 else "wrist.npz"
             else:
                 filename = f"wrist_{index}.npz"

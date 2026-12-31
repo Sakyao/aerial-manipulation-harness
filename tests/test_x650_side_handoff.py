@@ -15,7 +15,7 @@ def test_schedule_creates_separate_flights_without_the_reference_or_truth():
     settings = dict(job="I3",seed=301,station_jitter=True,video=True,reference="private_source")
     command = study._child_command(settings,cells[0],"out","solver","cache")
     assert "private_source" not in command
-    assert {"--station-jitter","--arc-native","--fast-control","--video","adaptive","I3"} <= set(command)
+    assert {"--station-jitter","--arc-native","--fast-control","--video","stable","I3"} <= set(command)
     for targets in ([0],[1,1],[True],[4]):
         with pytest.raises(ValueError):
             study.schedule(targets,["repeat"],3)
@@ -27,48 +27,41 @@ def test_schedule_creates_separate_flights_without_the_reference_or_truth():
 @pytest.mark.parametrize("strategy", ["mask","repeat"])
 def test_switch_after_first_exposure_only_and_restore_for_successors(monkeypatch,job,target,strategy):
     case = study.side_trial.make_case(job,101)
-    module,key,alternative = {
-        "K":(study.side_vision,"_cylinder",study.mask_baseline.can),
-        "A":(study.side_yaw,"_search",study.mask_baseline.fruit_candidate),
-        "I":(study.lamp_vision,"evaluate",study.mask_baseline.lamp),
-    }[job[0]]
-    original = getattr(module,key)
-    used = []
+    chosen = []
     def exposure(index, name, second):
-        assert getattr(module,key) is original
-        return {},dict(tick=100+index)
+        assert not second
+        return {}, {"tick": 42}
+
     def cycle(model, case, report, index, selector, move, observe, **kwargs):
-        assert getattr(module,key) is original
-        observe(index,side_plan.targets(case)[index],False)
-        used.append(getattr(module,key))
-    monkeypatch.setattr(side_policy,"cycle",cycle)
-    with study.installed(target,strategy) as marker:
-        assert side_plan.VERSION != study.BASE
-        for i in range(len(side_plan.targets(case))):
-            side_policy.cycle(None, case, {}, i, "adaptive", None, exposure)
-            assert getattr(module,key) is original
-        assert marker["activation"]["tick"]==99+target
-    assert side_policy.cycle is cycle and side_plan.VERSION==study.BASE
-    assert used==[alternative if strategy=="mask" and i==target-1 else original for i in range(len(used))]
+        observe(index, study.side_plan.targets(case)[index], False)
+        chosen.append(selector)
+
+    monkeypatch.setattr(study.side_policy, "cycle", cycle)
+    with study.installed(target, strategy) as marker:
+        for i in range(len(study.side_plan.targets(case))):
+            study.side_policy.cycle(None, case, {}, i, "stable", None, exposure)
+    assert marker["activation"]["tick"] == 42
+    assert chosen == [("midpoint" if i+1 == target and strategy == "mask" else "stable")
+                      for i in range(len(chosen))]
+    assert study.side_policy.cycle is cycle
 
 
-def test_real_adaptive_refusal_happens_in_target_cycle_and_does_not_fallback(monkeypatch):
-    case = study.side_trial.make_case("A3",101)
-    controls, decisions = [], []
-    def evaluate(model,frame,previous=None):
-        assert study.side_yaw._search is study.mask_baseline.fruit_candidate
-        raise ValueError("side_vision_unknown_finger_volume")
-    monkeypatch.setattr(study.side_yaw,"evaluate",evaluate)
-    def observe(index,name,second):
-        decisions.append(dict(tick=len(controls)))
-        return {},decisions[-1]
-    old = study.side_yaw._search
-    with study.installed(3,"mask") as marker:
-        _,reason = side_policy.cycle(None,case,{},2,"adaptive",
-            lambda p:controls.extend(p.segments),observe)
-    assert reason==decisions[0]["refusal"]=="side_vision_unknown_finger_volume"
-    assert len(decisions)==1 and marker["activation"]["tick"]==controls.count("survey")
-    assert "close" not in controls and study.side_yaw._search is old
+def test_missing_depth_refusal_cannot_trigger_another_grasp(monkeypatch):
+    from ambench_harness.x650 import cloud_execution
+    case = study.side_trial.make_case("A2", 101)
+    seen, motions = [], []
+    def observe(index, name, second):
+        seen.append((index, second))
+        return {}, {"tick": 42}
+    def refusal(model, image, method, view, direction):
+        assert method == "midpoint"
+        return None, "missing_depth"
+    monkeypatch.setattr(cloud_execution, "side", refusal)
+    with study.installed(1, "mask"):
+        report = {"objects":{case["target"]:[0., 0., 1.2]}}
+        _, reason = study.side_policy.cycle(None, case, report, 0, "stable", motions.append, observe)
+    assert reason == "missing_depth" and seen == [(0, False)]
+    assert all(np.all(path.grip == study.side_plan.OPEN) for path in motions)
 
 
 def _lamp_episode(folder, *, disturbed=False):

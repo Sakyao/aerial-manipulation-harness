@@ -18,9 +18,8 @@ LEARN = "benchmarks/ambench/source/ambench_learn/ambench_learn"
 SIMREADY = "isaac/omniverse-content-staging.s3.us-west-2.amazonaws.com/Assets/simready_content"
 LEMON_DIR = SIMREADY+"/common_assets/props/lemon_01"
 # Keep preflight runnable without importing the scientific stack. A regression
-# test checks these pins against benchmark_v2 and can_study.
-V2_SHA256 = {
-    "cabinet_can/can.usd": "dba9bc6871a05dd0b5b4522999a2def03efecf7b9b816afb39491539331316f1",
+# test checks these pins against scene_evidence.
+ASSET_SHA256 = {
     LEMON_DIR+"/lemon_01.usd": "ccef07d8bf203e3ee40c964fbacad8d5a33eedb946c6c7c7d71c3f49969c690a",
     LEMON_DIR+"/lemon_01_base.usd": "e68d9ba37c5c57edc99e523137adf1c6e05aa0396e6ae9d625295d2c97487f02",
     LEMON_DIR+"/lemon_01_inst.usd": "f9dd3761f1ef1a7415dbc690fa6f9e9d135c29734fede7113f9c960d23ed83ab",
@@ -29,9 +28,9 @@ V2_SHA256 = {
 CORE = (
     "scripts/x650_benchmark.py", "scripts/export_x650_benchmark.py", "scripts/compare_x650_benchmark.py",
     "src/ambench_harness/x650/check_side.py", "src/ambench_harness/x650/check_l1.py",
-    "src/ambench_harness/x650/mask_study.py", "src/ambench_harness/x650/l1.py",
+    "src/ambench_harness/x650/shelf.py", "src/ambench_harness/x650/l1.py",
     "src/ambench_harness/x650/side_trial.py", "src/ambench_harness/unified/missions.py",
-    "src/ambench_harness/x650/benchmark_v2.py", "src/ambench_harness/x650/can_study.py",
+    "src/ambench_harness/x650/benchmark.py", "src/ambench_harness/x650/scene_evidence.py",
     LEARN+"/policies/vlm_tools/skills.py", LEARN+"/policies/vlm_tools/vision.py",
 )
 
@@ -143,22 +142,14 @@ def _arc(path):
             and _file(path/"c_generated_code"/("libacados_ocp_solver_x650_arc"+ext)))
 
 
-def _assets(job, edition="v1"):
+def _assets(job):
     if job.startswith("K"):
         yield "AMBENCH_OBJECTS", "configuration/materials/light-wood.png"
-        if job == "K1" or edition in ("v3","v4","v5"):
-            yield "AIRVLA_ROOT", "amg_generated/manipulation_room.usda"
-            yield "AIRVLA_ROOT", "environments/manipulation_room.usd"
-        else:
-            yield "AMBENCH_OBJECTS", "cabinet_can/can.usd"
-            yield "AMBENCH_OBJECTS", "cabinet_can/materials/soda.png"
+        yield "AIRVLA_ROOT", "amg_generated/manipulation_room.usda"
+        yield "AIRVLA_ROOT", "environments/manipulation_room.usd"
     if job.startswith("A"):
-        if edition in ("v2", "v3", "v4", "v5"):
-            for rel in V2_SHA256:
-                if rel.startswith(LEMON_DIR+"/"):
-                    yield "AMBENCH_ASSET_CACHE", rel
-        else:
-            yield "AMBENCH_ASSET_CACHE", LEMON_DIR+"/lemon_01.usd"
+        for rel in ASSET_SHA256:
+            yield "AMBENCH_ASSET_CACHE", rel
         yield "AMBENCH_ASSET_CACHE", SIMREADY+"/materials/physics/physics_organic.usda"
 
 
@@ -180,10 +171,10 @@ def _textures(root):
                for name in names)
 
 
-def check(profile="audit", jobs=JOBS, *, root=ROOT, env=None, edition="v1", demo=False):
+def check(profile="audit", jobs=JOBS, *, root=ROOT, env=None, demo=False):
     if (profile not in PROFILES or not jobs or not set(jobs) <= set(JOBS)
-            or edition not in ("v1", "v2", "v3", "v4", "v5") or (profile != "sim" and (edition != "v1" or demo))):
-        raise ValueError("Invalid profile, jobs or simulation edition")
+            or (profile != "sim" and demo)):
+        raise ValueError("Invalid profile or jobs")
     env = os.environ if env is None else env
     root = Path(root).resolve()
     # x650_demo resolves the solver argument before starting the worker at
@@ -222,16 +213,12 @@ def check(profile="audit", jobs=JOBS, *, root=ROOT, env=None, edition="v1", demo
         test("X650_ARC_BUILD native SQP_RTI", lambda: _arc(Path(env["X650_ARC_BUILD"]).resolve()))
     if profile == "sim":
         test("Linux", lambda: sys.platform == "linux")
-        if edition == "v5":
-            test("v5 sources", lambda: all(_file(root/f"src/ambench_harness/x650/{name}.py")
-                                            for name in ("benchmark_v5", "cloud_grasp", "cloud_execution",
-                                                         "grasp_safety", "wrist_geometry")))
-        if edition in ("v4", "v5"):
-            test("v4 sources", lambda: all(_file(root/f"src/ambench_harness/x650/{name}.py")
-                                            for name in ("benchmark_v4", "shelf_v4", "lamp_v4")))
-        if edition in ("v3", "v4", "v5"):
-            test("v3 sources", lambda: all(_file(root/f"src/ambench_harness/x650/{name}.py")
-                                            for name in ("benchmark_v3", "shelf_v3", "lamp_v3")))
+        test("benchmark sources", lambda: all(_file(root/f"src/ambench_harness/x650/{name}.py")
+                for name in ("benchmark", "cloud_grasp", "cloud_execution", "cloud_strips", "grasp_safety",
+                             "wrist_geometry", "expert_view", "entry_bank", "shelf", "high_lamp", "high_score",
+                             "lamp_preview", "scene_evidence")))
+        test("wall calibration", lambda: _matches(root/"src/ambench_harness/x650/wall_keyframes.json",
+                "b6e05726074eaec5304fd51a469e8f69493241239d87139e025dfb49333aa84f"))
         modules.extend(("isaaclab", "isaaclab_physx", "torch"))
         defaults = {"AMBENCH_OBJECTS":root/OBJECTS, "AIRVLA_ROOT":root/"benchmarks/air_vla",
                     "AMBENCH_ASSET_CACHE":"~/ambench_assets"}
@@ -239,16 +226,15 @@ def check(profile="audit", jobs=JOBS, *, root=ROOT, env=None, edition="v1", demo
         def asset_dir(key):
             return worker_dir/Path(env.get(key, defaults[key])).expanduser()
 
-        assets = {pair for j in jobs for pair in _assets(j, edition)}
+        assets = {pair for j in jobs for pair in _assets(j)}
         for key in sorted({key for key, _ in assets}):
             test(f"{key} directory", lambda: asset_dir(key).is_dir())
         for key, rel in sorted(assets):
             label = f"{key}/{rel}"
             test(label, lambda: _file(asset_dir(key)/rel))
-            if edition in ("v2", "v3", "v4", "v5") and rel in V2_SHA256:
-                test(label+" SHA256", lambda: _matches(asset_dir(key)/rel, V2_SHA256[rel]))
-        if edition in ("v4", "v5") or set(jobs)-({"I1","I2","I3"} if edition=="v3" else {"I2","I3"}):
-            test("scene textures", lambda: _textures(root))
+            if rel in ASSET_SHA256:
+                test(label+" SHA256", lambda: _matches(asset_dir(key)/rel, ASSET_SHA256[rel]))
+        test("scene textures", lambda: _textures(root))
     if profile == "clearance":
         modules.extend(("mujoco", "pxr"))
     if profile == "ros":
@@ -265,7 +251,6 @@ def check(profile="audit", jobs=JOBS, *, root=ROOT, env=None, edition="v1", demo
         test(name, lambda: PathFinder.find_spec(name) is not None)
     report = dict(profile=profile, review=review, static_only=True, ok=all(results.values()), checks=results)
     if profile == "sim":
-        report["edition"] = edition
         report["demo"] = demo
     return report
 
@@ -280,18 +265,17 @@ def main(argv=None):
     parser = _Parser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default="audit")
     parser.add_argument("--jobs", nargs="+", choices=JOBS, default=JOBS, help="Select scene assets in sim mode")
-    parser.add_argument("--edition", choices=("v1", "v2", "v3", "v4", "v5"), help="Simulation assets to check (default v5)")
     parser.add_argument("--demo", action="store_true",
                         help="Resolve simulation assets as in scripts/experts/x650/*.sh and x650_demo.py")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    if (args.edition or args.demo) and args.profile != "sim":
-        parser.error("--edition and --demo require --profile sim")
-    report = check(args.profile, args.jobs, edition=args.edition or ("v5" if args.profile == "sim" else "v1"), demo=args.demo)
+    if args.demo and args.profile != "sim":
+        parser.error("--demo requires --profile sim")
+    report = check(args.profile, args.jobs, demo=args.demo)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
-        label = f"sim {report['edition']}" if args.profile == "sim" else args.profile
+        label = args.profile
         if args.demo:
             label += " demo"
         print(f"X650 {label} static checks only. See docs/X650_INSTALL.md")

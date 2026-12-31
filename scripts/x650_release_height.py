@@ -21,7 +21,7 @@ SEEDS = list(range(401, 411))
 START, OPEN, RETREAT, END = [round(s*HZ) for s in (32.25, 35.25, 37.25, 40.35)]
 SCRIPT = Path(__file__).resolve()
 # The original schedule pins the solver build and the eleven H2 execution files.
-# Pin the two V5 judging modules from the freeze-cross-v1 manifest separately.
+# Pin the two benchmark judging modules from the freeze-cross-v1 manifest separately.
 REFERENCE = "33e17bb27d6b96e450aee7bd6118665628e500fd753ed23a87366e81395a6185"
 JUDGE = {"transfer.py": "8e83adc578ea6ab68e6a95e708dd1bc6bc2a68a427cd3dc5d263936f49d97c54",
          "missions.py": "2909ca911539da125a68b54b45ca18458d28c187b068c79c6d3fa6777bc3260e"}
@@ -110,7 +110,7 @@ def _selection(original, jobs, seeds):
     _check(jobs and seeds and set(jobs) <= set(JOBS) and set(seeds) <= set(SEEDS)
            and len(set(jobs)) == len(jobs) and len(set(seeds)) == len(seeds)
            and all(type(seed) is int for seed in seeds), "Expected unique H2 jobs and seeds")
-    return [(i, item) for i, item in enumerate(original["items"]) if item["upstream"] == "v4"
+    return [(i, item) for i, item in enumerate(original["items"]) if item["upstream"] == "feedback"
             and item["job"] in jobs and item["seed"] in seeds]
 
 
@@ -164,7 +164,7 @@ def _child(args):
             factory(plant, *a, **kw), folder, plant.stock_pose)
         sys.argv = [argv[0], "--job", item["job"], "--seed", str(item["seed"]), "--output", str(folder),
                     "--device", "cpu", "--arc-native", "--fast-control", "--arc-solver", str(args.arc_solver),
-                    "--kit-root", str(args.kit_root), "--observation-policy", "v4", "--slew-reference",
+                    "--kit-root", str(args.kit_root), "--observation-policy", "feedback", "--slew-reference",
                     "--timing", "--active-view", "--video", "--carry-offset-m", str(h2.CARRY[item["carry"]])]
         with lowered():
             l1.main()
@@ -307,7 +307,7 @@ def _physical(row):
                                              inside=bool(inside), supported=bool(supported), opened=opened)
             break
     _check(bool(data["first_disturbance"]) == row["verified"]["disturbed_on_retreat"],
-           "Drift diagnostic disagrees with unchanged V5 verdict")
+           "Drift diagnostic disagrees with unchanged benchmark verdict")
     return data
 
 

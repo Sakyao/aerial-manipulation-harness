@@ -1,4 +1,4 @@
-"""Pool complete, disjoint X650 v2 comparison.json reports at the seed level.
+"""Pool complete, disjoint X650 comparison.json reports at the seed level.
 
 python scripts/x650_pool_difficulty.py --input PAIR_A PAIR_B --output NEW [--margin-pp 10]
 """
@@ -12,7 +12,7 @@ if not __package__:
     root = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
-from scripts import x650_v2_difficulty as single
+from scripts import x650_paired_difficulty as single
 
 paired, export = single.paired, single.export
 _require = export._require
@@ -26,7 +26,7 @@ def _conditions(report):
     requests = defaultdict(list)
     for a, b, match in zip(*(arm["records"] for arm in arms), report["matching"], strict=True):
         job = match["job"]
-        sensor = "wrist_axial_depth_and_instance_mask" if job.endswith("1") else "wrist_depth_instance_mask_public_shape"
+        sensor = single.reports.benchmark.cloud_execution.PERCEPTION
         _require(match["perception"] == sensor, "Incompatible perception permissions")
         _require(a["directory"] != b["directory"] and a["audit"] in arms[0]["audits"]
                  and b["audit"] in arms[1]["audits"], "Inconsistent source pairing")
@@ -47,8 +47,8 @@ def analyze(inputs, margin_pp=None):
         report = export._load(path, digests)
         seeds = report["seeds"]
         # Reconstruct the original ten-seed summaries, pairing and intervals under
-        # the frozen v2 contexts. Never resize the original grid to the pooled n.
-        with single.v2._grid(seeds):
+        # the frozen contexts. Never resize the original grid to the pooled n.
+        with single.reports._grid(seeds):
             _require(not seen.intersection(seeds), "Overlapping seeds across batches")
             block, _ = single._checked(report)
             current = _conditions(report)
@@ -82,7 +82,7 @@ def _write(data, out):
     screen, margin = data["calibration"], data["margin_pp"]
     levels = data["levels"]
     cells, contrasts = [], []
-    lines = ["# X650 v2 多批次难度复核", "",
+    lines = ["# X650 多批次难度复核", "",
              f"复算 {len(data['batches'])} 份十种子双组报告。每种方法每项任务共 {data['n_per_cell']} 个不同种子，"
              f"合计 {data['episodes']} 个完整任务回合。每回合只计一次，以整单交付和撤离判定 TSR。",
              "本次汇总未读取原始轨迹，未重新运行物理仿真。区间以各方法和任务内种子独立同分布为前提。",
@@ -117,8 +117,8 @@ def _write(data, out):
     out.mkdir(parents=True, exist_ok=False)
     (out/"difficulty.json").write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     (out/"report.md").write_text("\n".join(lines)+"\n", encoding="utf-8")
-    export._tsv(out/"cells.tsv", "v2 汇总", ["方法","任务","成功","种子数","TSR","下界","上界","警告"], cells)
-    export._tsv(out/"contrasts.tsv", "v2 汇总", ["方法","类型","前项","后项","TSR 差","下界","上界","判断"], contrasts)
+    export._tsv(out/"cells.tsv", "汇总", ["方法","任务","成功","种子数","TSR","下界","上界","警告"], cells)
+    export._tsv(out/"contrasts.tsv", "汇总", ["方法","类型","前项","后项","TSR 差","下界","上界","判断"], contrasts)
 
 
 def main(argv=None):

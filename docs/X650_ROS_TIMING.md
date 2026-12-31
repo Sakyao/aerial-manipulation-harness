@@ -1,10 +1,12 @@
 # I1 原生 ARC 与 ROS 2 同步计时对照
 
-[独立脚本](../scripts/x650_ros_timing.py)用 I1 金属毛坯搬运，比较仿真内直接执行和 ROS 2 逐步同步执行。控制器固定为 X650 倾转版、原生 acados SQP-RTI、32 个 20 毫秒预测区间、32 段 HPIPM、fast 控制路径。协议为 `x650-i1-ros-fast-arc-v1`。此前[两种子计时](X650_PLATFORM_PLAN_V1.md)使用线性 MPC，另行保留。
+本页是单独的飞控校准。校准用台架和试件不参与高位灯具任务的统计，时延和回放也不计入整程成绩。
+
+[独立脚本](../scripts/x650_ros_timing.py)用 I1 金属毛坯搬运，比较仿真内直接执行和 ROS 2 逐步同步执行。控制器固定为 X650 倾转版、原生 acados SQP-RTI、32 个 20 毫秒预测区间、32 段 HPIPM、fast 控制路径。协议为 独立控制协议。此前[两种子计时](X650_DIAGNOSTICS.md)使用线性 MPC，另行保留。
 
 ## 服务器准备
 
-在 Linux 的完整 X650 仓库快照中，保留 `src/`、`platforms/`、`scripts/x650_ros_probe.py` 和 `integrations/arc_x650/arc_x650/`。在这些文件已齐备时只需增加 `scripts/x650_ros_timing.py`。无需安装新的 ROS 包。仿真使用已能运行 [X650 L1](X650_I1.md) 与[原生 ARC](X650_ARC_PORT.md) 的解释器、资产目录、Python 模块、动态库及求解器构建目录。
+在 Linux 的完整 X650 仓库快照中，保留 `src/`、`platforms/`、`scripts/x650_ros_probe.py` 和 `integrations/arc_x650/arc_x650/`。在这些文件已齐备时只需增加 `scripts/x650_ros_timing.py`。无需安装新的 ROS 包。仿真使用已能运行 [X650 L1](X650_DIAGNOSTICS.md) 与[原生 ARC](X650_ARC_PORT.md) 的解释器、资产目录、Python 模块、动态库及求解器构建目录。
 
 ROS 端使用单独的系统 Python、Humble 和已生成的 `arcmsgs.msg.PositionCommand`。按[桥接说明](../integrations/arc_x650/README.md)准备当前机器对应的 ROS 工作空间。`ROS_ENV` 指向用户指定的可信 Bash 环境脚本，只负责加载 ROS 和消息的路径，例如以下两行。脚本会在每个 ROS 子进程中分别加载该文件。它不继承仿真虚拟环境的 `PYTHONPATH` 或 `LD_LIBRARY_PATH`。如使用自定义安装，请在该文件中显式导出所需变量。
 
@@ -26,7 +28,7 @@ python scripts/x650_ros_timing.py verify --input "$NEW"
 
 `SOLVER32` 直接指向含 `x650_arc.json`、原生适配器和 `c_generated_code/` 的本机 32 段构建目录。`KIT` 用于串行复用 Kit 缓存。`NEW` 是尚不存在的新目录。默认依次运行 101 直连、101 ROS、104 ROS、104 直连。用 `--seed 101` 可先单独检查一对，再用另一个目录运行完整计划。两种子均为已有开发样本，不能外推到所有任务或未见种子。
 
-两个模式均调用 `ambench_harness.x650.l1`，保持 CPU PhysX、腕部策略 v4、`--arc-native --fast-control --no-active-view --slew-reference --compensation-limit-n 6 --timing`，不录视频。只有同步路径启用 `--ros`。每个回合重新启动仿真进程。同步路径依次启动桥、探针和仿真，三个子进程仅在该回合内并发。每个 ROS 节点的启动等待上限为 45 秒，单回合外部监督上限默认 1,800 秒，可用 `--timeout` 调整。仿真内部仍保持每步 5 秒同步超时。失败或中断时只向本次启动且仍在运行的子进程发送终止信号。不自动重试，不清理既有服务。
+两个模式均调用 `ambench_harness.x650.l1`，保持 CPU PhysX、腕部策略 反馈策略、`--arc-native --fast-control --no-active-view --slew-reference --compensation-limit-n 6 --timing`，不录视频。只有同步路径启用 `--ros`。每个回合重新启动仿真进程。同步路径依次启动桥、探针和仿真，三个子进程仅在该回合内并发。每个 ROS 节点的启动等待上限为 45 秒，单回合外部监督上限默认 1,800 秒，可用 `--timeout` 调整。仿真内部仍保持每步 5 秒同步超时。失败或中断时只向本次启动且仍在运行的子进程发送终止信号。不自动重试，不清理既有服务。
 
 ## 数据流和验收口径
 

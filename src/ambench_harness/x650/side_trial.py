@@ -1,7 +1,6 @@
 """One X650 side-entry flight per Kit process, with physical contacts and ARC.
 
-Default grasping uses the wrist mask and depth only. Nominal, wrist and
-adaptive reproduce archived runs. No resets or grasp retries in a flight.
+The measured wrist policy never resets the world or retries a grasp.
 """
 import argparse
 from collections import defaultdict
@@ -13,7 +12,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ..unified import missions
-from . import lamp, rgbd, side_plan as plan, side_policy, side_score, workcell
+from . import high_lamp, rgbd, side_plan as plan, side_policy, side_score, workcell
 from .delivery import FPS, skid_height, tcp_pose
 from .flight import HZ, DT, DEFAULT_FORCE_LIMIT_N, DEFAULT_SLEW_REFERENCE, make_control
 from .l1 import save_json
@@ -25,14 +24,14 @@ def make_case(job, seed):
     if job not in plan.JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Invalid side-entry job or seed")
     if job.startswith("I"):
-        return lamp.make_case(job=job, seed=seed)
+        return high_lamp.make_case(job=job, seed=seed)
     case, = missions.suite(dict(mission="work_order", jobs=[job], seeds=[seed]))
     return case
 
 
 def _add(cfg, sim_utils, case, out, prepared):
     if case["job"].startswith("I"):
-        return lamp.add_scene(cfg, sim_utils, prepared[1], out, prepared=prepared)
+        return high_lamp.add_scene(cfg, sim_utils, prepared[1], out, prepared=prepared)
     from isaaclab.assets import RigidObjectCfg
     from pxr import UsdGeom
     path, report = prepared
@@ -135,7 +134,7 @@ class Recorder:
         return {k:np.asarray(v) for k,v in self.rows.items()}
 
 
-def run(plant, model, case, solver, out, video, selector="cloud", fast_control=False):
+def run(plant, model, case, solver, out, video, selector="stable", fast_control=False):
     from PIL import Image
     offset, arm = plan.posture(model)
     report = plant.report
@@ -190,7 +189,7 @@ def main(argv=None, *, trial=None, station=None):
     parser.add_argument("--seed", type=int, default=101)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--video", action="store_true")
-    parser.add_argument("--selector", choices=side_policy.SELECTORS, default="cloud")
+    parser.add_argument("--selector", choices=side_policy.SELECTORS, default="stable")
     parser.add_argument("--kit-root", type=Path)
     parser.add_argument("--arc-solver", type=Path, required=True)
     parser.add_argument("--arc-native", action="store_true")
@@ -221,7 +220,7 @@ def main(argv=None, *, trial=None, station=None):
         from .isaac_import import convert
         from .isaac_plant import IsaacPlant
         usd = convert(model, out / "usd")
-        prepared = (lamp.compose(case, out) if args.job.startswith("I") else workcell.compose_native(case, out))
+        prepared = (high_lamp.compose(case, out) if args.job.startswith("I") else workcell.compose_native(case, out))
         offset, arm = plan.posture(model)
         # Independent trials can supply a validated reset *before* the plant
         # exists. Continuous runs keep their original start and all transit.

@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--arc-solver", type=Path, help="Precompiled X650 acados solver for all three L1 jobs")
     parser.add_argument("--arc-native", action="store_true", help="Use the native acados wrapper for all jobs")
     parser.add_argument("--fast-control", action="store_true", help="Batch X650 control math with --arc-native")
-    parser.add_argument("--observation-policy", choices=("v3", "v4"), default="v3")
+    parser.add_argument("--observation-policy", choices=("surface", "feedback"), default="surface")
     parser.add_argument("--active-view", action=argparse.BooleanOptionalAction, default=True,
                         help="Allow one pre-grasp reobservation for every job")
     parser.add_argument("--slew-reference", action=argparse.BooleanOptionalAction, default=True)
@@ -78,7 +78,7 @@ def main():
         # A first-frame rejection has no motion. A failed second view still has a recorded approach.
         for episode in report["episodes"]:
             if (episode.get("fast_control", False) != args.fast_control
-                    or episode["observation_policy"] != f"depth_evidence_{args.observation_policy}"):
+                    or episode["observation_policy"] != f"{args.observation_policy}_depth"):
                 report["errors"].append(f"{job}-{episode['seed']}: unexpected controller or observation policy")
                 report["verified"] = False
             requested = args.video_all or episode["seed"] == args.seed[0]

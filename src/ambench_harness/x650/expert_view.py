@@ -83,8 +83,8 @@ def _rotation(r):
             and np.linalg.det(r) > 0)
 
 
-def image_checks(frame, *, historical=False):
-    """Check one unaltered sensor packet. A legacy audit cannot certify entry."""
+def image_checks(frame):
+    """Check one unaltered sensor packet. An independent instance image is required."""
     reasons, info = [], {}
     rgb, depth, mask, k, pose = (np.asarray(frame.get(key)) for key in SENSOR)
     if rgb.shape != (*SHAPE, 3) or rgb.dtype != np.uint8 or not np.ptp(rgb):
@@ -99,7 +99,7 @@ def image_checks(frame, *, historical=False):
     if (mask.shape != SHAPE or mask.dtype.kind not in "bui"
             or not np.isin(mask, (0, 1)).all()):
         return dict(info, reasons=[*reasons, "invalid_mask"])
-    instance = np.asarray(frame.get("instance", mask if historical else None))
+    instance = np.asarray(frame.get("instance"))
     if instance.shape != SHAPE or instance.dtype != np.bool_:
         return dict(info, reasons=[*reasons, "missing_instance"])
     if not np.array_equal(mask, instance):

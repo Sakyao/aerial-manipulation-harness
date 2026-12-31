@@ -94,10 +94,10 @@ def test_full_instance_including_depth_holes(model, row, reason):
         assert reason in issues
 
 
-def test_cannot_admit_historical_or_empty_inputs(model):
+def test_requires_real_instance_image_even_for_nonempty_mask(model):
     packet = picture(model)
     del packet["instance"]
-    assert qa.image_checks(packet, historical=True)["reasons"] == []
+    assert qa.image_checks(packet)["reasons"] == ["missing_instance"]
     assert check(model, packet)["reasons"] == ["missing_instance"]
     assert not check(model, {})["qualified"]
 

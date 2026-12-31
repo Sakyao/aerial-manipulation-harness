@@ -19,8 +19,8 @@ def row(root, job, seed, issue="", video=True):
     folder = root/name
     folder.mkdir()
     n = export.TARGETS[job]
-    names = [f"/World/fruit{i}" for i in range(n)] if job not in ("I2", "I3") else (
-        ["/World/new_lamp"] if job == "I2" else ["/World/old_lamp", "/World/new_lamp"])
+    names = (export.high_lamp.targets({"job":job}) if job in export.batch.LAMPS else
+             [f"/World/fruit{i}" for i in range(n)])
     case = dict(job=job, seed=seed, target=names[0], targets=names)
     dump(folder/"case.json", case)
     entered = {"door_not_open": 0, "old_failed": 1, "second_refused": 2}.get(issue, n)
@@ -28,7 +28,7 @@ def row(root, job, seed, issue="", video=True):
         entered = 2
     score = dict(success=not issue, outcome=issue or "delivery_success")
     stages = dict.fromkeys(export.STANDARD, True)
-    if job.endswith("1"):
+    if export.batch.top_entry(job):
         if issue == "no_grasp":
             stages = dict.fromkeys(export.STANDARD)
             stages["grasp"] = False
@@ -57,6 +57,8 @@ def row(root, job, seed, issue="", video=True):
         dump(folder/"observations.json", obs)
         if job in export.batch.LAMPS:
             stages = dict(new_grasp=True, insert=True, new_release=True, new_retreat=True)
+            if job == "I1":
+                stages = dict(old_grasp=True, recycle=True, old_release=True, old_retreat=True)
             if job == "I3":
                 if issue == "old_failed":
                     stages = dict.fromkeys(stages)
@@ -70,6 +72,8 @@ def row(root, job, seed, issue="", video=True):
             score["outcome"] = "invalid_reference_already_detached"
         if issue == "second_refused":
             score["outcome"] = "no_grasp"
+    (root/"logs").mkdir(exist_ok=True)
+    dump(root/"logs"/(name+".exit.json"), {"returncode":0})
     raw = dict(score, job=job, seed=seed, observation_count=1, ticks=0 if issue == "no_grasp" else 120)
     dump(folder/"result.json", raw)
     return dict(job=job, seed=seed, status="verified", verified=True, directory=str(folder),
@@ -112,8 +116,8 @@ def shard(tmp_path, monkeypatch):
 
 
 def test_full_cross_shard_export_counts_conditional_grasps_and_target_coverage(tmp_path, shard):
-    first = shard("one", seeds=export.SEEDS[:5], issues={("K1", 301): "no_grasp", ("K3", 303): "door_not_open",
-                   ("A3", 301): "second_refused", ("I3", 302): "old_failed"})
+    first = shard("one", seeds=export.SEEDS[:5], issues={("K1", 1501): "no_grasp", ("K3", 1503): "door_not_open",
+                   ("A3", 1501): "second_refused", ("I3", 1502): "old_failed"})
     last = shard("two", seeds=export.SEEDS[5:])
     dest = tmp_path/"report"
     assert export.main(["--input", str(first), str(last/"audit.json"), "--output", str(dest)]) == 0
@@ -150,7 +154,7 @@ def test_full_cross_shard_export_counts_conditional_grasps_and_target_coverage(t
 
 
 def test_no_attempt_has_undefined_gsr_but_zero_coverage(shard):
-    root = shard("door", jobs=["K3"], seeds=[301], issues={("K3", 301):"door_not_open"})
+    root = shard("door", jobs=["K3"], seeds=[1501], issues={("K3", 1501):"door_not_open"})
     rows = export.collect([root], partial=True)
     task = export.summarize(rows, partial=True)["tasks"][2]
     assert task["gsr"] is None and task["coverage"] == task["yield_rate"] == 0.
@@ -158,7 +162,7 @@ def test_no_attempt_has_undefined_gsr_but_zero_coverage(shard):
 
 
 def test_invalid_reference_is_not_an_eligible_grasp(shard):
-    root = shard("fruit", jobs=["A3"], seeds=[301], issues={("A3", 301): "detached"})
+    root = shard("fruit", jobs=["A3"], seeds=[1501], issues={("A3", 1501): "detached"})
     a3 = next(r for r in export.collect([root], partial=True) if r["job"] == "A3")
     assert a3["entered"] == a3["grasped"] == 1
     assert a3["spans"][-1]["invalid_start"] and a3["failed_stage"] == "invalid_start"
@@ -186,23 +190,23 @@ def test_all_success_does_not_establish_equal_difficulty(shard):
 
 
 def test_duplicate_or_overlapping_shards_rejected_even_in_progress(shard):
-    one = shard("one", ["K1"], [301, 302])
-    other = shard("other", ["K1"], [302, 303])
+    one = shard("one", ["K1"], [1501, 1502])
+    other = shard("other", ["K1"], [1502, 1503])
     with pytest.raises(ValueError, match="Duplicate"):
         export.collect([one, other], partial=True)
 
 
 @pytest.mark.parametrize("damage", ["replay", "process", "missing", "source", "phase", "wrong_mask"])
 def test_damaged_evidence_never_counted(tmp_path, shard, damage):
-    root = shard("one", ["I3"], [301])
+    root = shard("one", ["I3"], [1501])
     audit = export._load(root/"audit.json")
     target = audit["jobs"]["I3"][0]
-    folder = root/"I3-301"
+    folder = root/"I3-1501"
     if damage == "replay":
         target["score"]["stages"]["old_grasp"] = False
     elif damage == "process":
-        (root/"logs").mkdir()
-        dump(root/"logs"/"I3-301.exit.json", {"returncode":1})
+        (root/"logs").mkdir(exist_ok=True)
+        dump(root/"logs"/"I3-1501.exit.json", {"returncode":1})
     elif damage == "missing":
         (folder/"result.json").unlink()
     elif damage == "source":
@@ -223,7 +227,7 @@ def test_damaged_evidence_never_counted(tmp_path, shard, damage):
 
 @pytest.mark.parametrize("damage", ["missing_flag", "wrong_protocol", "duplicate", "old_seed", "empty_manifest"])
 def test_incompatible_audit_rejected(shard, damage):
-    root = shard("one", ["K1"], [301, 302])
+    root = shard("one", ["K1"], [1501, 1502])
     audit = export._load(root/"audit.json")
     if damage == "missing_flag":
         audit["verified"] = False
@@ -241,7 +245,7 @@ def test_incompatible_audit_rejected(shard, damage):
 
 
 def test_mapped_roots_require_a_matching_original_path(shard):
-    root = shard("mirror", ["A1"], [301])
+    root = shard("mirror", ["A1"], [1501])
     alias = Path("/server/shard")
     audit = export._load(root/"audit.json")
     audit["inputs"] = [str(alias)]
@@ -254,9 +258,9 @@ def test_mapped_roots_require_a_matching_original_path(shard):
 
 
 def test_worker_errors_not_counted_as_completed_failures(shard):
-    root = shard("error", ["K1"], [301, 302])
+    root = shard("error", ["K1"], [1501, 1502])
     audit = export._load(root/"audit.json")
-    audit.update(verified=False, errors=["K1-302: simulator unavailable"])
+    audit.update(verified=False, errors=["K1-1502: simulator unavailable"])
     audit["jobs"]["K1"][1].update(verified=False, status="infrastructure_failure",
                                     error="simulator unavailable")
     dump(root/"audit.json", audit)

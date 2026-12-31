@@ -1,4 +1,4 @@
-"""Export the fixed X650 301–310 matrix, rechecking verified audit entries.
+"""Export the planned X650 matrix, rechecking verified audit entries.
 
 PYTHONPATH=src python scripts/export_x650_benchmark.py --input MERGED --output NEW
 For incomplete input add --partial. For relocated evidence use --map-root OLD NEW.
@@ -16,7 +16,7 @@ import numpy as np
 from scipy.stats import beta
 
 from ambench_harness.unified import missions
-from ambench_harness.x650 import side_plan
+from ambench_harness.x650 import benchmark, high_lamp, side_plan
 from ambench_harness.x650.flight import HZ
 
 if __package__:
@@ -24,11 +24,11 @@ if __package__:
 else:
     import x650_benchmark as batch
 
-SEEDS = tuple(range(301, 311))
+SEEDS = benchmark.SEEDS
 JOBS = batch.JOBS
 GRID = tuple(product(JOBS, SEEDS))
-NAMES = dict(K1="岛台搬罐", K2="开架取罐", K3="推门取罐", A1="分拣台搬果", A2="单果采摘",
-             A3="连续采摘三果", I1="毛坯搬运", I2="高位直插装灯", I3="拆旧灯并换新灯")
+NAMES = dict(K1="岛台搬罐", K2="开架取肉罐", K3="推门取肉罐", A1="分拣台搬果", A2="单果采摘",
+             A3="连续采摘三果", I1="高位拆灯回收", I2="高位安装新灯", I3="连续拆旧换新")
 TARGETS = {job: {"A3": 3, "I3": 2}.get(job, 1) for job in JOBS}
 STAGES = dict(access="开门", grasp="抓取", transport="运输", release="释放", place="放稳",
               retreat="撤离", recycle="回收对位", insert="插入对位", lamp_release="灯具释放并放稳",
@@ -117,9 +117,8 @@ def _recheck(row, source, roots):
 
 def _pick_spans(folder, case):
     """Join each real pick interval to its first exposure. Reframing is not a new attempt."""
-    if case.get("version") == "high-lamp-v6":
-        from ambench_harness.x650.high_lamp import targets as order_targets
-        targets = order_targets(case)
+    if case["job"] in high_lamp.ORDERS:
+        targets = high_lamp.targets(case)
     else:
         targets = side_plan.targets(case)
     _require(len(targets) == len(set(targets)) == TARGETS[case["job"]], "Inconsistent target list")
@@ -177,11 +176,9 @@ def _episode(folder, row):
         spans = _pick_spans(folder, case)
         motion, observations = folder/"states.npz", folder/"observations.json"
         if job in batch.LAMPS:
-            steps = [("new", "tray" if job == "I1" else "insert")]
-            if job == "I1" and case.get("version") == "high-lamp-v6":
-                steps = [("old", "recycle")]
-            if job == "I3":
-                steps.insert(0, ("old", "recycle"))
+            steps = [("old", "recycle")] if job in ("I1", "I3") else []
+            if job in ("I2", "I3"):
+                steps.append(("new", "insert"))
             for i, (label, action) in enumerate(steps):
                 cycle = i
                 verdict = score["stages"][label+"_grasp"]
@@ -289,7 +286,7 @@ def collect(inputs, roots=(), partial=False, digests=None):
             records[key] = dict(data, audit=str(audit))
     rows = [records.get((j, s), dict(job=j, seed=s, status="pending", detail="无已核验记录")) for j, s in GRID]
     if not partial:
-        _require(all(r["status"] == "verified" for r in rows), "Incomplete 301–310 matrix. Use --partial for a draft")
+        _require(all(r["status"] == "verified" for r in rows), "Incomplete benchmark matrix. Use --partial for a draft")
     return rows
 
 
@@ -328,7 +325,7 @@ def summarize(records, *, partial):
                 verdicts[key].append(value)
         applicable = set(STANDARD) if job not in batch.LAMPS else {"grasp", "insert", "lamp_release", "lamp_retreat"}
         if job == "I1" and job in batch.LAMPS:
-            action = "recycle" if batch.PROTOCOL.get("industry") == "high-lamp-v6" else "tray"
+            action = "recycle"
             applicable = (applicable - {"insert"}) | {action}
         if job == "K3":
             applicable.add("access")
@@ -391,7 +388,7 @@ def _document(report):
     if partial:
         lines.extend(["**批次尚未定稿。表中只统计已复核回合，未运行、仿真异常和证据异常均不计为任务失败。**", ""])
     lines += [
-        f"计划每项 10 个种子，范围 301 至 310。已复核 {totals['episodes']} 个回合，计划 90 个。",
+        f"计划每项 10 个种子，编号为 {list(SEEDS)}。已复核 {totals['episodes']} 个回合，计划 90 个。",
         f"已复核回合共需抓取 {totals['targets']} 个目标，实际进入 {totals['entered']} 个，"
         f"通过抓取判据 {totals['grasped']} 个。完整计划包含 120 个目标。",
         "",

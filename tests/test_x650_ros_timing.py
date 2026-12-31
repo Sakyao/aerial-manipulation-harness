@@ -169,7 +169,7 @@ def test_clock_checks_nesting_and_transport_mode(tmp_path):
 def test_full_offline_reinspection_and_pair_deltas(tmp_path,monkeypatch):
     config = plan(tmp_path)
     run._save(tmp_path/"plan.json",config)
-    info = dict(job="I1",seed=101,observation_policy=run.observation_v4.POLICY,fast_control=True,
+    info = dict(job="I1",seed=101,observation_policy=run.feedback_observation.POLICY,fast_control=True,
         controller="arc_nmpc",solver_interface="native",settle_checked=True,carry_offset_m=0.,viewpoint_mode="single",
         compensation_limit_n=6.,finger_slew_from="reference",success=True,outcome="delivery_success",
         stages=dict(grasp=True),audit_passed=True,nmpc=dict(failures=0,solves=N+H))

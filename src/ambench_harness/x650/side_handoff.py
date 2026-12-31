@@ -11,10 +11,10 @@ import sys
 from unittest.mock import patch
 
 from ..unified.stages import digest
-from . import cloud_grasp, lamp_vision, mask_baseline, side_plan, side_policy, side_trial, side_vision, side_yaw
+from . import cloud_grasp, side_plan, side_policy, side_trial
 from .l1 import save_json
 
-PROTOCOL = "x650-side-handoff-v1"
+PROTOCOL = "x650-side-handoff"
 BASE = side_plan.VERSION
 STRATEGIES = ("mask", "repeat")
 
@@ -24,18 +24,15 @@ def route(target, strategy):
 
 
 @contextmanager
-def installed(target, strategy, *, primary="adaptive"):
+def installed(target, strategy, *, primary="stable"):
     """Only in a single worker or serial verifier. Scope changes to the requested cycle."""
     if strategy not in STRATEGIES or type(target) is not int or target < 1:
         raise ValueError("Invalid target or strategy")
     cycle, run = side_policy.cycle, side_trial.run
-    if primary not in ("adaptive", "cloud"):
-        raise ValueError("Unsupported handoff policy")
-    if primary == "cloud":
-        alternate = "midpoint" if strategy == "mask" else primary
-        label = cloud_grasp.POLICIES[alternate]
-    else:
-        label = mask_baseline.POLICY if strategy == "mask" else "adaptive"
+    if primary != "stable":
+        raise ValueError("Expected the measured geometry policy")
+    alternate = "midpoint" if strategy == "mask" else primary
+    label = cloud_grasp.POLICIES[alternate]
     marker = dict(protocol=PROTOCOL, target=target, strategy=strategy, activation=None, proposal=label)
 
     @wraps(cycle)
@@ -45,38 +42,15 @@ def installed(target, strategy, *, primary="adaptive"):
         if index+1 != target:
             return cycle(model, case, report, index, selector, move, observe, **kwargs)
 
-        if primary == "cloud":
-            def first(i, name, second):
-                if i != index or name != side_plan.targets(case)[index] or second or marker["activation"] is not None:
-                    raise ValueError("Invalid single-exposure handoff")
-                frame, record = observe(i, name, second)
-                marker["activation"] = dict(tick=int(record["tick"]), target=name)
-                return frame, record
+        def first(i, name, second):
+            if i != index or name != side_plan.targets(case)[index] or second or marker["activation"] is not None:
+                raise ValueError("Invalid single-exposure handoff")
+            frame, record = observe(i, name, second)
+            marker["activation"] = dict(tick=int(record["tick"]), target=name)
+            return frame, record
 
-            # Both selectors share the exact same pre-exposure reference.
-            return cycle(model, case, report, index, alternate, move, first, **kwargs)
-
-        with ExitStack() as scope:
-            def capture(i, name, second):
-                frame, record = observe(i, name, second)
-                if i != index or name != side_plan.targets(case)[index]:
-                    raise ValueError("Incorrect target exposure")
-                if not second:
-                    if marker["activation"] is not None:
-                        raise ValueError("Duplicate switch")
-                    marker["activation"] = dict(tick=int(record["tick"]), target=name)
-                    if strategy == "mask":
-                        module, key, proposal = {
-                            "A": (side_yaw, "_search", mask_baseline.fruit_candidate),
-                            "K": (side_vision, "_cylinder", mask_baseline.can),
-                            "I": (lamp_vision, "evaluate", mask_baseline.lamp),
-                        }[case["job"][0]]
-                        scope.enter_context(patch.object(module, key, proposal))
-                elif marker["activation"] is None:
-                    raise ValueError("Second exposure without a first exposure")
-                return frame, record
-
-            return cycle(model, case, report, index, selector, move, capture, **kwargs)
+        # Both selectors share the exact same pre-exposure reference.
+        return cycle(model, case, report, index, alternate, move, first, **kwargs)
 
     @wraps(run)
     def labelled(*args, **kwargs):
@@ -91,9 +65,9 @@ def installed(target, strategy, *, primary="adaptive"):
 
 def _child_command(settings, cell, folder, solver, cache):
     """The physical worker receives no reference path, footage, choices, state or outcome."""
-    cmd = [sys.executable, "-u", "-m", "ambench_harness.x650.side_handoff", "_worker",
+    cmd = [sys.executable, "-u", "-m", "ambench_harness.x650.handoff", "_worker",
            str(cell["target"]), cell["strategy"], "--job", settings["job"], "--seed", str(settings["seed"]),
-           "--selector", "adaptive", "--arc-native", "--fast-control", "--arc-solver", str(solver),
+           "--selector", "stable", "--arc-native", "--fast-control", "--arc-solver", str(solver),
            "--kit-root", str(cache), "--output", str(folder)]
     if settings["station_jitter"]:
         cmd.append("--station-jitter")
@@ -112,8 +86,8 @@ def schedule(targets, strategies, count):
 
 def _fingerprints(build):
     from .arc_native import _LIB
-    sources = ("side_handoff", "side_trial", "side_policy", "side_plan", "side_score", "side_vision",
-               "side_yaw", "mask_baseline", "lamp_score", "lamp_vision", "fast_control", "arc_native")
+    sources = ("side_handoff", "side_trial", "side_policy", "side_plan", "side_score", "cloud_execution",
+               "cloud_grasp", "cloud_strips", "grasp_safety", "high_score", "high_lamp", "fast_control", "arc_native")
     libraries = ("x650_arc.json", _LIB, "c_generated_code/libacados_ocp_solver_x650_arc"+Path(_LIB).suffix)
     return dict(sources={s:digest(Path(__file__).with_name(s+".py")) for s in sources},
                 solver={name:digest(build/name) for name in libraries})

@@ -24,7 +24,7 @@ def configure(cfg, *, overview=False):
     from isaaclab.sensors import CameraCfg
     from isaaclab.sim import PinholeCameraCfg
 
-    # The URDF supplies extrinsics. Use the V5 benchmark's pinhole model
+    # The URDF supplies extrinsics. Use the benchmark's pinhole model
     # until real wrist-camera intrinsics have been calibrated.
     cfg.wrist = CameraCfg(
         prim_path="/World/envs/env_0/WristRGBD", update_period=0., width=WRIST_SIZE, height=WRIST_SIZE,
@@ -126,7 +126,7 @@ def snapshot(sim, scene, model, state, target="/World/stock", *, renders=8, reco
 
 
 def aim_overview(scene, receiver="tray"):
-    """Place the optional overview at the fixed V5 station after scene reset."""
+    """Place the optional overview at the fixed benchmark station after scene reset."""
     from ..unified.missions import OVERVIEWS
 
     eye, focus = OVERVIEWS[receiver]

@@ -31,7 +31,7 @@ def test_balanced_schedule_and_locked_configuration(tmp_path):
         assert {r["backend"] for r in rows[::3] if r["job"] == j} == set(ct.PATHS)
     for row in rows:
         a = ct._args(dict(kit_root="kit", arc_solver="solver"), row, tmp_path)
-        assert a[a.index("--observation-policy")+1] == "v4"
+        assert a[a.index("--observation-policy")+1] == "feedback"
         assert {"--active-view", "--slew-reference", "--timing"} <= set(a)
         assert ("--fast-control" in a) == (row["backend"] == "fast")
         assert ("--arc-native" in a) == (row["backend"] != "linear")

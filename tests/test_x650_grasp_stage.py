@@ -8,7 +8,7 @@ import pytest
 
 from ambench_harness.unified import missions
 from ambench_harness.unified.stages import digest
-from ambench_harness.x650 import benchmark_high as high, cloud_execution, delivery, expert_view as qa
+from ambench_harness.x650 import benchmark as high, cloud_execution, delivery, expert_view as qa
 from ambench_harness.x650 import grasp_stage as stage, grasp_stage_audit as audit
 from ambench_harness.x650 import l1, rgbd, side_plan as plan, side_score, side_trial, workcell
 from ambench_harness.x650.model import X650Model
@@ -27,8 +27,8 @@ def test_nine_orders_keep_all_positions_and_high_industry(tmp_path, capsys):
             "--output", str(tmp_path/"never"), "--dry-run"]
     assert cli.main(args) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["scene"] == "x650-nine-high-v6"
-    assert len(data["cells"]) == 90 and data["planned"] == 120
+    assert data["scene"] == high.VERSIONS["geometry"]
+    assert len(data["cells"]) == 110 and data["planned"] == 120
     assert data["targets"]["I1-1501"] == ["/World/old_lamp"]
     assert data["targets"]["I3-1501"] == ["/World/old_lamp", "/World/new_lamp"]
     assert len(data["targets"]["A3-1501"]) == 3
@@ -76,7 +76,7 @@ def test_policy_only_receives_owned_sensor_values(model, monkeypatch):
                              lambda _:pytest.fail("simulated refusal must stop"))
     assert packet["mask"][0] == packet["view"][0] == 2.
     assert decision["stages"]["grasp"] is False and receipt == {"refusal":"synthetic refusal"}
-    assert set(stage.cloud_grasp.POLICIES) == {"midpoint","cloud"}
+    assert set(stage.cloud_grasp.POLICIES) == {"midpoint","cloud","stable"}
 
 
 @pytest.mark.parametrize("key", [*stage.cloud_grasp.INPUTS,"instance","tick",*qa.STATE,"actors","landmark","view"])
@@ -119,14 +119,14 @@ def test_flight_dispatch_selects_existing_scene_and_separate_stage(job, model, m
         else:
             case = side_trial.make_case(job, 1501)
             if job.startswith("I"):
-                assert case["version"] == "high-lamp-v6" and case["seat"][2] == 3.05
+                assert case["version"] == high.high_lamp.VERSION and case["seat"][2] == 3.05
                 np.testing.assert_array_equal(plan.posture(model)[1], delivery.ARM)
             assert "station" not in kw
         called.append(1)
-    monkeypatch.setattr(high.common.assets, "_assets", lambda:None)
+    monkeypatch.setattr(high.assets, "_assets", lambda:None)
     monkeypatch.setattr(l1 if job in stage.TOP else side_trial, "main", launch)
     stage.fly(job, 1501, tmp_path/"trial", tmp_path/"kit", tmp_path/"solver")
-    assert called == [1] and "I1" not in plan.JOBS
+    assert called == [1] and "I1" in plan.JOBS
 
 
 def test_stabilization_is_fixed_before_exposure_and_does_not_change_continuous_route():

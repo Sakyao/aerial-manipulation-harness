@@ -56,7 +56,7 @@ def matrix(tmp_path, monkeypatch):
         for i in range(1, actual+1):
             second = i == 1 and job in ("K1", "A3")
             spans.append(dict(views=2 if second else 1, invalid_start=job == "A2"))
-            if job.endswith("1"):
+            if point.benchmark.batch.top_entry(job):
                 filename = "wrist_initial.npz" if second else "wrist.npz"
                 if second:
                     _archive(folder / "wrist.npz", second=True)
@@ -104,7 +104,7 @@ def matrix(tmp_path, monkeypatch):
             assert "private_label" not in prompt and "must stay private" not in prompt
             assert "depth" not in prompt and "1234.5" not in prompt
             calls.append(prompt)
-            raw = {"the loose yellow lemon": "NOT_VISIBLE", "the red can": "invalid answer",
+            raw = {"the loose yellow lemon": "NOT_VISIBLE", "the meat can on the shelf": "invalid answer",
                    "the old lamp": "[0,0]"}
             return dict(raw=next((v for k, v in raw.items() if k in prompt), "[500,500]"),
                         inference_s=.25, model_px=[384, 384])
@@ -128,12 +128,12 @@ def test_all_requested_first_observations_one_load_and_relocated_replay(matrix, 
     args, calls, _ = matrix
     data = point.run(args)
     assert calls[0] == "open" and calls[-1] == "closed" and len(calls) == 12
-    assert sum("the old lamp" in p for p in calls) == 1
+    assert sum("the old lamp" in p for p in calls) == 2
     assert sum("replacement lamp" in p for p in calls) == 2
     assert data["unobserved"] == [dict(job="K3", seed=901, target_index=1),
                                   dict(job="A3", seed=901, target_index=3)]
     counts = data["totals"]
-    assert (counts["observed"], counts["valid"], counts["points"], counts["hits"]) == (10, 9, 8, 7)
+    assert (counts["observed"], counts["valid"], counts["points"], counts["hits"]) == (10, 9, 8, 6)
     assert counts["point_coverage"] == .8 and counts["observation_coverage"] == pytest.approx(10/12)
     assert counts["not_visible_empty_mask"] == 1 and counts["nonempty_masks"] == 9
     assert data["by_job"]["K3"]["hit_per_observation"] is None

@@ -17,7 +17,7 @@ BRIDGE = ROOT/"integrations/arc_x650"
 PROBE = ROOT/"scripts/x650_ros_probe.py"
 if not __package__:
     sys.path[:0] = [str(ROOT/"src"),str(ROOT/"benchmarks/ambench/source/ambench_learn")]
-from ambench_harness.x650 import arc_native, check_l1, l1, observation_v4, ros_i1
+from ambench_harness.x650 import arc_native, check_l1, l1, feedback_observation, ros_i1
 from ambench_harness.x650.delivery import TICKS, HZ, SECONDS
 from ambench_harness.x650.fast_replay import _stats
 from ambench_harness.x650.timing import StepTiming
@@ -85,7 +85,7 @@ def _commands(plan,row):
     parent = Path(plan["output"])/f"I1-{row['seed']}"
     out = parent/row["mode"]
     sim = [plan["python"],"-m","ambench_harness.x650.l1","--job","I1","--seed",str(row["seed"]),
-           "--output",str(out),"--device","cpu","--kit-root",plan["kit_root"],"--observation-policy","v4",
+           "--output",str(out),"--device","cpu","--kit-root",plan["kit_root"],"--observation-policy","feedback",
            "--arc-solver",plan["arc_solver"],"--arc-native","--fast-control","--no-active-view",
            "--slew-reference","--compensation-limit-n","6","--timing"]
     if not ros:
@@ -247,7 +247,7 @@ def _arm(root,plan,row,pids):
         hashes[name+".log"] = _sha(folder.parent/(name+".log"))
     info = check_l1.check_episode(folder)
     raw = _read(folder/"result.json")
-    check_l1._match("profile",info,dict(job="I1",seed=row["seed"],observation_policy=observation_v4.POLICY,
+    check_l1._match("profile",info,dict(job="I1",seed=row["seed"],observation_policy=feedback_observation.POLICY,
         fast_control=True,controller="arc_nmpc",solver_interface="native",settle_checked=True,carry_offset_m=0.,
         viewpoint_mode="single",compensation_limit_n=6.,finger_slew_from="reference"))
     check_l1._match("runtime",raw,dict(device="cpu",ticks=TICKS,observation_count=1,

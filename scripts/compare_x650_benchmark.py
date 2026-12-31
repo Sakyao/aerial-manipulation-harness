@@ -15,9 +15,9 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import export_x650_benchmark as export
-from ambench_harness.x650 import calibration, mask_study
+from ambench_harness.x650 import benchmark, calibration
 
-PRIMARY, BASELINE = "depth_evidence_v4", "mask_midpoint_v1"
+PRIMARY, BASELINE = (benchmark._labels(k)["proposal_method"] for k in ("geometry", "mask"))
 LABEL = {PRIMARY: "几何搜索主组", BASELINE: "掩码中点基线"}
 METRICS = dict(tsr="完整 TSR", shared_gsr="共同进入 GSR", coverage="机会覆盖率", yield_rate="成功覆盖率")
 DRAWS, RNG_SEED = 20000, 301310
@@ -72,16 +72,6 @@ def _layer_pair(folders, case, s, t, proof):
     keys = s.keys() | t.keys()
     _require({k: s[k] for k in s if k != "layer_sha256"} ==
              {k: t[k] for k in t if k != "layer_sha256"}, "Nominal scene mismatch")
-    if "layer_sha256" not in keys and case.get("version") == "lamp-v1":
-        # Procedural lamp scenes did not originally bind a hash in scene.json.
-        # Demand the actual pair and compare its complete USDA byte streams.
-        _require(case["job"] in ("I2", "I3") and type(case["seed"]) is int, "Unknown lamp scene")
-        files = [p/f"lamp-v1-{case['job']}-{case['seed']}.usda" for p in folders]
-        _require(all(p.is_file() and not p.is_symlink() for p in files), "Missing lamp layer")
-        layers = [p.read_bytes() for p in files]
-        _require(layers[0].startswith(b"#usda ") and layers[0] == layers[1], "Different lamp layers")
-        value = sha256(layers[0]).hexdigest()
-        return dict(raw=[value, value], normalized=value, textures=[], recorded_at_creation=False)
     if "layer_sha256" not in keys:
         return None
     name = case["scene"]+".usda"
@@ -126,12 +116,10 @@ def _match(left, right, proof=None):
     (a, b), (s, t), (x, y), (r, q), (u, v), (f, g) = zip(*[_initial(p, job) for p in folders])
     _require(a == b, f"Nominal case mismatch for {job}-{left['seed']}")
     layer = _layer_pair(folders, a, s, t, proof)
-    if PRIMARY == "observed_geometry_v1":
-        _require(r["proposal_method"] == PRIMARY and q["proposal_method"] == BASELINE
-                 and r["safety_rule"] == q["safety_rule"] == "measured_gripper_sweep_v1",
-                 "Measured policies or safety rules mismatch")
-    else:
-        _require("proposal_method" not in r and q["proposal_method"] == BASELINE, "Method labels mismatch")
+    _require(r["proposal_method"] == PRIMARY and q["proposal_method"] == BASELINE
+             and r["safety_rule"] == q["safety_rule"] == benchmark.grasp_safety.RULE
+             and r["perception"] == q["perception"] == benchmark.cloud_execution.PERCEPTION,
+             "Measured policies or safety rules mismatch")
     shared = ("job", "seed", "platform", "engine", "controller", "hz", "fast_control", "retries", "perception")
     _require(all(r[k] == q[k] for k in shared), "Different observation permissions or simulation protocol")
     if not export.batch.top_entry(job):
@@ -292,8 +280,9 @@ def _run(primary, baseline, mappings, texture_proof=None):
         records = export.collect(paths, mappings, digests=digests)
         return export.summarize(records, partial=False)
 
-    first = audited(primary, PRIMARY)
-    with mask_study.audit_context() as active:
+    with benchmark.audit_context("geometry"):
+        first = audited(primary, PRIMARY)
+    with benchmark.audit_context("mask") as active:
         _require(active is export.batch, "Baseline and main checker loaded under different module names")
         second = audited(baseline, BASELINE)
     _require(export.batch.PROTOCOL == first["protocol"], "Verifier did not restore the main protocol")
@@ -322,13 +311,10 @@ def _text(summary):
                       if c["kind"] == "easier_minus_harder")
     relocated = sum(bool(r.get("layer") and r["layer"]["textures"]) for r in rows)
     permissions = ("两组都只用一次腕部深度观测、指定目标掩码和标定生成抓姿，共享夹爪路径检查。"
-                   "两组使用相同的任务脚本、原生 ARC NMPC 和时间限制，不允许重抓。"
-                   if PRIMARY == "observed_geometry_v1" else
-                   "两组都接收腕部深度、指定目标掩码与相机标定，侧抓还知道公开物体类型。"
-                   "共享任务脚本、原生 ARC NMPC、时间限制及补拍权限，不允许失败后重抓。")
+                   "两组使用相同的任务脚本、原生 ARC NMPC 和时间限制，不允许重抓。")
     lines = [
         "# X650 九任务双方法配对复核", "",
-        "主组使用几何搜索，基线使用掩码中点候选。两组分别复核 90 个连续回合，按任务和种子 301 至 310 配对。"
+        "主组使用几何搜索，基线使用掩码中点候选。两组分别复核 90 个连续回合，按相同任务和种子配对。"
         + permissions,
         "",
         f"名义场景与初始配置通过匹配。第一张腕图的深度、掩码和外参逐值相同的有 {exact['identical']} 对，"

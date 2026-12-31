@@ -22,7 +22,7 @@ from .model import ARM_JOINTS, X650Model, _origin
 from .targets import finger_travel
 
 
-# The current V5 command is 140 mm along case["axis"] (StationTrial._extraction_goal).
+# The current benchmark command is 140 mm along case["axis"] (StationTrial._extraction_goal).
 # Its 100 mm scoring gate concerns measured object travel, not a TCP command.
 EXTRACTION = .140
 JOBS = ("lamp", "K2", "K3", "A2", "A3")
@@ -130,7 +130,7 @@ def lamp(model):
 
 
 def _kitchen_geometry(case, opening):
-    """Build actual V5 fixtures in memory and read the can's USD bounds."""
+    """Build actual benchmark fixtures in memory and read the can's USD bounds."""
     try:
         from pxr import Usd, UsdGeom, UsdPhysics
     except ImportError as exc:
@@ -168,7 +168,7 @@ def _screen(model, frames, bases, fixtures):
 
 
 def shelf(model, case, *, raise_mm=0., back_mm=0.):
-    """Check the final approach, vertical extraction and V5 aisle waypoint."""
+    """Check the final approach, vertical extraction and benchmark aisle waypoint."""
     opening = missions.MIN_OPEN if case["job"] == "K3" else 0.
     fixtures, height = _kitchen_geometry(case, opening)
     center = np.array(case["layout"]["cabinet_can"][:3])
