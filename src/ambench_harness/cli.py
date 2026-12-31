@@ -19,7 +19,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from . import airvla, airvla_worker, baselines
-from .tools.backends import BACKENDS
+from .tools.backends import BACKENDS, DEFAULT_GEOMETRY_PROFILE, geometry_profile
 from .tools.backends.planar_crop import PLANAR_BACKENDS, crop_mode
 from .experiment import CONTROLLERS, PLATFORMS, PROFILE_CHOICES, ambench_profile
 from .observations import CAMERAS, DEPTH_SOURCES, observation_resources, resolve_observations
@@ -246,8 +246,8 @@ def _load_config(
             if type(options.get("save_crop_artifacts", False)) is not bool:
                 raise ValueError(f"backends.{name}.save_crop_artifacts must be true or false")
         if name == "geometry":
-            if options.setdefault("insertion_ranking", "deepest") != "deepest":
-                raise ValueError("Only insertion_ranking=deepest is supported")
+            options["profile"] = geometry_profile(options)
+            options.setdefault("insertion_ranking", "deepest")
         if name == "grconvnet_v2":
             if options.setdefault("projection_depth", "surface") != "surface":
                 raise ValueError("Only projection_depth=surface is supported")
@@ -540,6 +540,9 @@ def _evaluate(args: argparse.Namespace) -> int:
 
 
 def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *, on_update=None, code_source=None) -> int:
+    if config.get("policy", "harness") == "harness":
+        from .tools import episode_execution
+        config = dict(config, grasp_execution=episode_execution(config))
     is_air_vla = config["benchmark"] == "air-vla"
     official, instruction_file = ({}, None) if is_air_vla else _official_prompts(config)
     output_dir.mkdir(parents=True, exist_ok=False)
@@ -585,6 +588,8 @@ def _run_evaluation(args: argparse.Namespace, config: dict, output_dir: Path, *,
         manifest["grasp_crop_modes"] = {active_grasp: crop_mode(config["backends"].get(active_grasp, {}))}
     if config.get("policy", "harness") == "harness" and active_grasp == "geometry":
         manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
+        manifest["geometry_profile"] = geometry_profile(config["backends"]["geometry"])
+        manifest["historical_geometry"] = manifest["geometry_profile"] != DEFAULT_GEOMETRY_PROFILE
     for filename in ("episodes.jsonl", "tool_events.jsonl"):
         (output_dir / filename).touch()
     episodes = []

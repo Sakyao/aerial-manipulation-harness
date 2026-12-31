@@ -4,12 +4,12 @@ from dataclasses import replace
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-# Magnitudes of the Kinova and Baxter scripts' negative Z force limits.
+# Archived reproduction only. Magnitudes of the Kinova and Baxter scripts' negative Z force limits.
 # Simulated finger normals are a proxy for the tool wrench, not a hardware limit.
 PLANAR_STOP_N = {"ggcnn": 2., "grconvnet_v2": 8.}
 # 100 g free probe, dt = 4 ms and 1/120 s. See scripts/calibrate-grasp-contact.py.
 DOCK_SPEED = .020  # fastest tested speed with both peaks below half the static load
-# The following three limits apply only to the non-planar guard.
+# Shared by every method in current guarded execution.
 TOUCH = .10  # below the smallest measured impact (0.114 N), above the unloaded floor
 OVERLOAD = .981  # one reference load, not a certified hardware limit
 PERSISTENCE = .040  # two 50 Hz controller intervals
@@ -49,7 +49,8 @@ class ContactGuard:
     def for_execution(cls, method, execution):
         if execution.get("approach") != "force_guarded":
             return None
-        if execution.get("closure_check") == "position_or_contact" and method in PLANAR_STOP_N:
+        if (execution.get("historical") is True and execution.get("closure_check") == "position_or_contact"
+                and method in PLANAR_STOP_N):
             return cls(planar_method=method)
         return cls()
 
@@ -69,7 +70,8 @@ class ContactGuard:
 
     def update(self, samples, pose, steps, t, log, closing=False):
         if (samples is None or samples.ndim != 3 or samples.shape[1:] != (4, 3) or not len(samples)
-                or not np.isfinite(samples).all() or not np.isfinite(pose).all()):
+                or np.shape(pose) not in ((7,), (8,)) or not np.isfinite(samples).all()
+                or not np.isfinite(pose).all() or abs(np.linalg.norm(pose[3:7])-1.) > 1.e-4):
             return "invalid_contact_sensor"
         axis = Rotation.from_quat(np.roll(pose[3:7], -1)).as_matrix()[:, 0]
         finger = samples[:, :2]

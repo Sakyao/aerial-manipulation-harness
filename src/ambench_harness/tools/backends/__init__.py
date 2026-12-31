@@ -15,6 +15,21 @@ BACKENDS = {
     "graspmolmo": ("grasp_pose", "m2t2_graspmolmo"),
 }
 GRASP_POSE_BACKENDS = tuple(name for name, (tool, _) in BACKENDS.items() if tool == "grasp_pose")
+# CLI parsing must not import the scientific stack or initialize a simulator.
+DEFAULT_GEOMETRY_PROFILE = "observed"
+GEOMETRY_PROFILES = (DEFAULT_GEOMETRY_PROFILE, "legacy", "rim", "rim-nearest")
+
+
+def geometry_profile(options):
+    """One profile per run. Object- or task-specific overrides are never accepted."""
+    if options.keys() - {"profile", "insertion_ranking"}:
+        raise ValueError("Geometry Search accepts only profile and insertion_ranking")
+    if options.get("insertion_ranking", "deepest") != "deepest":
+        raise ValueError("Only insertion_ranking=deepest is supported")
+    profile = options.get("profile", DEFAULT_GEOMETRY_PROFILE)
+    if profile not in GEOMETRY_PROFILES:
+        raise ValueError("Unknown Geometry Search profile")
+    return profile
 
 
 def register_backends(registry, configured, methods, device, seed):

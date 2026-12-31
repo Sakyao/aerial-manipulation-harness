@@ -56,6 +56,8 @@ def matches_reset(reference, current):
 
 
 class GraspTrial:
+    control_dt = .02
+
     def __init__(self, request):
         self.request = request
         self.case = request["case"]
@@ -149,11 +151,12 @@ class GraspTrial:
 
     def _capture(self, camera, frame):
         from PIL import Image
-        from amg_airvla.robot_io import array
+        from .lab3_observation import to_numpy
 
         data = camera.data
-        ids = array(data.output[SEGMENTATION])[0].squeeze()
-        info = data.info.get(SEGMENTATION) or {}
+        ids = to_numpy(data.output[SEGMENTATION])[0].squeeze()
+        metadata = data.info[0] if isinstance(data.info, list) else data.info
+        info = metadata.get(SEGMENTATION) or {}
         labels = info.get("idToLabels")
         if labels is None:
             raise RuntimeError(f"Missing renderer instance path mapping: {list(info)}")
@@ -161,6 +164,10 @@ class GraspTrial:
         depth = frame["depth_m"]
         mask &= np.isfinite(depth) & (depth > 0)
         self.diagnostics.update(target_pixels=int(mask.sum()), target_instance_ids=sources)
+        # Only for visibility audits. The planner still receives one object mask.
+        self.diagnostics["target_part_pixels"] = {
+            path: int(np.count_nonzero(mask & (ids == key))) for key, path in sources.items()
+        }
         Image.fromarray(frame["rgb"]).save(self.output / "initial_rgb.png")
         Image.fromarray(mask.astype(np.uint8) * 255).save(self.output / "target_mask.png")
         frame_file = self.output / "observation.npz"
@@ -168,7 +175,7 @@ class GraspTrial:
         self.diagnostics["observation_sha256"] = hashlib.sha256(frame_file.read_bytes()).hexdigest()
         self.outcome = "reference_ready" if mask.sum() >= MIN_DEPTH_PIXELS else "insufficient_target_depth"
 
-    def _plan(self, robot, measured, reference):
+    def _plan(self, robot, measured, reference, *, backend=None):
         frame_file = self.reference / "observation.npz"
         checksum = hashlib.sha256(frame_file.read_bytes()).hexdigest()
         if checksum != reference["diagnostics"]["observation_sha256"]:
@@ -195,7 +202,7 @@ class GraspTrial:
         instruction = ""
         if self.method == "graspmolmo":
             from .airvla import catalogue
-            instruction = (LEMON_VLA_PROMPT if config["benchmark"] == "ambench" else
+            instruction = self.case.get("instruction") or (LEMON_VLA_PROMPT if config["benchmark"] == "ambench" else
                            catalogue(config["air_vla"]["task_file"])[self.case["task"]][2])
         context = ToolContext(Observation(measured, robot["gripper_finger_m"] * 2),
                               {"target": landmark}, {CAMERA: view}, self.adapter.gripper, 1., False,
@@ -204,7 +211,7 @@ class GraspTrial:
                               robot_state=((captured["poses"]["base"], captured["joints"])
                                            if self.method in ("gpd", "gpd_amg") else None))
         try:
-            steps = registry.plan("grasp_pose", self.method, {"target": "target"}, context)
+            steps = registry.plan("grasp_pose", backend or self.method, {"target": "target"}, context)
         except ToolUnavailable as error:
             self.outcome = "no_grasp"
             self.diagnostics["detail"] = str(error)
@@ -244,8 +251,19 @@ class GraspTrial:
         rotation = Rotation.from_rotvec(blend * self.rotation_delta) * self.start_rotation
         return np.r_[position, _quat(rotation), step.goal[-1]]
 
+    def _extraction_goal(self, goal):
+        lift = goal.copy()
+        lift[2] += .14
+        return lift
+
+    def _score_pose(self, t, pose, measured, width):
+        self._score(t, pose[0], measured, width)
+
     def _score(self, t, target, measured, width):
         rise = float(target[2] - self.initial["poses"][self.target][2])
+        self._observe_hold(t, target, measured, width, rise)
+
+    def _observe_hold(self, t, target, measured, width, rise):
         self.max_lift = max(self.max_lift, rise)
         relative = _rotation(measured[3:7]).inv().apply(target - measured[:3])
         held = (rise >= LIFT_M and self.adapter.gripper.closed_width + .002 < width
@@ -258,22 +276,35 @@ class GraspTrial:
             self.hold_started, self.held_offset = t, relative
         self.max_hold = max(self.max_hold, t - self.hold_started)
         if self.max_hold + 1e-9 >= HOLD_S:
-            self.outcome = "grasp_success"
-            self.success = True
+            self._on_hold(t)
+
+    def _on_hold(self, t):
+        self.outcome = "grasp_success"
+        self.success = True
+
+    def _finish_lift(self, t):
+        self.outcome = "lift_not_held"
 
     def _approach_action(self, t, pose, robot, tool_position, tool_rotation, command):
         if self.approach_goals is None:
-            translation = pose(self.target)[0] - self.nominal_target
             waypoints = self.approach["waypoints"]
-            self.approach_goals = deque(
-                np.r_[point[:3] + translation * (i / len(waypoints)), point[3:], 1.]
-                for i, point in enumerate(np.asarray(waypoints), start=1)
-            )
+            # Recorded actions are the same for every reset. Moving an object
+            # must not silently recenter the wrist via a simulator pose query.
+            if self.execution.get("historical"):
+                translation = pose(self.target)[0] - self.nominal_target
+                self.approach_goals = deque(
+                    np.r_[point[:3] + translation * (i / len(waypoints)), point[3:], 1.]
+                    for i, point in enumerate(np.asarray(waypoints), start=1)
+                )
+                self.diagnostics["approach_alignment"] = "historical_simulator_translation"
+            else:
+                self.approach_goals = deque(np.r_[point, 1.] for point in np.asarray(waypoints))
+                self.diagnostics["approach_alignment"] = "recorded_waypoints"
             self.diagnostics["approach_source"] = self.approach["source"]
             self.diagnostics["handoff_goal"] = self.approach_goals[-1].tolist()
 
         goal = self.approach_goals[0]
-        next_action = motion_action(command, goal, .15 * .02, .60 * .02)
+        next_action = motion_action(command, goal, .15 * self.control_dt, .60 * self.control_dt)
         if len(self.approach_goals) > 1:
             if (np.linalg.norm(next_action[:3] - goal[:3]) < .001
                     and orientation_error(next_action[3:7], goal[3:7]) < .01):
@@ -360,8 +391,9 @@ class GraspTrial:
                 else:
                     self.outcome = "reference_ready"
                 return native_command
-            self.adapter = AirVlaPolicy(
-                {"config": self.request["config"], "output_dir": str(self.output)}, "")
+            if not hasattr(self, "adapter"):
+                self.adapter = AirVlaPolicy(
+                    {"config": self.request["config"], "output_dir": str(self.output)}, "")
             self.command = np.r_[native_command[:3], self._shared_quat(native_command[3:7]), native_command[-1]]
             measured = np.r_[tool_position, self._shared_quat(tool_rotation), self.command[-1]]
             reference = json.loads((self.reference / "grasp.json").read_text())
@@ -400,7 +432,7 @@ class GraspTrial:
         if self.vla is not None:
             return self._vla_command(observation, native_command, pose(self.target)[0], measured)
         if self.lifting:
-            self._score(t, pose(self.target)[0], measured, robot["gripper_finger_m"] * 2)
+            self._score_pose(t, pose(self.target), measured, robot["gripper_finger_m"] * 2)
         if self.steps and not self.done:
             step = self.steps[0]
             dock_ready = self._check_dock(step, t, measured)
@@ -429,12 +461,11 @@ class GraspTrial:
                     if not self.lifting:
                         self.completed += 1
                         if not self.steps:
-                            lift = step.goal.copy()
-                            lift[2] += .14
+                            lift = self._extraction_goal(step.goal)
                             self.steps.append(Step(lift, .10, tolerance=.025, hold_seconds=1.))
                             self.lifting = True
                     elif not self.steps:
-                        self.outcome = "lift_not_held"
+                        self._finish_lift(t)
                     if self.steps:
                         self._start_step(t)
             else:

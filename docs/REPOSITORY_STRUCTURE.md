@@ -1,5 +1,15 @@
 # 空中操作 Harness 仓库说明
 
+## X650 统一空中操作
+
+当前九项默认跑[第四版](X650_V4.md)。[专家入口](../scripts/experts/x650)调用 [x650_demo.py](../scripts/x650_demo.py)。[评测模块](../src/ambench_harness/x650/benchmark_v4.py)负责场景选择、运行和复核。[阶段交接](X650_HANDOFF_V4.md)和[决策恢复](X650_RECOVERY_DECISION.md)使用单独的实验入口。多卡并行见[调度说明](X650_PARALLEL.md)。
+
+## FA-Hexa 历史实验
+
+[旧任务和专家参数](WORK_ORDERS.md)使用 `scripts/evaluate-grasps.sh --unified`。配置入口是 [work-orders.json](../configs/work-orders.json)，物理流程与判分集中在 [unified/](../src/ambench_harness/unified)。[阶段与规则重抓](STAGE_EVALUATION.md)和[服务器实测](V5_RESULTS.md)单独记录。[偏离状态恢复评测](RECOVERY_EVALUATION.md)使用独立的 [recovery/](../src/ambench_harness/recovery)，沿用同一物理世界与判分规则。下文说明两套原生基准和共用工具。
+
+## 原生 AM-Bench 和 AIR-VLA
+
 这个仓库用一套 VLM、Skills、Tools 和评测入口运行两套空中操作基准。AM-Bench 提供 12 项操作任务，AIR-VLA 提供 30 条指令。两套基准共用 Isaac Sim 6.1 和 Isaac Lab 3.0，同一个 Python 解释器启动仿真进程。各基准读取自己的场景、任务和判分逻辑。
 
 ## 一次评测怎么走
@@ -61,6 +71,7 @@ scripts/evaluate.sh
 | 位置 | 职责 |
 | --- | --- |
 | `src/ambench_harness/grasp_eval.py` | 生成计划、采集或复用参考帧，默认每轮启动独立进程。单个平面方法可用 [批处理](POLICY_EVALUATION.md#平面抓取批量计时) 复用仿真器和场景 |
+| [gpu_session.py](../src/ambench_harness/gpu_session.py) | V5 可选[常驻进程](GPU_SESSION.md)。同卡串行执行，复用 Kit 和 CUDA 缓存，每轮新建物理世界 |
 | `ambench_grasp.py`、`airvla_grasp.py` | 柠檬准备与摘取判分、桌面初态与抬升判分，复用抓取回合的数据记录和执行接口 |
 | `video.py`、`benchmarks/air_vla/scripts/amg_airvla/recording.py`、`async_video.py` | 两个场景在仿真主线程渲染并读取图像。独立抓取评测将图像副本交给后台线程编码和写入视频 |
 | `scripts/build-parallel-acados.sh` | 构建[独立的多线程求解器](POLICY_EVALUATION.md#quad-panda-求解器并行测试)，默认评测仍使用原有库 |

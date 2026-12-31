@@ -92,6 +92,7 @@ def test_shared_filter_protects_target_and_outside():
     obs = SimpleNamespace(pose=np.r_[0.,0.,0.,1.,0.,0.,0.], jaw_width=hand.open_width)
     ctx = SimpleNamespace(execution={}, observation=obs, gripper=hand, diagnostics={})
     for mode, backend, expected in [("legacy","gpd",[1,1,1,1]),("raw","geometry",[1,1,1,1]),
+                                     ("auto","safety",[1,0,1,1]),("auto","gpd_amg",[1,0,1,1]),
                                      ("robot_geometry","gpd",[1,0,1,1]),
                                      ("robot_geometry","geometry",[1,0,1,1])]:
         ctx.execution["self_filter"] = mode
@@ -231,7 +232,7 @@ def test_predicted_aperture_round_trip(panda):
 @pytest.mark.parametrize("panda", [False, True])
 @pytest.mark.parametrize("method", ["ggcnn", "grconvnet_v2"])
 @pytest.mark.parametrize("contact", [False, True])
-def test_planar_trial_through_lift(panda, method, contact):
+def test_archived_planar_trial_through_lift(panda, method, contact):
     """Drive the production control ticks. Never advance the waypoint queue in the test."""
     from scipy.spatial.transform import Rotation
     from ambench_harness.airvla_grasp import GraspTrial
@@ -240,7 +241,7 @@ def test_planar_trial_through_lift(panda, method, contact):
 
     hand = load_hand(panda)
     dt = .02 if panda else 1 / 120
-    execution = dict(closure_check="position_or_contact", approach="force_guarded")
+    execution = dict(closure_check="position_or_contact", approach="force_guarded", historical=True)
     trial = (GraspTrial if panda else LemonTrial)(dict(
         case=dict(target="object"), method=method, output=".", reference=".",
         config=dict(grasp_execution=execution)))

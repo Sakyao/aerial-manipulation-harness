@@ -208,7 +208,8 @@ class HarnessPolicy:
             self.failure = "unsupported_workflow"
         else:
             try:
-                self.stages = bind_skill(call["tool"], {**call["args"], "retreat_after_release": self.retreat_after_release})
+                self.stages = bind_skill(call["tool"], call["args"],
+                                         retreat_after_release=self.retreat_after_release)
             except (KeyError, ValueError):
                 self.failure = "invalid_skill_call"
             else:

@@ -1,0 +1,6 @@
+{
+  "mission": "work_order",
+  "jobs": ["K1", "K2", "K3", "A1", "A2", "A3", "I1", "I2", "I3"],
+  "l1_modes": ["native"],
+  "seeds": [101]
+}

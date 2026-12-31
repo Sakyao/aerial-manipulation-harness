@@ -29,11 +29,22 @@ def without_current_gripper(scene, target_mask, view, observation, gripper, *, c
 
 
 def scene_keep(scene, target, view, context, backend):
-    mode = getattr(context, "execution", {}).get("self_filter", "legacy")
-    apply = mode == "robot_geometry" or (mode == "legacy" and backend == "geometry")
+    target = np.asarray(target, dtype=bool)
+    if target.shape != (len(scene),):
+        raise ToolUnavailable("invalid_scene_target_mask")
+    execution = getattr(context, "execution", {})
+    requested = mode = execution.get("self_filter", "auto")
+    if mode == "auto":
+        calibrated = isinstance(context.gripper, CalibratedGripper) and len(context.gripper.hulls) == 3
+        mode = "robot_geometry" if calibrated else "raw"
+    elif mode == "legacy":
+        if execution.get("historical") is not True or backend != "geometry":
+            mode = "raw"
+    elif mode not in ("robot_geometry", "raw"):
+        raise ToolUnavailable("invalid_self_filter_mode")
     keep = np.ones(len(scene), dtype=bool)
-    if apply:
-        if mode == "robot_geometry" and not getattr(context.gripper, "hulls", ()):
+    if mode != "raw":
+        if mode == "robot_geometry" and len(getattr(context.gripper, "hulls", ())) != 3:
             raise ToolUnavailable("missing_self_filter_geometry")
         if not isinstance(context.gripper, CalibratedGripper):
             raise ToolUnavailable("self_filter_requires_calibrated_gripper")
@@ -43,8 +54,9 @@ def scene_keep(scene, target, view, context, backend):
                 if reading.view is view and getattr(reading, "captured_robot", None) is not None:
                     state = reading.captured_robot
                     break
-        keep = without_current_gripper(scene, np.asarray(target, dtype=bool), view, state, context.gripper,
+        keep = without_current_gripper(scene, target, view, state, context.gripper,
                                        conservative=mode == "robot_geometry")
     context.diagnostics.update(self_gripper_points_removed=int((~keep).sum()),
-                               self_filter_mode=mode, self_filter_target_points=int(target.sum()))
+                               self_filter_requested=requested, self_filter_mode=mode,
+                               self_filter_target_points=int(target.sum()))
     return keep

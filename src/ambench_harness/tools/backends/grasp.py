@@ -71,7 +71,11 @@ def plan_ranked_grasps(raw, view, context, camera, backend, elapsed, *,
                 rejected["nonfinite_width"] += 1
                 continue
             limits = (context.gripper.closed_width, context.gripper.open_width)
-            if backend == "gpd" and isinstance(context.diagnostics.get("gpd_hand_geometry"), dict):
+            # Candidate widths are physical gaps. Motor travel is a different
+            # quantity and is retained only for the archived detector protocol.
+            if (isinstance(context.gripper, CalibratedGripper)
+                    and (not getattr(context, "execution", {}).get("historical")
+                         or (backend == "gpd" and isinstance(context.diagnostics.get("gpd_hand_geometry"), dict)))):
                 limits = (context.gripper.aperture(-1.), context.gripper.aperture(1.))
             if not limits[0] <= width <= limits[1]:
                 rejected["width_outside_gripper_limits"] += 1
@@ -168,6 +172,7 @@ def grasp_steps(tip, frame, view, context, *, jaw=1., preshape_joint_sum=None):
 
 
 def register_grasp_backend(registry, name, description, plan):
+    # ToolRegistry applies the common safety checks to both built-ins and plugins.
     registry.register("grasp_pose", name, description, plan,
                       available=lambda args, ctx: not ctx.holding and has_target(args, ctx)
                       and args["target"] in ctx.target_observations)

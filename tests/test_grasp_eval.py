@@ -35,7 +35,8 @@ class GraspEvalTest(unittest.TestCase):
         self.assertNotIn("contact_stop_n", plan())
         guarded = ["--approach", "force_guarded", "--closure-check", "position_or_contact"]
         self.assertNotIn("contact_stop_n", plan(*guarded, "--references-only"))
-        self.assertEqual(plan(*guarded)["contact_stop_n"], {"ggcnn": 2., "grconvnet_v2": 8.})
+        from ambench_harness.tools.contact_guard import TOUCH
+        self.assertEqual(plan(*guarded)["contact_stop_n"], {"ggcnn": TOUCH, "grconvnet_v2": TOUCH})
 
     def test_parallel_solver_metadata_is_opt_in(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, ACADOS_SOURCE_DIR=tmp):
@@ -272,14 +273,16 @@ class GraspEvalTest(unittest.TestCase):
         task = trial.start_task({}, {"objects": {"/World/can": [0., 0., .1]}})
         self.assertEqual(task["spawn_base_position_m"], [-1., 0., .8])
         self.assertNotIn("spawn_tool_position_m", task)
-        pose = lambda path: (np.array([.01, 0., .1]), np.array([1., 0., 0., 0.]))
-        goal = np.array([.11, 0., .3, 1., 0., 0., 0., 1.])
+        pose = Mock(side_effect=AssertionError("recorded approach must not query target truth"))
+        goal = np.array([.1, 0., .3, 1., 0., 0., 0., 1.])
         robot = {"gripper_finger_m": .04}
         for t in (0., .1):
             np.testing.assert_allclose(trial._approach_action(t, pose, robot, goal[:3], goal[3:7], goal), goal)
             self.assertFalse(trial.needs_observation(t))
         trial._approach_action(.2, pose, robot, goal[:3], goal[3:7], goal)
         self.assertTrue(trial.needs_observation(.22))
+        pose.assert_not_called()
+        self.assertEqual(trial.diagnostics["approach_alignment"], "recorded_waypoints")
         self.assertIsNone(trial.initial)
 
     def test_zero_shot_scores_the_first_close_and_stops_on_reopen(self):

@@ -1,0 +1,15 @@
+# Surface textures
+
+These unmodified 1K JPG maps are [CC0 assets from Poly Haven](https://polyhaven.com/license). Each file keeps the source name. The USD materials use the OpenGL normal convention.
+
+- [asphalt_02](https://polyhaven.com/a/asphalt_02) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_diff_1k.jpg)
+- [brown_planks_03](https://polyhaven.com/a/brown_planks_03) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_planks_03/brown_planks_03_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_planks_03/brown_planks_03_nor_gl_1k.jpg), [Rough](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_planks_03/brown_planks_03_rough_1k.jpg)
+- [brown_mud_leaves_01](https://polyhaven.com/a/brown_mud_leaves_01) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_leaves_01/brown_mud_leaves_01_diff_1k.jpg)
+- [fabric_pattern_05](https://polyhaven.com/a/fabric_pattern_05) · [col_03](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_col_03_1k.jpg)
+- [fabric_pattern_07](https://polyhaven.com/a/fabric_pattern_07) · [col_2](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_07/fabric_pattern_07_col_2_1k.jpg)
+- [concrete_wall_004](https://polyhaven.com/a/concrete_wall_004) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_wall_004/concrete_wall_004_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_wall_004/concrete_wall_004_nor_gl_1k.jpg), [Rough](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_wall_004/concrete_wall_004_rough_1k.jpg)
+- [red_brick_03](https://polyhaven.com/a/red_brick_03) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_nor_gl_1k.jpg)
+- [corrugated_iron](https://polyhaven.com/a/corrugated_iron) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/corrugated_iron/corrugated_iron_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/corrugated_iron/corrugated_iron_nor_gl_1k.jpg), [Rough](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/corrugated_iron/corrugated_iron_rough_1k.jpg)
+- [cardboard_box_01](https://polyhaven.com/a/cardboard_box_01) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/cardboard_box_01/cardboard_box_01_diff_1k.jpg)
+- [concrete_floor_02](https://polyhaven.com/a/concrete_floor_02) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_02/concrete_floor_02_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_02/concrete_floor_02_nor_gl_1k.jpg)
+- [plastered_wall_02](https://polyhaven.com/a/plastered_wall_02) · [Diffuse](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall_02/plastered_wall_02_diff_1k.jpg), [nor_gl](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall_02/plastered_wall_02_nor_gl_1k.jpg)

@@ -1,0 +1,205 @@
+"""Schedule independent X650 flights across explicitly selected GPUs on Linux."""
+import argparse
+from collections import Counter
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+from ambench_harness.x650 import benchmark_framing, benchmark_high, benchmark_observed, benchmark_robust
+from ambench_harness.x650 import benchmark_insert_probe
+from ambench_harness.x650 import benchmark_v4, benchmark_v5 as version
+from scripts import x650_benchmark as batch
+
+EDITIONS = {"v4": benchmark_v4, "v5": version, "high": benchmark_high,
+            "robust": benchmark_robust, "framing": benchmark_framing, "observed": benchmark_observed,
+            "insert_probe": benchmark_insert_probe}
+
+
+def resources(root):
+    mem = Path("/proc/meminfo").read_text()
+    ram = int(mem.split("MemAvailable:")[1].split()[0])/1048576
+    pressure = float(Path("/proc/pressure/memory").read_text().split("full avg10=")[1].split()[0])
+    free = shutil.disk_usage(root).free / 2**30
+    output = subprocess.check_output(["nvidia-smi", "--query-gpu=index,uuid,memory.free",
+                                      "--format=csv,noheader,nounits"], text=True, timeout=12)
+    cards = {int(i):(uuid.strip(), int(m)) for i,uuid,m in (s.split(",") for s in output.splitlines())}
+    return ram, pressure, free, cards
+
+
+def choose(args, stats, active, now):
+    """Avoid admitting a burst of workers before their CUDA contexts become visible."""
+    ram, pressure, free, cards = stats
+    busy = Counter(gpu for gpu,start in active)
+    pending = Counter(gpu for gpu,start in active if now-start < 25)
+    if (free < args.min_disk_gib or ram < 18+6*sum(pending.values())
+            or (pressure > 30 and ram < 42) or (pressure > 12 and ram < 60 and len(active) >= 6)):
+        return None
+    usable = []
+    for gpu in args.gpu:
+        uuid, memory = cards[gpu]
+        safe = memory-3400*pending[gpu]
+        if safe >= 7200 and busy[gpu] < args.per_gpu:
+            usable.append((safe-1600*busy[gpu], gpu, uuid))
+    return max(usable)[1:] if usable else None
+
+
+def command(args, cell, kit):
+    runner = EDITIONS[getattr(args, "edition", "v5")]
+    method, job, seed = cell
+    return [sys.executable, "-uB", "-m", runner.MODULE, method, "run", "--jobs", job,
+            "--seed", str(seed), "--video-all", "--kit-root", str(kit), "--arc-solver",
+            str(args.arc_solver), "--output", str(folder(args.output, cell))]
+
+
+def folder(root, cell):
+    method, job, seed = cell
+    return root/method/f"{job}-{seed}"
+
+
+def result(root, cell, edition="v5"):
+    method, job, seed = cell
+    path = folder(root, cell)
+    audit = json.loads((path/"audit.json").read_text())
+    row, = audit["jobs"][job]
+    exit_record = json.loads((path/"logs"/f"{job}-{seed}.exit.json").read_text())
+    if (audit["protocol"]["version"] != EDITIONS[edition].VERSIONS[method] or audit["inputs"] != [str(path)]
+            or audit["planned"] != 1 or audit["checked"] != 1 or not audit["verified"]
+            or not row["verified"] or row["seed"] != seed or row["job"] != job
+            or type(row["success"]) is not bool or exit_record["returncode"] != 0):
+        raise ValueError(f"Unverified trial {path}")
+    return dict(method=method, job=job, seed=seed, success=row["success"], outcome=row["outcome"])
+
+
+def available(kits, live):
+    for kit in kits:
+        if kit in live:
+            continue
+        with (kit/".x650-benchmark.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            return kit
+
+
+def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited=None):
+    launch_command = command if launch_command is None else launch_command
+    inspect_result = result if inspect_result is None else inspect_result
+    root = args.output
+    queue, live, rows, issues = [], {}, [], []
+    for cell in cells:
+        if folder(root, cell).exists() or (inherited is not None and inherited(cell)):
+            rows.append(inspect_result(root, cell, getattr(args, "edition", "v5")))
+        else:
+            queue.append(cell)
+    last = status = 0.
+    while True:
+        for kit, (child, cell, gpu, start) in list(live.items()):
+            if child.poll() is None:
+                continue
+            del live[kit]
+            try:
+                if child.returncode:
+                    raise ValueError(f"worker exited {child.returncode}")
+                rows.append(inspect_result(root, cell, getattr(args, "edition", "v5")))
+                print(time.strftime("%F %T"), "END", *cell, rows[-1]["outcome"], flush=True)
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                issues.append(dict(cell=cell, reason=str(exc)))
+                print("Check", cell, exc, flush=True)
+        batch._save(root/"progress.json", dict(planned=len(cells), checked=len(rows), rows=rows,
+                    issues=issues, running=[dict(cell=c, gpu=g, pid=p.pid) for p,c,g,t in live.values()]))
+        if not queue or len(issues) >= 3:
+            if not live:
+                return int(bool(issues))
+            time.sleep(4)
+            continue
+        now = time.monotonic()
+        if now-last < 9 or len(live) >= min(len(args.kit_roots), args.per_gpu*len(args.gpu)):
+            time.sleep(2)
+            continue
+        try:
+            stats = resources(root)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Resource monitor", exc, flush=True)
+            time.sleep(15)
+            continue
+        slot = choose(args, stats, [(g,t) for p,c,g,t in live.values()], now)
+        kit = available(args.kit_roots, live)
+        if now-status >= 60:
+            print(time.strftime("%F %T"), "verified", len(rows), "active", len(live), "waiting", len(queue),
+                  "RAM GiB, pressure, disk GiB", *(round(x,1) for x in stats[:3]), flush=True)
+            status = now
+        if not slot or not kit:
+            time.sleep(5)
+            continue
+        gpu, uuid = slot
+        cell = queue.pop(0)
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=uuid, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+        with folder(root, cell).with_suffix(".log").open("x") as log:
+            child = subprocess.Popen(launch_command(args, cell, kit), stdin=subprocess.DEVNULL, stdout=log,
+                                     stderr=subprocess.STDOUT, env=env)
+        last = time.monotonic()
+        live[kit] = child,cell,gpu,last
+        print(time.strftime("%F %T"), "START", *cell, "GPU", gpu, "pid", child.pid, flush=True)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--edition", choices=EDITIONS, default="v5")
+    cli.add_argument("--gpu", type=int, nargs="+", required=True)
+    cli.add_argument("--per-gpu", type=int, default=2)
+    cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)
+    cli.add_argument("--min-disk-gib", type=float, default=6.)
+    cli.add_argument("--arc-solver", type=Path, required=True)
+    cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--jobs", choices=batch.JOBS, nargs="+", default=batch.JOBS)
+    cli.add_argument("--seed", nargs="+", type=int, required=True)
+    cli.add_argument("--methods", choices=benchmark_high.VERSIONS, nargs="+", default=["geometry"])
+    cli.add_argument("--resume", action="store_true")
+    cli.add_argument("--dry-run", action="store_true")
+    args = cli.parse_args(argv)
+    batch._validate(args.jobs, args.seed)
+    if any(m not in EDITIONS[args.edition].VERSIONS for m in args.methods):
+        cli.error("Method unavailable in this edition")
+    if args.edition == "framing" and not set(args.jobs) <= set(benchmark_framing.JOBS):
+        cli.error("Use only overhead orders for the separate framing diagnostic")
+    if args.edition == "insert_probe" and not set(args.jobs) <= set(benchmark_insert_probe.JOBS):
+        cli.error("Use only insertion orders for the separate diagnostic")
+    if "expert" in args.methods and (args.methods != ["expert"] or not set(args.jobs) <= set(benchmark_high.LAMPS)):
+        cli.error("Run high fixture diagnostics separately")
+    args.output = root = args.output.resolve()
+    args.arc_solver = args.arc_solver.resolve()
+    args.kit_roots = [p.resolve() for p in args.kit_roots]
+    if (any(len(x) != len(set(x)) for x in (args.kit_roots, args.gpu, args.methods))
+            or min(args.gpu) < 0 or args.per_gpu < 1 or not 0 < args.min_disk_gib < float("inf")
+            or any(k.is_relative_to(root) or root.is_relative_to(k) for k in args.kit_roots)):
+        cli.error("Use distinct GPUs, methods and dedicated Kit paths separate from output")
+    # Long tasks start early so short tasks can fill the last available slots.
+    jobs = sorted(args.jobs, key=lambda j:j[-1], reverse=True)
+    cells = [(m,j,s) for m in args.methods for s in args.seed for j in jobs]
+    plan = dict(versions=EDITIONS[args.edition].VERSIONS, solver=str(args.arc_solver), cells=[list(c) for c in cells])
+    if args.dry_run:
+        print(json.dumps(plan))
+        return 0
+    if not args.arc_solver.is_dir() or not set(args.gpu) <= resources(root.parent)[3].keys():
+        cli.error("Missing solver directory or GPU")
+    root.mkdir(exist_ok=args.resume)
+    with (root/".parallel.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.resume:
+            if json.loads((root/"plan.json").read_text()) != plan:
+                cli.error("Resume requires the original plan")
+        else:
+            batch._save(root/"plan.json", plan)
+        for path in [*args.kit_roots, *(root/m for m in args.methods)]:
+            path.mkdir(exist_ok=True, parents=True)
+        return schedule(args, cells)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

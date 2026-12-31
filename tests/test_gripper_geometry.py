@@ -5,10 +5,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from ambench_harness.grasp_eval import ROOT, main
 from ambench_harness.tools.backends import geometry_search
 from ambench_harness.tools.backends.geometry_search import SEARCH_STEP_M, search_insertion
+from ambench_harness.tools.backends.grasp_geometry import geometry_candidates
 from ambench_harness.tools.self_filter import without_current_gripper
 from ambench_harness.tools.backends.grasp import cloud_from_view, plan_ranked_grasps
 from ambench_harness.tools.contracts import Observation, ToolUnavailable
@@ -38,6 +40,88 @@ def scene():
     view = SimpleNamespace(depth=depth, intrinsic=np.array([[200., 0., 50.], [0., 200., 50.], [0., 0., 1.]]),
                            origin=np.zeros(3), optical_to_local=np.eye(3))
     return view, mask
+
+
+def ring():
+    view, _ = scene()
+    y, x = np.indices(view.depth.shape) - 50
+    outer = (abs(x) <= 23) & (abs(y) <= 17)
+    opening = (abs(x) <= 10) & (abs(y) <= 10)
+    mask = outer & ~opening
+    view.depth[:] = .342
+    view.depth[mask] = .300
+    view.depth[mask & (abs(x) <= 11) & (abs(y) <= 11)] = .340
+    return view, mask
+
+
+def test_rim_uses_measured_face_instead_of_hole_wall_without_filling_depth():
+    view, mask = ring()
+    original = view.depth.copy()
+    valid = np.isfinite(view.depth)
+    old, = geometry_candidates(view, mask, valid)
+    diagnostics = {}
+    new, = geometry_candidates(view, mask, valid, mask=mask, diagnostics=diagnostics)
+    assert diagnostics["geometry_anchor"] == "planar_rim"
+    assert old[2] == pytest.approx(.34)
+    np.testing.assert_allclose(new[:3], [0., 0., .30], atol=1e-7)
+    axes = new[3:12].reshape(3, 3)
+    np.testing.assert_allclose(axes.T @ axes, np.eye(3), atol=1e-7)
+    assert np.linalg.det(axes) == pytest.approx(1.)
+    assert abs(axes[1, 1]) == pytest.approx(1.)
+    assert not mask[50, 50]
+    np.testing.assert_array_equal(view.depth, original)
+
+
+def test_rim_attitude_is_relative_to_camera_and_bounded_by_pad_motion():
+    view, _ = ring()
+    view.optical_to_local = Rotation.from_euler("y", .48).as_matrix()
+    pose = Rotation.from_matrix(view.optical_to_local @ FRAME)
+    context = SimpleNamespace(gripper=gripper(), observation=SimpleNamespace(
+        pose=np.r_[np.zeros(3), np.roll(pose.as_quat(), 1)]))
+    for angle, eligible in ((0., False), (.06, True), (.16, False)):
+        aligned = FRAME @ Rotation.from_euler("x", angle).as_matrix()
+        choices = [(angle, False, aligned)]
+        rolls = geometry_search.rim_orientations(choices, view, context)
+        assert len(rolls) == 1 + int(eligible)
+        assert rolls[-1] is choices[0]
+        if eligible:
+            np.testing.assert_allclose(rolls[0][2], FRAME, atol=1e-10)
+            assert rolls[0][0] == 0.
+
+
+@pytest.mark.parametrize("mode", ["missing", "open", "occlusion", "invalid", "surface", "sparse"])
+def test_rim_requires_a_real_enclosed_opening_and_observed_plane(mode):
+    view, mask = ring()
+    if mode == "missing":
+        view.depth[~mask] = np.nan
+        mask[40:61, 40:61] = True
+    elif mode == "open":
+        mask[:51, 50] = False
+    elif mode == "occlusion":
+        view.depth[40:61, 40:61] = .24
+    elif mode == "surface":
+        view.depth[40:61, 40:61] = .30
+    elif mode == "sparse":
+        view.depth[mask] = np.nan
+        view.depth[50, [28, 29, 71, 72]] = .30
+    else:
+        view.depth[40:61, 40:61] = np.inf
+    valid = np.isfinite(view.depth)
+    legacy, = geometry_candidates(view, mask & valid, valid)
+    diagnostics = {}
+    proposal, = geometry_candidates(view, mask & valid, valid, mask=mask, diagnostics=diagnostics)
+    assert diagnostics["geometry_anchor"] == "target_pixel"
+    np.testing.assert_array_equal(proposal, legacy)
+
+
+def test_v5_geometry_versions_are_explicit_and_experts_stay_frozen(capsys):
+    for extra, profile in (([], "observed"), (["--geometry-profile", "legacy"], "legacy"),
+                           (["--geometry-profile", "rim"], "rim"), (["--expert", "A3"], "legacy")):
+        assert main(["--unified", "--dry-run", *extra]) == 0
+        assert json.loads(capsys.readouterr().out)["geometry_profile"] == profile
+    for extra in ([], ["--unified", "--expert", "K1"], ["--unified", "--methods", "ggcnn"]):
+        with pytest.raises(SystemExit):
+            main([*extra, "--dry-run", "--geometry-profile", "rim"])
 
 
 def test_width_maps_to_measurable_preshape_before_close():
@@ -145,13 +229,15 @@ def test_geometry_ranking_is_saved_in_paired_manifest(capsys):
 
 
 def test_geometry_backend_uses_target_mask_and_shared_grasp_motion():
+    from dataclasses import replace
     from ambench_harness.tools import ToolContext, make_episode_registry
     from ambench_harness.tools.contracts import TargetObservation
     view, mask = scene()
     context = ToolContext(
         views={}, jaw=1., holding=False,
         observation=Observation(np.array([0., 0., .235, 1., 0., 0., 0., 1.]), .08),
-        gripper=gripper(), diagnostics={}, landmarks={"object": SimpleNamespace(camera="wrist")},
+        gripper=replace(gripper(), wrist=np.array([[-.12, -.01, -.01], [-.08, .01, .01]])),
+        diagnostics={}, landmarks={"object": SimpleNamespace(camera="wrist")},
         target_observations={"object": TargetObservation(view, mask)},
     )
     registry = make_episode_registry({"methods": {"grasp_pose": "geometry"}, "device": "cpu"}, None, 0)
@@ -160,3 +246,106 @@ def test_geometry_backend_uses_target_mask_and_shared_grasp_motion():
     assert context.diagnostics["geometry_search"]["insertion_ranking"] == "deepest"
     assert steps[-2].goal[-1] == 1.
     assert steps[-1].goal[-1] == -1.
+
+
+def observed_fixture(name="fixture"):
+    from dataclasses import replace
+    from ambench_harness.tools import ToolContext
+    from ambench_harness.tools.contracts import TargetObservation
+    view, mask = scene()
+    hand = replace(gripper(), wrist=np.array([[-.12, -.01, -.01], [-.08, .01, .01]]))
+    return ToolContext(
+        views={}, jaw=1., holding=False,
+        observation=Observation(np.array([0., 0., .235, 1., 0., 0., 0., 1.]), .08),
+        gripper=hand, diagnostics={"geometry_anchor": name}, instruction=name,
+        landmarks={name: SimpleNamespace(camera="wrist")},
+        target_observations={name: TargetObservation(view, mask, name)})
+
+
+def test_observed_selection_ignores_labels_and_preexisting_diagnostics():
+    from ambench_harness.tools import make_episode_registry
+    from ambench_harness.unified import execution
+    rows = []
+    for label in ("planar_rim", "unknown", "K3", "I3", "lemon"):
+        context = observed_fixture(label)
+        registry = make_episode_registry(dict(methods={"grasp_pose": "geometry"}, device="cpu",
+                                              grasp_execution=execution("geometry")), None, 0)
+        steps = registry.plan("grasp_pose", "geometry", {"target": label}, context)
+        rows.append(np.array([s.goal for s in steps]))
+        assert context.diagnostics["geometry_profile"] == "observed"
+        assert context.diagnostics["candidate_count"] >= 2
+        assert context.diagnostics["geometry_search"]["checked_wrist"]
+        assert context.diagnostics["grasp_safety"]["state"] == "observed_clear"
+    for row in rows[1:]:
+        np.testing.assert_array_equal(row, rows[0])
+
+
+@pytest.mark.parametrize("name", ["geometry", "new_detector"])
+@pytest.mark.parametrize("mode,reason", [
+    ("wrist", "open_gripper_collision"), ("closing", "non_target_in_closing_sweep"),
+    ("unknown", "unobserved_insertion_volume"), ("no_wrist", "missing_wrist_geometry"),
+])
+def test_same_postcheck_for_all_registered_grasp_candidates(name, mode, reason):
+    from dataclasses import replace
+    from ambench_harness.tools.backends.grasp import grasp_steps, register_grasp_backend
+    from ambench_harness.tools.registry import ToolRegistry
+
+    context = observed_fixture()
+    view = context.target_observations["fixture"].view
+    if mode == "wrist":
+        # Outside the fingers, palm and both closing lanes. The wrist extends
+        # to the side and collides with a measured protrusion.
+        hand = replace(context.gripper, wrist=np.array([[-.12, .01, -.01], [-.08, .025, .01]]))
+        context = replace(context, gripper=hand)
+        view.depth[50, 66] = .225
+    if mode == "closing":
+        view.depth[50, 68] = .305
+    if mode == "unknown":
+        view.depth[:, :38] = np.nan
+    if mode == "no_wrist":
+        context = replace(context, gripper=gripper())
+
+    def fixed(args, ctx):
+        return grasp_steps(SURFACE + [0., 0., .025], FRAME, ctx.target_observations["object"].view, ctx)
+
+    registry = ToolRegistry()
+    register_grasp_backend(registry, name, "fixed test pose", fixed)
+    with pytest.raises(ToolUnavailable, match=reason):
+        registry.plan("grasp_pose", name, {"target": "fixture"}, context)
+
+
+def test_geometry_profile_rejects_hidden_parameters_and_mixed_modes():
+    from ambench_harness.tools import make_episode_registry
+    base = dict(methods={"grasp_pose": "geometry"}, device="cpu")
+    with pytest.raises(ValueError, match="accepts only"):
+        make_episode_registry(dict(base, backends={"geometry": {"radius": .02}}), None, 0)
+    with pytest.raises(ValueError, match="current execution"):
+        make_episode_registry(dict(base, grasp_execution={"historical": True}), None, 0)
+    registry = make_episode_registry(dict(base, backends={"geometry": {"profile": "rim-nearest"}}), None, 0)
+    assert registry.execution["historical"] and registry.execution["self_filter"] == "legacy"
+
+
+@pytest.mark.parametrize("method", ["gpd", "new_detector"])
+def test_width_uses_measured_gap_not_joint_travel(method):
+    from dataclasses import replace
+    context = observed_fixture()
+    # The motor can travel 100 mm, yet the open fingertip gap is only 80 mm.
+    context = replace(context, gripper=replace(context.gripper, open_width=.10))
+    view = context.target_observations["fixture"].view
+    with pytest.raises(ToolUnavailable, match="no_compatible"):
+        plan_ranked_grasps([np.r_[SURFACE, FRAME.flatten(), 1., .09]], view,
+                           context, "wrist", method, .0)
+    assert context.diagnostics["gripper_width_limits_m"] == pytest.approx([.002, .08])
+
+
+def test_recorded_approach_cannot_reuse_hidden_position_alignment(tmp_path, capsys):
+    argv = ["--config", str(ROOT / "configs/air-vla.json"), "--dry-run",
+            "--cases", str(ROOT / "configs/grasp-meat-can-scene-approach.json"),
+            "--methods", "geometry", "--case-limit", "1"]
+    assert main(argv) == 0
+    manifest = json.loads(capsys.readouterr().out)
+    assert manifest.pop("approach_alignment") == "recorded_waypoints"
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(SystemExit):
+        main([*argv, "--references-from", str(tmp_path)])
+    assert "Recorded approach alignment differs" in capsys.readouterr().err

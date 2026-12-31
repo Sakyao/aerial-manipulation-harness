@@ -44,10 +44,9 @@ def select_roll(frame, view, context, target_mask, tip, jaw, allow_flip):
     target = target_mask[rows, cols].astype(bool)
     if not target.any():
         raise ToolUnavailable("roll_check_missing_depth")
-    if getattr(context, "execution", {}).get("self_filter") == "robot_geometry":
-        from ..self_filter import scene_keep
-        keep = scene_keep(scene, target, view, context, "roll_check")
-        scene, target = scene[keep], target[keep]
+    from ..self_filter import scene_keep
+    keep = scene_keep(scene, target, view, context, "roll_check")
+    scene, target = scene[keep], target[keep]
     checks = context.diagnostics["roll_checks"] = []
     hand = context.gripper
     best = None

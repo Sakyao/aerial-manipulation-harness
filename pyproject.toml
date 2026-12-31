@@ -11,6 +11,7 @@ dependencies = ["PyYAML>=6"]
 
 [project.optional-dependencies]
 video = ["imageio-ffmpeg>=0.4.9"]
+x650 = ["numpy>=1.24", "scipy>=1.10", "mujoco>=3.2"]
 
 [project.scripts]
 ambench-harness = "ambench_harness.cli:main"
@@ -20,3 +21,5 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ambench_harness.skills" = ["*/SKILL.md", "*/workflow.yaml"]
+"ambench_harness.unified" = ["textures/*.jpg", "textures/SOURCES.md"]
+"ambench_harness.x650" = ["arc_native.c", "wall_keyframes.json"]

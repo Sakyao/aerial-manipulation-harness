@@ -108,10 +108,13 @@ def register(registry, name, options, device, seed):
         if name == "gpd_amg":
             # select_live checks the path starting at the observed hand. The
             # detector still saw every point, including both visible fingers.
-            from ...self_filter import without_current_gripper
+            from ...self_filter import scene_keep, without_current_gripper
 
-            captured = getattr(seen, "captured_robot", None) or context.observation
-            keep = without_current_gripper(points, mask, view, captured, context.gripper)
+            if context.execution.get("historical") is True:
+                captured = getattr(seen, "captured_robot", None) or context.observation
+                keep = without_current_gripper(points, mask, view, captured, context.gripper)
+            else:
+                keep = scene_keep(points, mask, view, context, name)
             if not keep[mask].all():
                 raise ValueError("AMG self subtraction removed a target sample")
             removed = int((~keep).sum())

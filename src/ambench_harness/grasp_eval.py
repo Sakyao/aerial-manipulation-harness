@@ -15,22 +15,24 @@ import subprocess
 import sys
 from time import monotonic
 
-from . import airvla
+from . import airvla, unified
 from .airvla_grasp import (
     ALL_VLA_METHODS, DEFAULT_MEAT_CHECKPOINT_ID, FINETUNED, LEMON_VLA_METHODS, LEMON_VLA_PROMPT,
     MEAT_TRAINING_PROMPT, VLA_METHODS, ZERO_SHOT,
 )
 from .adapters.ambench_ee_policy import CONFIG as AMBENCH_OPENPI_CONFIG
 from .adapters.ambench_ee_policy import FINETUNED as LEMON_FINETUNED, ZERO_SHOT as LEMON_ZERO_SHOT
-from .tools.backends import GRASP_POSE_BACKENDS
+from .tools.backends import DEFAULT_GEOMETRY_PROFILE, GEOMETRY_PROFILES, GRASP_POSE_BACKENDS, geometry_profile
 from .tools.backends.planar_crop import CROP_MODES, PLANAR_BACKENDS, crop_mode
+from .unified.experts import EXPERTS, SUPPORT
+from .unified.missions import JOBS
 
 DEFAULT_METHODS = ("geometry", "gpd", "ggcnn")
 METHODS = GRASP_POSE_BACKENDS
 FINETUNED_METHODS = (FINETUNED, LEMON_FINETUNED)
 ZERO_SHOT_METHODS = (ZERO_SHOT, LEMON_ZERO_SHOT)
 ROOT = Path(__file__).resolve().parents[2]
-INCOMPLETE = {"reset_mismatch", "scene_not_settled", "startup_settling_failed", "simulation_stopped",
+INCOMPLETE = {"stage_start_mismatch", "reset_mismatch", "scene_not_settled", "startup_settling_failed", "simulation_stopped",
               "pre_handoff_timeout", "scene_start_mismatch", "invalid_reference_already_detached"}
 
 
@@ -197,6 +199,12 @@ def worker(path):
         from .ambench_grasp import worker as run_lemon
 
         return run_lemon(request)
+    if first["config"]["benchmark"] == unified.NAME:
+        if "recovery" in first:
+            from .recovery.cli import cold_worker
+            return cold_worker(first)
+        from .unified.trial import run_station
+        return run_station(first)
     root = Path(first["config"]["air_vla"]["root"])
     for entry in (root / "scripts", root / "third_party/amg"):
         sys.path.insert(0, str(entry))
@@ -271,7 +279,9 @@ def reuse_reference(source, output, case):
 def prepare_trial(output, reference, case, method, config, args):
     output.mkdir()
     request = output / "request.json"
-    trial_config = {**config, "methods": {"grasp_pose": method} if method in METHODS else {}}
+    trial_config = {**config, "methods": {"grasp_pose": method} if method in (*METHODS, SUPPORT) else {}}
+    if config["benchmark"] == unified.NAME:
+        trial_config["grasp_execution"] = unified.execution(method, historical=config.get("historical", False))
     write_json(request, {"output": str(output), "reference": str(reference), "case": case,
                          "config": trial_config, "method": method, "video": args.video,
                          "duration": args.duration,
@@ -315,11 +325,13 @@ def run_worker(request, timeout, paths=None):
 
 
 def collect_trial(output, case, method, code, error):
-    if (output / "result.json").is_file():
+    if (output / "result.json").is_file() and error not in {"renderer_error", "session_error"}:
         row = native_row(output, case, method, code)
     else:
         row = {"case_id": case["id"], "method": method, "target": case["target"],
                "outcome": error or f"worker_exit_{code}", "success": False, "infrastructure_error": True}
+    if method == "quintic":
+        row["motion_policy"] = read_json(output / "request.json")["config"]["stage_eval"].get("motion", {})
     row["result_dir"] = str(output)
     write_json(output / "grasp.json", row)
     print(f'{case["id"]} {method}: {row["outcome"]}', flush=True)
@@ -328,7 +340,23 @@ def collect_trial(output, case, method, code, error):
 
 def run_trial(output, reference, case, method, config, args):
     request = prepare_trial(output, reference, case, method, config, args)
-    return collect_trial(output, case, method, *run_worker(request, args.worker_timeout))
+    if args.resident:
+        from .gpu_session import submit
+        try:
+            code, error = submit(request, args.worker_timeout, args.session)
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"V5 session failed: {exc}", file=sys.stderr, flush=True)
+            code, error = None, "session_error"
+    else:
+        code, error = run_worker(request, args.worker_timeout)
+        if config["benchmark"] == unified.NAME:
+            from .gpu_session import check_renderer
+            try:
+                check_renderer(output / "worker.log")
+            except RuntimeError as exc:
+                print(exc, file=sys.stderr, flush=True)
+                error = "renderer_error"
+    return collect_trial(output, case, method, code, error)
 
 
 def run_batches(output, cases, config, args):
@@ -366,6 +394,9 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
     motion_key = "withdrawal_commanded" if lemon else "lift_commanded"
     distance_key = "max_withdrawal_m" if lemon else "max_lift_m"
     motion_label = "撤离" if lemon else "抬升"
+    custom = benchmark == unified.NAME
+    if custom:
+        motion_key, distance_key, motion_label = "extraction_commanded", "max_extraction_m", "取出"
     excluded = {row["case_id"] for row in rows if row["outcome"] in INCOMPLETE
                 or row.get("infrastructure_error")}
     ready = {row["case_id"] for row in references if row["outcome"] == "reference_ready"}
@@ -374,6 +405,18 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
                 for name in methods}
     common = {key for key in eligible if methods and all(any(r["case_id"] == key for r in group)
                                              for group in selected.values())}
+    if custom:
+        from .unified import recovery
+        from .unified.stages import STAGES
+        manifest = read_json(output / "manifest.json") if (output / "manifest.json").is_file() else {}
+        run_type = manifest.get("run_type", "single_attempt")
+        span = manifest.get("stage_eval", {}).get("stages") or next(
+            (r["evaluated_stages"] for r in rows if "evaluated_stages" in r), list(STAGES))
+        stage_names = list(span)
+        if "place" in stage_names:
+            stage_names.insert(stage_names.index("place"), "release")
+        if span[0] in ("grasp", "approach") and any(c["job"] == "K3" for c in cases or []):
+            stage_names.insert(0, "access")
     summary = {}
     for method, results in selected.items():
         paired = [r for r in results if r["case_id"] in common]
@@ -388,6 +431,15 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
             "candidate_generation_median_s": median(times) if times else None,
             "outcomes": dict(Counter(row["outcome"] for row in paired)),
         }
+        if custom:
+            summary[method]["stages"] = {
+                stage: sum(row.get("stages", {}).get(stage) is True for row in paired)
+                for stage in stage_names}
+            summary[method]["entered"] = {
+                stage: sum(row.get("stages", {}).get(stage) is not None for row in paired)
+                for stage in stage_names}
+            if run_type == "live_retry":
+                summary[method]["grasp_scores"] = recovery.totals(paired)
         if method in PLANAR_BACKENDS:
             predictions = [row.get("diagnostics", {}).get("planar_grasp", {}) for row in paired]
             summary[method].update(
@@ -396,8 +448,13 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
                 no_grasp=sum(row["outcome"] == "no_grasp" for row in paired),
             )
     groups = {}
+    dimensions = (("family", "场景类别"), ("zone", "作业区"), ("task", "目标")) if custom else (
+        ("object_position", "罐体位置"), ("robot_start", "机器人起始位置"))
+    if custom:
+        dimensions = (("condition", "任务与配置"), ("level", "设计等级"), ("mode", "配置"),
+                      ("operation", "操作目的"), *dimensions)
     if cases and methods:
-        for dimension in ("object_position", "robot_start"):
+        for dimension, _ in dimensions:
             groups[dimension] = {}
             for case in cases:
                 if dimension in case:
@@ -409,22 +466,81 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
                 for label, ids in groups[dimension].items()
             }
     write_json(output / "results.json", {"references": references, "trials": rows, "groups": groups,
-                                         "paired_case_ids": sorted(common), "methods": summary})
-    counts = f"可见且稳定的参考案例 {len(ready)}/{len(references)}。"
+                                         "paired_case_ids": sorted(common), "methods": summary,
+                                         **({"run_type": run_type} if custom else {})})
+    counts = f"有效参考案例 {len(ready)}/{len(references)}。"
     if lemon and cases:
         counts += f"已检查初态 {len(references)}/{len(cases)}，已返回方法记录 {len(rows)}/{len(cases) * len(methods)}。"
     if methods:
         counts += f"所有方法均有有效运行记录 {len(common)} 例。"
-    title = "AM-Bench LemonHarvesting" if lemon else "AIR-VLA"
-    lines = [f"# {title} 同初态抓取评测", "", counts, "",
-             f"| 方法 | 首抓成功 / 配对案例 | 有候选 | 已下发闭爪 | 已下发{motion_label} | 候选生成中位数 s |",
+    title = "Unified" if custom else ("AM-Bench LemonHarvesting" if lemon else "AIR-VLA")
+    task_name, metric = "同初态抓取", "首抓成功"
+    if custom:
+        task_name = " → ".join(span)
+        metric = "最终交付" if span == list(STAGES) else "所选阶段通过"
+        if run_type == "expert_demo":
+            counts += "指定种子与抓取策略的专家演示，单独记录，不计入方法基线。"
+        if run_type == "live_retry":
+            counts += "允许现场重试，阶段表按首个目标的最后一次尝试统计。首试与重试另表列出。"
+    lines = [f"# {title} {task_name}评测", "", counts, "",
+             f"| 方法 | {metric} / 配对案例 | 有候选 | 已下发闭爪 | 已下发{motion_label} | 候选生成中位数 s |",
              "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for method, row in summary.items():
         latency = row['candidate_generation_median_s']
         latency_text = f'{latency:.3f}' if latency is not None else '—'
         candidate_count = row["with_candidates"] if row["with_candidates"] is not None else "—"
+        if method == "quintic":
+            lines.append(f'| {method} | {row["successes"]}/{row["paired_cases"]} | — | — | — | — |')
+            continue
         lines.append(f'| {method} | {row["successes"]}/{row["paired_cases"]} | '
                      f'{candidate_count} | {row["close_commanded"]} | {row[motion_key]} | {latency_text} |')
+    if custom and run_type == "live_retry":
+        def ratio(count, total):
+            return f"{count}/{total}" if total else "—"
+
+        lines.extend(("", "## 现场重试", "",
+                      "按实际尝试的目标计抓取。额外时间包括返回观察位、重新观察和再次抓取。"
+                      "最后两列按案例计算，成功指通过所选阶段。没有尝试时比率显示为横线。", "",
+                      "| 方法 | 首抓成功 / 首试 | 重抓成功 / 重试 | 从首抓失败恢复 | 额外仿真 s | 无重试成功 | 重试后成功 / 发生重试 |",
+                      "|---|---:|---:|---:|---:|---:|---:|"))
+        for method, row in summary.items():
+            stats = row["grasp_scores"]
+            lines.append(f'| {method} | {ratio(stats["first_grasp_successes"], stats["first_attempts"])} | '
+                         f'{ratio(stats["retry_grasp_successes"], stats["retries"])} | {stats["recovered_grasps"]} | '
+                         f'{stats["extra_s"]:.3f} | {stats["successes_without_retry"]} | '
+                         f'{ratio(stats["successes_with_retry"], stats["cases_with_retry"])} |')
+        lines.extend(("", "| 案例 | 方法 | 目标 | 尝试 | 抓稳 | 抓取结束 s | 本次结果 |",
+                      "|---|---|---|---:|---:|---:|---|"))
+        for row in rows:
+            for attempt in row.get("attempts", []):
+                link = Path(row["result_dir"]).relative_to(output) / attempt["directory"] / "attempt.json"
+                lines.append(f'| {row["case_id"]} | {row["method"]} | {attempt["target"]} | '
+                             f'{attempt["attempt"]} | {"是" if attempt["grasp_success"] else "否"} | '
+                             f'{attempt["grasp_end_s"]:.3f} | [{attempt["outcome"]}]({link}) |')
+    if custom and cases:
+        lines.extend(("", "## 任务终点", "",
+                      "全任务按配置计。"
+                      "K3 先推门再观察。完整交付要求 A3 三果入筐、I3 放置工件并插销。独立阶段只测首果或工件。", "",
+                      "| 任务与配置 | 目标 | 操作 | 接收装置 | 指令 |", "|---|---|---|---|---|"))
+        for c in {c["condition"]: c for c in cases}.values():
+            lines.append(f"| {c['condition']} | {c['task']} | {c['operation']} | {c['receiver']} | {c['instruction']} |")
+    if custom:
+        policies = {k: v for item in rows for k, v in item.get("motion_policy", {}).items()}
+        if policies:
+            lines.extend(("", "自定义阶段方法 " + "、".join(f"{k} = {v}" for k, v in policies)))
+        lines.extend(("", "## 通过数 / 有判分的案例数", "",
+                      "未测试或未满足前置条件显示为横线。制备轨迹不计入方法成绩。", "",
+                      "| 方法 | " + " | ".join(stage_names) + " |",
+                      "|---|" + "---:|" * len(stage_names)))
+        for method, row in summary.items():
+            cells = [f"{row['stages'][k]}/{row['entered'][k]}" if row["entered"][k] else "—"
+                     for k in stage_names]
+            lines.append(f'| {method} | ' + ' | '.join(cells) + ' |')
+        lines.extend(("", "| 案例 | 方法 | 重放耗时 s | 计分时长 s |", "|---|---|---:|---:|"))
+        for row in rows:
+            if "scored_s" in row:
+                lines.append(f"| {row['case_id']} | {row['method']} | "
+                             f"{row['warmup_s']:.3f} | {row['scored_s']:.3f} |")
     if any(method in PLANAR_BACKENDS for method in summary):
         lines.extend(("", "| 平面方法 | 首选属于目标 / 配对案例 | 产生首选 / 配对案例 | 无抓姿 / 配对案例 |",
                       "| --- | ---: | ---: | ---: |"))
@@ -433,7 +549,7 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
             n = row["paired_cases"]
             lines.append(f'| {method} | {row["first_target_owned"]}/{n} | '
                          f'{row["first_candidates"]}/{n} | {row["no_grasp"]}/{n} |')
-    for dimension, title in (("object_position", "罐体位置"), ("robot_start", "机器人起始位置")):
+    for dimension, title in dimensions:
         if not groups.get(dimension):
             continue
         lines.extend(("", f"## 按{title}汇总", "", "| 初态 | " + " | ".join(methods) + " |",
@@ -445,12 +561,19 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
                   "| --- | --- | --- | ---: | ---: | ---: |"))
     for row in [*references, *rows]:
         link = Path(row["result_dir"]).relative_to(output) / "grasp.json"
+
+        def artifact(path):
+            # Isaac Lab writes absolute paths. Keep links usable when a run is copied.
+            file = Path(path)
+            return file.relative_to(output) if file.is_relative_to(output) else link.parent / file
+
         videos = row.get("videos", {})
-        camera_names = {"base_camera": "前视", "ee_camera": "腕视"}
-        video = "".join(f" · [{camera_names.get(name, name)}]({link.parent / path})"
+        camera_names = {"base_camera": "前视", "ee_camera": "腕视",
+                        "overview": "全景", "front": "前视", "wrist": "腕视"}
+        video = "".join(f" · [{camera_names.get(name, name)}]({artifact(path)})"
                         for name, path in videos.items())
         if not video and row.get("video"):
-            video = f' · [视频]({link.parent / row["video"]})'
+            video = f' · [视频]({artifact(row["video"])})'
         duration = row.get("sim_seconds")
         duration_text = f"{duration:.2f}" if duration is not None else "—"
         diagnostics = row.get("diagnostics", {})
@@ -467,18 +590,39 @@ def summarize(output, references, rows, methods, *, cases=None, benchmark="air-v
                      f'[{row["outcome"]}]({link}){rejection}{video} | {duration_text} | '
                      f'{row.get(distance_key, 0):.3f} | {row.get("continuous_hold_s", 0):.2f} |')
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return bool(common)
+    return len(common) == len(cases) if custom and cases else bool(common)
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["session"]:
+        from .gpu_session import main as session
+        return session(argv[1:])
+    if argv[:1] == ["recovery"]:
+        from .recovery.cli import main as recovery
+        return recovery(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--unified", action="store_true", help="Use the multi-scene FA-Hexa benchmark")
+    parser.add_argument("--resident", action="store_true",
+                        help="Run V5 in the selected GPU's existing Isaac session (session --help)")
+    parser.add_argument("--jobs", nargs="+", choices=JOBS, help="Select V5 native work orders")
+    parser.add_argument("--seeds", nargs="+", type=int, help="Select V5 native reset seeds")
+    parser.add_argument("--expert", choices=EXPERTS, help="Record a fixed full-task demonstration")
+    parser.add_argument("--grasp-retries", type=int, choices=(0, 1), default=0,
+                        help="Separate scripted re-grasp baseline, disabled by default. Not a recovery test")
+    parser.add_argument("--geometry-profile", choices=GEOMETRY_PROFILES,
+                        help="V5 Geometry Search defaults to observed. Other profiles replay historical rules.")
+    parser.add_argument("--stages", nargs="+", help="detection segmentation localization, approach, access (K3), or grasp transport place retreat")
+    parser.add_argument("--motion-policy", action="append", default=[], metavar="STAGE=MODULE:PLANNER",
+                        help="Replace one transfer planner using a local ToolRegistry-compatible function")
+    parser.add_argument("--starts-from", type=Path, help="Replay a validated work-order trajectory")
     parser.add_argument("--cases", type=Path, help="Case JSON. Use a seeds list to select seeded starts.")
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/air-vla.json")
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--graspmolmo-choices", type=Path, help="Replay frozen selections with --references-from")
     parser.add_argument("--references-from", type=Path, help="Reuse the exact reference observations of an earlier run")
-    parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=list(DEFAULT_METHODS),
-                        help="Ordered backends per case (default: %(default)s)")
+    parser.add_argument("--methods", nargs="+", choices=(*METHODS, *ALL_VLA_METHODS), default=None,
+                        help="Ordered grasp backends (V5: geometry, native benchmarks: geometry gpd ggcnn)")
     from .tools.execution import MODES, settings
     for key, choices in MODES.items():
         parser.add_argument("--" + key.replace("_", "-"), choices=choices)
@@ -492,7 +636,7 @@ def main(argv=None):
     parser.add_argument("--references-only", action="store_true", help="Capture and validate starts before evaluating methods")
     parser.add_argument("--case-limit", type=int, help="Use the first N cases in specification order")
     parser.add_argument("--duration", type=float, default=18.)
-    parser.add_argument("--worker-timeout", type=float, default=900.)
+    parser.add_argument("--worker-timeout", type=float)
     parser.add_argument("--batch-size", type=int, default=1,
                         help="Trials per simulator process for one planar method with frozen references")
     parser.add_argument("--video", action="store_true")
@@ -501,12 +645,50 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args._worker is not None:
         return worker(args._worker)
+    if (args.jobs or args.seeds or args.grasp_retries or args.expert or args.resident) and not args.unified:
+        parser.error("V5 work order settings require --unified")
+    if args.resident and (args.motion_policy or args.config or
+                          args.stages and args.stages[0] in ("detection", "segmentation", "localization")):
+        parser.error("Resident simulations require built-in V5 settings and physical stages")
+    if (args.jobs or args.seeds) and args.cases:
+        parser.error("Use --cases or --jobs/--seeds")
+    if args.expert:
+        if (args.jobs or args.seeds or args.cases or args.methods or args.stages or args.grasp_retries
+                or args.references_only or args.references_from or args.starts_from or args.config):
+            parser.error("Expert demos fix the job, seed, backend and complete single-attempt protocol")
+        method, seed = EXPERTS[args.expert]
+        args.jobs, args.seeds, args.methods = [args.expert], [seed], [method]
+        args.video = True
+    if args.worker_timeout is None:
+        args.worker_timeout = 3600. if args.unified and args.video else 900.
+    if args.grasp_retries and (args.references_only or args.starts_from or
+                               args.stages and args.stages[0] != "grasp"):
+        parser.error("Live retries require an evaluation starting with grasp")
+    if args.motion_policy and not args.starts_from:
+        parser.error("Custom motion policies require an independent --starts-from run")
+    if args.stages and args.stages[0] in ("detection", "segmentation", "localization"):
+        if args.jobs or args.seeds:
+            parser.error("Perception stages use the cases in --references-from")
+        from .perception_eval import run
+        return run(args, parser, ROOT)
+    if args.starts_from:
+        if args.methods or args.references_only or args.references_from:
+            parser.error("--starts-from provides the method and references for stage replay")
+        args.references_from = args.starts_from.resolve()
+    args.methods = args.methods or (["geometry"] if args.unified else list(DEFAULT_METHODS))
+    if args.geometry_profile and (not args.unified or "geometry" not in args.methods or args.expert
+                                  or args.references_only or args.starts_from):
+        parser.error("--geometry-profile requires a V5 geometry run outside fixed demos or replay")
+    if args.resident and set(args.methods).intersection({"graspgen", "graspmolmo"}):
+        parser.error("These backends launch their own GPU process and cannot reuse the resident allocator")
     if (len(set(args.methods)) != len(args.methods) or args.case_limit is not None and args.case_limit < 1
             or any(not math.isfinite(value) or value <= 0 for value in (args.duration, args.worker_timeout))):
         parser.error("Use unique methods, a positive case limit, and positive finite time limits")
     if args.references_only and args.references_from is not None:
         parser.error("--references-only captures fresh starts and cannot be combined with --references-from")
     chosen = set(args.methods)
+    if args.grasp_retries and "gpd_amg" in chosen:
+        parser.error("Live retries require end-effector control without a posture override")
     if args.batch_size < 1 or (args.batch_size > 1 and (args.references_from is None or
             len(chosen) != 1 or not chosen <= set(PLANAR_BACKENDS))):
         parser.error("Use a positive batch size. Batching requires one planar method and --references-from")
@@ -521,7 +703,8 @@ def main(argv=None):
         args.finetuned_checkpoint_id = DEFAULT_MEAT_CHECKPOINT_ID
     from .cli import _load_config
 
-    config = _load_config(args.config.resolve(), None, None, controller="mpc")
+    default_config = "ambench-lemon-grasp.json" if args.unified else "air-vla.json"
+    config = _load_config((args.config or ROOT / "configs" / default_config).resolve(), None, None, controller="mpc")
     config["grasp_execution"].update({k: getattr(args, k) for k in MODES if getattr(args, k) is not None})
     if config["grasp_execution"]["closure_check"] == "position_or_contact":
         if not chosen <= set(PLANAR_BACKENDS) or config["grasp_execution"]["approach"] != "force_guarded":
@@ -539,14 +722,36 @@ def main(argv=None):
     benchmark = config["benchmark"]
     lemon = benchmark == "ambench"
     default_cases = "configs/grasp-cases.json"
-    if lemon:
+    if args.unified:
+        if any(item["crop_mode"] != "target_center" for item in crop_modes.values()):
+            parser.error("Unified work orders uses the target-centred planar crop")
+        if (benchmark != "ambench" or config["platform"] != "fa_hexa" or chosen - {*METHODS, SUPPORT}
+                or config["env_profile"] != "FAHexa-Abs-MPC"
+                or config["observations"] != {"cameras": ["wrist"], "depth_source": "sensor"}
+                or args.batch_size != 1 or args.graspmolmo_choices or args.duration != 18.):
+            parser.error("Unified work orders requires FA-Hexa, grasp backends, live selection, 18 s and batch size 1")
+        if config["grasp_execution"] != settings({}) or args.crop_mode:
+            parser.error("Unified work orders fixes execution and crop settings per backend")
+        lemon = False
+        benchmark = config["benchmark"] = unified.NAME
+        if SUPPORT in chosen:
+            config["plugins"] = ["ambench_harness.unified.experts:register"]
+        default_cases = "configs/work-orders.json"
+    elif lemon:
         default_cases = "configs/grasp-lemon-cases.json"
     elif chosen and chosen <= set(VLA_METHODS):
         default_cases = "configs/grasp-meat-can-vla-scene-reset.json"
     spec_path = args.cases or ROOT / default_cases
     spec = read_json(spec_path)
     try:
-        if lemon:
+        if args.unified:
+            if args.jobs:
+                spec["jobs"] = args.jobs
+            if args.seeds:
+                spec["seeds"] = args.seeds
+            cases = unified.build_cases(spec)[:args.case_limit]
+            task_hash = unified.fingerprint()
+        elif lemon:
             from .ambench_grasp import START_DISTANCE_M, TASK, WITHDRAWAL_M, build_cases as build_lemon_cases
 
             if config["platform"] != "fa_hexa" or config["env_profile"] != "FAHexa-Abs-MPC":
@@ -567,11 +772,81 @@ def main(argv=None):
             task_hash = airvla.provenance(config["air_vla"])["task_sha256"]
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
+    if (args.stages or args.starts_from) and not args.unified:
+        parser.error("Stage selection requires --unified")
+    if args.unified:
+        from .unified.stages import START_PHASE, selection
+        try:
+            if args.stages == ["access"] and all(c.get("job") == "K3" for c in cases):
+                selected = args.stages
+            else:
+                selected = selection(args.stages)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if (selected[0] in START_PHASE) != bool(args.starts_from):
+            parser.error("Starting at transport, place or retreat requires --starts-from and vice versa")
+        if args.starts_from:
+            args.methods = ["quintic"]
+            chosen = set(args.methods)
+            crop_modes = {}
+        motion = {}
+        for option in args.motion_policy:
+            key, _, planner = option.partition("=")
+            module, _, name = planner.partition(":")
+            if (key not in selected or key in motion or not name.isidentifier()
+                    or not all(part.isidentifier() for part in module.split("."))):
+                parser.error("Use one STAGE=MODULE:PLANNER per selected motion stage")
+            motion[key] = planner
+        config["stage_eval"] = dict(stages=selected, motion=motion, grasp_retries=args.grasp_retries,
+                                    source=str(args.starts_from.resolve()) if args.starts_from else None)
     manifest = {"benchmark": benchmark, "cases": cases, "methods": args.methods,
                 "camera": "wrist", "depth": "sensor", "target": "simulator_instance_mask",
                 "duration_s": args.duration, "video": args.video, "platform": config["platform"],
                 "controller": "mpc", "success_protocol": "grasp_lift_hold_v1",
                 "motion_profile": "control_tick_quintic", "task_catalogue": task_hash}
+    historical = bool(args.expert)
+    if "geometry" in chosen:
+        options = config["backends"]["geometry"]
+        profile = "legacy" if args.expert else args.geometry_profile or geometry_profile(options)
+        options["profile"] = manifest["geometry_profile"] = profile
+        historical = profile != DEFAULT_GEOMETRY_PROFILE
+        manifest["historical_geometry"] = historical
+    if historical:
+        # The entire cohort, including its references, uses one execution protocol.
+        config["historical"] = True
+        manifest.update(historical=True, baseline=False)
+        if not args.unified:
+            execution = config["grasp_execution"]
+            execution.update(historical=True)
+            if execution["self_filter"] == "auto":
+                execution["self_filter"] = "legacy"
+    elif config.get("historical") or config["grasp_execution"].get("historical"):
+        parser.error("Historical settings require an explicit historical Geometry Search profile")
+    if args.unified:
+        from .tools.contact_guard import contact_thresholds
+        manifest["run_type"] = ("expert_demo" if args.expert else "live_retry" if args.grasp_retries
+                                else "stage_replay" if args.starts_from else "single_attempt")
+        if args.expert:
+            manifest.update(expert=args.expert, baseline=False)
+        if args.grasp_retries:
+            from .unified.recovery import policy
+            manifest.update(retry_policy=policy(), baseline=False, policy_kind="scripted_regrasp")
+        executions = {m: unified.execution(m, historical=historical) for m in args.methods}
+        manifest["contact_stop_n"] = {k: value for m, opts in executions.items()
+                                      for k, value in contact_thresholds([m], opts).items()}
+        manifest.update(physics_hz=unified.HZ, grasp_mpc_hz=unified.HZ,
+                        scene="seeded_usd", status="pilot", env_profile=config["env_profile"],
+                        workspace_m=[unified.POS_MIN, unified.POS_MAX],
+                        extraction_m=.10, hold_s=.50,
+                        execution_by_method=executions)
+        from .unified.missions import PROTOCOL as ORDER_PROTOCOL, duration
+        manifest.update(success_protocol=ORDER_PROTOCOL, grasp_budget_s=args.duration,
+                        stage_eval=config["stage_eval"], mpc_initial_guess="level_hover_at_reset",
+                        duration_s=max(duration(c, args.duration) for c in cases),
+                        budget_by_case_s={c["id"]: duration(c, args.duration) for c in cases},
+                        arm_reference_deg={c["condition"]: c["arm_init_deg"] for c in cases},
+                        jobs=sorted({c["job"] for c in cases}),
+                        operation_types=sorted({c["operation"] for c in cases}))
     if os.environ.get("ACADOS_SOURCE_DIR"):
         acados = Path(os.environ["ACADOS_SOURCE_DIR"]).resolve()
         threads = acados / "solver-threads"
@@ -592,6 +867,8 @@ def main(argv=None):
             parser.error("The full-trajectory AIR-VLA checkpoint must start at scene reset. "
                          "Use the native AIR-VLA policy evaluator or the VLA scene-reset case specification.")
         manifest["start_protocol"] = "scene_reset_then_recorded_approach"
+        manifest["approach_alignment"] = ("historical_simulator_translation" if historical
+                                          else "recorded_waypoints")
     if lemon:
         manifest.update(task=TASK, success_protocol="official_lemon_grasp_detach_then_hold_0.5s",
                         wrist_start_wall_offset_m=START_DISTANCE_M, withdrawal_m=WITHDRAWAL_M,
@@ -630,7 +907,8 @@ def main(argv=None):
         manifest["geometry_insertion_ranking"] = config["backends"]["geometry"]["insertion_ranking"]
     if "grconvnet_v2" in chosen:
         manifest["grconvnet_v2_projection_depth"] = config["backends"]["grconvnet_v2"]["projection_depth"]
-    manifest["grasp_execution"] = config["grasp_execution"]
+    if not args.unified:
+        manifest["grasp_execution"] = config["grasp_execution"]
     if not args.references_only and config["grasp_execution"]["approach"] == "force_guarded":
         from .tools.contact_guard import contact_thresholds
         manifest["contact_stop_n"] = contact_thresholds(args.methods, config["grasp_execution"])
@@ -661,23 +939,56 @@ def main(argv=None):
     if args.references_from is not None:
         args.references_from = args.references_from.resolve()
         prior = read_json(args.references_from / "manifest.json")
+        if ("approach_alignment" in manifest and prior.get(
+                "approach_alignment", "historical_simulator_translation") != manifest["approach_alignment"]):
+            parser.error("Recorded approach alignment differs from the reference run")
+        if args.unified and prior.get("success_protocol") != manifest["success_protocol"]:
+            parser.error("Stage source must match the task protocol and contain verified starts")
         by_id = {case["id"]: case for case in prior["cases"]}
         task_hash = prior.get("task_catalogue") or prior.get("environment", {}).get("task_sha256")
         if (not all(by_id.get(case["id"]) == case for case in cases)
                 or task_hash != manifest["task_catalogue"]):
             parser.error("Reference run and requested case definitions or task catalogue differ")
+        if args.unified and not args.dry_run:
+            for case in cases:
+                folder = args.references_from / case["id"]
+                if not (folder / "reference/grasp.json").is_file():
+                    parser.error(f"Incomplete reference at {folder}")
+                if args.starts_from:
+                    from .unified.stages import Prefix
+                    try:
+                        Prefix(args.starts_from, case, selected[0])
+                    except (ValueError, KeyError, OSError) as error:
+                        parser.error(f"Invalid stage source at {folder}: {error}")
         manifest["references_from"] = str(args.references_from)
     if args.dry_run:
         print(json.dumps(manifest, indent=2))
         return 0
     if args.output_dir is None:
         parser.error("--output-dir is required for a simulation run")
+    if args.resident:
+        from .gpu_session import ready
+        try:
+            args.session = manifest["session"] = ready()
+        except (ValueError, OSError, RuntimeError) as exc:
+            parser.error(str(exc))
     from .tools import make_episode_registry
 
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    for method in (() if args.references_only else args.methods):
-        if method in ALL_VLA_METHODS:
+    if args.unified:
+        from .unified.scene import build
+        room = build(Path(os.environ.get("AIRVLA_ROOT", ROOT / "benchmarks/air_vla")).resolve(), output, cases)
+        config["unified_root"] = str(output)
+        manifest["room"] = room
+        if args.references_from is not None:
+            previous = prior.get("room", {})
+            if any(previous.get(key, {}).get(k) != v for key, items in room.items() for k, v in items.items()):
+                parser.error("Unified scene or source assets differ from the reference run")
+    # Validation can itself load a network on CUDA. In resident mode the
+    # registry is built at inference time, inside the process that owns the pool.
+    for method in (() if args.references_only or args.resident else args.methods):
+        if method in ALL_VLA_METHODS or method == "quintic":
             continue
         options = {**config, "methods": {"grasp_pose": method},
                    "backends": {**config.get("backends", {}),
@@ -702,8 +1013,12 @@ def main(argv=None):
             for method in args.methods:
                 trials.append(run_trial(directory / method, reference, case, method, config, args))
                 summarize(output, references, trials, args.methods, cases=cases, benchmark=benchmark)
+                if args.resident and trials[-1].get("infrastructure_error"):
+                    return 1
         complete = summarize(output, references, trials, () if args.references_only else args.methods,
                              cases=cases, benchmark=benchmark)
+        if args.resident and row.get("infrastructure_error"):
+            return 1
     if args.references_only:
         complete = all(row["outcome"] == "reference_ready" for row in references)
     return 0 if complete else 1

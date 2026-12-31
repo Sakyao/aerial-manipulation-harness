@@ -1,4 +1,4 @@
-"""Robot-side grasp execution. Defaults reproduce the original adapter."""
+"""Robot-side grasp execution, with opt-in reproduction of archived trials."""
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -8,17 +8,20 @@ MODES = {
     "planar_reference": ("reference_surface", "contact_center"),
     "closure_check": ("legacy", "measured_contact_region", "position_or_contact"),
     "orientation": ("legacy", "symmetric_feasible"),
-    "self_filter": ("legacy", "raw", "robot_geometry"),
+    "self_filter": ("auto", "raw", "robot_geometry", "legacy"),
     "approach": ("position", "force_guarded"),
 }
 
 
 def settings(data):
-    if not isinstance(data, dict) or data.keys() - MODES.keys():
+    if not isinstance(data, dict) or data.keys() - MODES.keys() - {"historical"}:
         raise ValueError("Unknown grasp_execution option")
-    result = {}
+    historical = data.get("historical", False)
+    if not isinstance(historical, bool):
+        raise ValueError("historical must be a boolean")
+    result = {"historical": True} if historical else {}
     for key, choices in MODES.items():
-        value = data.get(key, choices[0])
+        value = data.get(key, "legacy" if key == "self_filter" and historical else choices[0])
         if value not in choices:
             raise ValueError(f"Invalid {key}: {value!r}")
         result[key] = value
@@ -101,7 +104,9 @@ class ClosureGate:
     def check(self, t, hand, pose, joints, selected, log, *, guard=None):
         if getattr(hand, "band", None) is None or joints is None:
             return "missing_measured_hand"
-        if not np.all(np.isfinite(pose)) or not np.all(np.isfinite(joints)):
+        if (np.shape(pose) not in ((7,), (8,)) or np.shape(joints) != (2,)
+                or not np.all(np.isfinite(pose)) or not np.all(np.isfinite(joints))
+                or abs(np.linalg.norm(pose[3:7])-1.) > 1.e-4):
             return "invalid_measured_hand"
         state = measured_geometry(hand, pose, joints, selected)
         points = np.array(state["pads_local_m"])

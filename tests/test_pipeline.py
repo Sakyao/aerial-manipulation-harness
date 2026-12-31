@@ -223,14 +223,19 @@ class CleanPipelineTest(unittest.TestCase):
                 registry.register_grounding_backend("grounding_dino", "Detector", lambda *_: [[8, 8, 24, 24]])
                 registry.register_segmenter("sam2", lambda view, _: np.ones_like(view.depth, dtype=bool))
 
-                def plan(args, context):
+                motion_plan = registry.plan
+                def plan(tool, backend, args, context):
+                    if tool != "grasp_pose":
+                        return motion_plan(tool, backend, args, context)
                     plans.append(args["target"])
                     final = context.observation.pose.copy()
                     final[0] += 0.24
                     final[-1] = -1.
                     return [Step(final, 0.25, hold_seconds=0.1)]
 
-                registry.register("grasp_pose", "gpd", "Injected document-independent grasp", plan)
+                # Isolate the motion timeout with a synthetic waypoint. The real
+                # registry requires a calibrated hand and checked grasp steps.
+                registry.plan = plan
                 planner = Planner()
                 policy = HarnessPolicy(planner, registry, {"detection": "grounding_dino", "segmentation": "sam2", "grasp_pose": "gpd"},
                                        "Move the blue part to the tray", self.gripper, self.initial, 0.05, monotonic())

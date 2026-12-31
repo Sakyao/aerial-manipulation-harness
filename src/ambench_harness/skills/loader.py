@@ -58,6 +58,8 @@ def bind_workflow(skill: Skill, args: dict) -> tuple[Stage, ...]:
             continue
         value = args.get(name, rule.get("default"))
         values[name] = _bind_input(name, value, rule)
+    if args.keys() - values.keys():
+        raise ValueError("Unknown or inactive skill input")
 
     definitions = skill.workflow.get("stages")
     if not isinstance(definitions, list):
