@@ -23,6 +23,7 @@ from .flight import HZ
 PROTOCOL = "x650-k3-periodic-observed"
 CONDITIONS = ("nominal", "interruption")
 POLICIES = progress.POLICIES
+EXTERNAL = ("external", "comparison")
 SKILLS = ("continue", "observe", "replan", "stop")
 START = 4 * HZ
 PERIOD = HZ // 2
@@ -179,7 +180,7 @@ def _query(rec, tick, cell, script, history):
     tcp = [rec.rows["tcp"][i] for i in rows] + [side_trial.tcp_pose(rec.control.model, state)]
     fingers = [rec.rows["fingers"][i] for i in rows] + [state[5]]
     packet = observation(tcp, fingers, view, history)
-    response = (io._external(script, packet) if cell["policy"] == "external"
+    response = (io._external(script, packet) if cell["policy"] in EXTERNAL
                 else decide(packet, cell["policy"]))
     action = _action(response)
     number = len(history)
@@ -313,7 +314,7 @@ def _answers(folder, data, policy):
             packet = observation(data["tcp"][_grid(tick)], data["fingers"][_grid(tick)], frame, history)
         if packet != io._read(folder/f"input_{i:02d}.json"):
             raise ValueError("Policy input is inconsistent with the sensor stream")
-        if policy != "external" and answer["response"] != decide(packet, policy):
+        if policy not in EXTERNAL and answer["response"] != decide(packet, policy):
             raise ValueError("Reference policy changed")
         history.append(dict(action, tcp_m=data["tcp"][tick, :3].tolist()))
         results.append(answer)
@@ -333,27 +334,33 @@ def _replay(folder, cell, backend):
     return dict(cell, **result, initial_input=digest(folder/"input_00.json"), video=row["video"])
 
 
-def _manifest(seeds, solver, script):
+def _manifest(seeds, solver, script, comparison=None):
     sources = io._manifest(seeds, solver, script)["sources"]
     for p in (Path(__file__), Path(progress.__file__)):
         sources[p.name] = digest(p)
-    policies = POLICIES + (("external",) if script else ())
+    if comparison is not None and (not script or comparison == script or not isinstance(comparison,str)
+                                   or len(comparison) != 64 or not set(comparison) <= set("0123456789abcdef")):
+        raise ValueError("A second policy requires two distinct external adapters")
+    policies = POLICIES + (EXTERNAL if comparison else EXTERNAL[:1] if script else ())
     cells = [dict(seed=s, condition=c, policy=p) for s, c, p in itertools.product(seeds, CONDITIONS, policies)]
     cells.sort(key=lambda cell:sha256(json.dumps(cell).encode()).digest())
     for index, cell in enumerate(cells):
         cell["folder"] = f"trial_{index:04d}"
     return dict(protocol=PROTOCOL, benchmark=benchmark.VERSIONS["geometry"], selector=benchmark.SELECTORS["geometry"], seeds=seeds, cells=cells, hz=HZ,
+                **({"comparison":comparison} if comparison else {}),
                 min_open_m=missions.MIN_OPEN, first_tick=START, interval_ticks=PERIOD,
                 max_questions=QUESTIONS, solver=solver, script=script, sources=sources)
 
 
 def _config(args):
-    return _manifest(args.seed, io._build(args.arc_solver), digest(args.policy) if args.policy else None)
+    other = getattr(args, "comparison_policy", None)
+    return _manifest(args.seed, io._build(args.arc_solver), digest(args.policy) if args.policy else None,
+                     digest(other) if other else None)
 
 
 def verify(root):
     meta = io._read(root/"manifest.json")
-    if meta != _manifest(meta["seeds"], meta["solver"], meta["script"]):
+    if meta != _manifest(meta["seeds"], meta["solver"], meta["script"], meta.get("comparison")):
         raise ValueError("Schedule, conditions or implementation changed")
     backend = benchmark
     expected = {c["folder"]+ext for c in meta["cells"] for ext in ("", ".log", ".json")}
@@ -381,7 +388,8 @@ def _worker(args):
     argv = ["--job", "K3", "--seed", str(cell["seed"]), "--output", str(args.output/cell["folder"]),
             "--kit-root", str(args.kit_root), "--arc-solver", str(args.arc_solver),
             "--arc-native", "--fast-control", "--selector", benchmark.SELECTORS["geometry"], "--video"]
-    with installed(cell, script=args.policy):
+    adapter = args.comparison_policy if cell["policy"] == "comparison" else args.policy
+    with installed(cell, script=adapter):
         return benchmark._worker("geometry", argv)
 
 
@@ -419,6 +427,8 @@ def main(argv=None):
         if mode == "_worker":
             launch.add_argument("index", type=int)
         launch.add_argument("--seed", nargs="+", type=int, required=True)
+        launch.add_argument("--comparison-policy", type=lambda value:Path(value).resolve(),
+                            help="Optional second adapter with the same public measurements and budget")
         for arg in ("output", "kit-root", "arc-solver", "policy"):
             launch.add_argument("--"+arg, type=lambda value:Path(value).resolve(), required=arg != "policy")
     modes.add_parser("verify").add_argument("--input", type=Path, required=True)

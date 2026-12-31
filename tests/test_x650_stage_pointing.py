@@ -210,3 +210,57 @@ def test_reject_unbound_answers(prepared, key):
             points.validate(path,root,plan,slots)
     with pytest.raises(ValueError):
         entry.run_plan(root, ["pointed"], "solver", pointing=path)
+
+
+def test_command_metric_distinguishes_a_proposal_and_an_issued_command(prepared):
+    from scripts import x650_stage_gate as gate
+    root,plan,slots,out,args = prepared
+    measured = audit.read(out/"pointing.json")["rows"][0]
+    slot = slots[0]
+    granted = dict(decision={},perception=measured["vlm"].copy())
+    assert gate.row("pointed",granted,slot,measured)["commanded"]
+    denied = gate.row("pointed",dict(granted,refusal="time budget"),slot,measured)
+    assert denied["proposed"] and not denied["commanded"] and denied["hit"]
+    assert not gate.row("midpoint",dict(refusal="no contact"),slot,measured)["proposed"]
+    assert gate.row("stable",dict(decision={}),slot,measured)["hit"] is None
+    granted["perception"]["pixel"] = [45, 66]
+    with pytest.raises(ValueError,match="pixel"):
+        gate.row("pointed",granted,slot,measured)
+    for invalid in ({},{"refusal":None},{"refusal":""}):
+        with pytest.raises(ValueError):
+            gate.row("stable",invalid,slot,measured)
+
+
+def test_decision_ablation_identical_camera_and_no_truth_fallback(monkeypatch):
+    from scripts import x650_stage_gate as gate
+    frame = dict(scene(),mask=np.zeros((384,384),bool),view=np.zeros(3))
+    sha = sha256(frame["rgb"].tobytes()).hexdigest()
+    answer = dict(raw="NOT_VISIBLE",rgb_sha256=sha)
+    captured = []
+    def receive(_model, sensor, _view, method):
+        captured.append((method,int(sensor["mask"].sum())))
+        return "measured",None,"refused"
+    monkeypatch.setattr(cloud_execution,"top",receive)
+    for m in gate.METHODS:
+        d = gate.choose(None,m,frame,{"job":"K1"},{},0,False,answer)
+        assert d["refusal"] == "refused"
+        if m == "center":
+            assert d["perception"]["pixel"] == [192,192] and d["perception"]["pixels"] > 0
+    assert captured[:3] == [("stable",0),("midpoint",0),("stable",0)] and captured[3][0] == "stable"
+    assert answer["raw"] == "NOT_VISIBLE" and not frame["mask"].any()
+    with pytest.raises(ValueError,match="Unknown"):
+        gate.choose(None,"assisted",frame,{}, {},0,False,answer)
+
+
+def test_gate_rejects_partial_or_non_disjoint_evidence(prepared):
+    from scripts import x650_stage_gate as gate
+    root,plan,slots,out,args = prepared
+    plan.update(jobs=["K1"],seeds=[16,17],targets={"K1-16":["one"],"K1-17":["two"]})
+    (root/"plan.json").write_text(json.dumps(plan))
+    report = dict(mode="prepare",ready=True,issues=[],slots=[slots[0],slots[0]])
+    (root/"report.json").write_text(json.dumps(report))
+    with pytest.raises(ValueError,match="Incomplete"):
+        gate.analyze(root,out)
+    for dst in (root,root/"sub",out/"sub"):
+        with pytest.raises(ValueError,match="fresh"):
+            gate.main(["--input",str(root),"--grounding",str(out),"--output",str(dst)])
