@@ -71,3 +71,16 @@ python -B -m scripts.x650_grasp_stage verify --input "$ROOT/predicted"
 ~~~
 
 离线指点与交并比见 `grounding/pointing.json`。实际抓稳率见 `predicted/report.json`。两者均以给定合格观测为前提。模型即便始终点中目标，也可能因遮挡、几何拒绝、接触滑动而抓取失败。自主寻找、抵近与交付见[桌面完整任务](X650_TABLETOP.md)。
+
+## 原生相机进程异常后的证据接续
+
+[接续工具](../scripts/x650_stage_resume.py)只用于整个批次退出之后。它不参与被测决策，调度器也不会自动调用。先保留原目录，再明确列出进程退出码为 −11、日志含相机渲染段错误、没有结果与判分文件的工单。所有已完成记录必须通过原有复核，包括输入不合格和方法拒绝。它们的文件和退出凭据复制到独立新目录，按原摘要逐个核对。原批次必须全部调度完成，没有仍在运行的进程，所列异常必须恰好覆盖全部问题单元。
+
+~~~bash
+python -B -m scripts.x650_stage_resume resume --input "$ORIGINAL" --output "$NEW" \
+  --plan-sha256 "$REGISTERED_PLAN_SHA256" --crashed expert I3 1702 \
+  --gpu 0 --kit-roots "$KIT_A" --min-disk-gib 8 --dry-run
+python -B -m scripts.x650_stage_resume verify --input "$NEW"
+~~~
+
+先由操作者核对干运行给出的接续清单，再按同一条命令去掉 `--dry-run` 实际执行，最后运行 `verify`。两步都使用原求解器和评测源码。`continuation.json` 单列原计划、判定摘要、故障日志摘要与继承的退出凭据。禁止用接续工具重跑合法失败、替换已完成航次或调整案例。
