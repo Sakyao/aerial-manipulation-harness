@@ -1,4 +1,4 @@
-"""Independent sensor-only single-object flights from a shared horizontal reset."""
+"""Independent sensor-only flights from a shared horizontal reset."""
 import argparse
 from collections import Counter
 import fcntl
@@ -17,8 +17,8 @@ from scripts.x650_tabletop import digest, _files, _assert, _load
 MODULE="scripts.x650_horizontal"
 
 
-def axes(modes,jobs,seeds):
-    for values,allowed in ((modes,skills.MODES),(jobs,trial.JOBS)):
+def axes(modes,jobs,seeds,*,agenda=False):
+    for values,allowed in ((modes,skills.MODES),(jobs,trial.mission_score.JOBS if agenda else trial.JOBS)):
         _assert(values and set(values)<=set(allowed) and len(values)==len(set(values)),"Unexpected run axes")
     _assert(seeds and len(set(seeds))==len(seeds) and all(type(i) is int and i>=0 for i in seeds),
             "Expected unique nonnegative seeds")
@@ -31,7 +31,7 @@ def sources():
         "horizontal_policy","horizontal_trial","side_survey","point_object","click_segment",
         "side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
         "cloud_strips","tabletop_wire","tabletop_policy","point_region","workcell","shelf",
-        "rgbd","flight","check_l1")]
+        "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool")]
     files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py")])
     return {file.name:digest(file) for file in files}
 
@@ -68,7 +68,8 @@ def worker(args):
     if args.cmd=="_flight":
         return trial.run(args.job,args.seed,out,args.mode,args.kit,plan["solver"],
                          lambda prompt,rgb:_infer(root,plan,"ground",rgb,prompt),
-                         lambda rgb,xy:_infer(root,plan,"segment",rgb,xy),plan["video"])
+                         lambda rgb,xy:_infer(root,plan,"segment",rgb,xy),plan["video"],
+                         agenda=plan["protocol"]==trial.mission_policy.PROTOCOL)
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fingerprint=digest(root/"plan.json")
@@ -90,8 +91,9 @@ def inspect(root,cell,track=None):
 
 def report(root):
     plan=_load(root/"plan.json")
-    cells=axes(plan["modes"],plan["jobs"],plan["seeds"])
-    _assert(plan["protocol"]==trial.PROTOCOL and plan["sources"]==sources() and cells==plan["cells"],
+    agenda=plan["protocol"]==trial.mission_policy.PROTOCOL
+    cells=axes(plan["modes"],plan["jobs"],plan["seeds"],agenda=agenda)
+    _assert(plan["protocol"] in (trial.PROTOCOL,trial.mission_policy.PROTOCOL) and plan["sources"]==sources() and cells==plan["cells"],
             "Unexpected schedule or source")
     rows=[inspect(root,cell) for cell in cells]
     counts={}
@@ -101,7 +103,13 @@ def report(root):
             attempted=sum(r["attempts"] for r in group),grasped=sum(r["stages"]["grasp"] is True for r in group),
             reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
             decisions=sum(r["model_calls"] for r in group),segmentations=sum(r["sam_calls"] for r in group))
-    return dict(protocol=trial.PROTOCOL,verified=len(rows),rows=rows,summary=counts)
+        if agenda:
+            counts[mode+"/"+job].update(
+                required=sum(r["required"] for r in group),
+                entered=sum(r["entered"] for r in group),
+                verified_grasps=sum(len(r["grasped"]) for r in group),
+                delivered=sum(len(r["delivered"]) for r in group))
+    return dict(protocol=plan["protocol"],verified=len(rows),rows=rows,summary=counts)
 
 
 def main(argv=None):
@@ -118,7 +126,8 @@ def main(argv=None):
     run=sub.add_parser("run")
     run.add_argument("--output",type=Path,required=True)
     run.add_argument("--seed",nargs="+",type=int,required=True)
-    run.add_argument("--jobs",nargs="+",choices=trial.JOBS,default=list(trial.JOBS))
+    run.add_argument("--agenda",action="store_true",help="Enable a visual slide or up to three distinct items")
+    run.add_argument("--jobs",nargs="+",choices=trial.mission_score.JOBS)
     run.add_argument("--modes",nargs="+",choices=skills.MODES,default=["depth"])
     run.add_argument("--gpu",type=int,nargs="+",required=True)
     run.add_argument("--per-gpu",type=int,default=1)
@@ -138,14 +147,19 @@ def main(argv=None):
         trial.check_l1._match("summary",_load(args.input/"summary.json"),fresh)
         print(json.dumps(fresh["summary"],indent=2))
         return 0
-    cells=axes(args.modes,args.jobs,args.seed)
+    if args.jobs is None:
+        args.jobs=list(trial.mission_score.JOBS if args.agenda else trial.JOBS)
+    if not args.agenda and not set(args.jobs)<=set(trial.JOBS):
+        parser.error("Multiple pickups or access require --agenda")
+    cells=axes(args.modes,args.jobs,args.seed,agenda=args.agenda)
+    protocol=trial.mission_policy.PROTOCOL if args.agenda else trial.PROTOCOL
     root=args.output=args.output.resolve()
     kits=args.kit_roots=[p.resolve() for p in args.kit_roots]
     if (len(set(args.gpu))!=len(args.gpu) or min(args.gpu)<0 or args.model_gpu in args.gpu
             or args.model_gpu<0 or args.per_gpu<1 or not 0<args.min_disk_gib<float("inf")
             or len(set(kits))!=len(kits) or any(k.is_relative_to(root) or root.is_relative_to(k) for k in kits)):
         parser.error("Use independent simulations, caches, inference card and storage")
-    plan=dict(protocol=trial.PROTOCOL,cells=cells,jobs=args.jobs,modes=args.modes,seeds=args.seed,
+    plan=dict(protocol=protocol,cells=cells,jobs=args.jobs,modes=args.modes,seeds=args.seed,
               model=str(args.model.resolve()),model_config_sha256=digest(args.model/"config.json"),
               model_gpu=args.model_gpu,solver=str(args.arc_solver.resolve()),video=args.video,
               min_disk_gib=args.min_disk_gib,sources=sources())

@@ -51,7 +51,8 @@ def _orchard(case, report, data, end, delivered):
     return dict(protected_fruit_moved=changed, peak_displacement_m=peak, displaced_targets=outside)
 
 
-def _validate(case, report, data):
+def _validate(case, report, data, *, max_cycles=None):
+    limit = len(plan.targets(case)) if max_cycles is None else max_cycles
     if case["job"] in ("A2", "A3"):
         for name in plan.targets(case):
             missions.receiver_vertices(case, report.get("support_vertices", {}).get(name))
@@ -69,7 +70,7 @@ def _validate(case, report, data):
                 or not np.allclose(np.linalg.norm(a[:, 3:], axis=1), 1., rtol=0, atol=1e-4)):
             raise ValueError(f"Invalid XYZ and XYZW for {key}")
     if (data["cycle"].shape != (n,) or data["phase"].shape != (n,)
-            or data["cycle"][0] != 0 or data["cycle"][-1] >= len(plan.targets(case))
+            or data["cycle"][0] != 0 or data["cycle"][-1] >= limit
             or not np.isin(np.diff(data["cycle"]), [0, 1]).all()):
         raise ValueError("Out-of-order cycles")
 
