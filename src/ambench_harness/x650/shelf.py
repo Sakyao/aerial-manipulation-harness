@@ -52,12 +52,9 @@ def _clear_lid(route):
 
 
 @contextmanager
-def installed(method):
-    """Bind the same work order, route and physical judge for run and replay."""
-    if method not in ("geometry", "mask"):
-        raise ValueError("Unknown shelf proposal method")
+def work_orders():
+    """Use the benchmark assets and work orders without installing an expert transfer."""
     original_case = side_trial.make_case
-    original_transfer = side_plan.transfer
 
     def make_case(job, seed):
         case = original_case(job, seed)
@@ -69,14 +66,23 @@ def installed(method):
                 case["tool_offset_m"][2] += .030
         return case
 
+    jobs = dict(missions.JOBS, **{job: ("pantry", "meat_can") for job in JOBS})
+    with patch.object(missions, "JOBS", jobs), patch.object(side_trial, "make_case", make_case):
+        yield
+
+
+@contextmanager
+def installed(method):
+    """Bind the same work order, route and physical judge for run and replay."""
+    if method not in ("geometry", "mask"):
+        raise ValueError("Unknown shelf proposal method")
+    original_transfer = side_plan.transfer
+
     def transfer(case, *args, **kwargs):
         route = original_transfer(case, *args, shelf_release=RELEASE, **kwargs)
         return _clear_lid(route) if case["job"] in JOBS else route
 
-    jobs = dict(missions.JOBS, **{job: ("pantry", "meat_can") for job in JOBS})
-    with (patch.object(missions, "JOBS", jobs),
-          patch.object(side_trial, "make_case", make_case),
-          patch.object(side_plan, "transfer", transfer)):
+    with work_orders(), patch.object(side_plan, "transfer", transfer):
         yield
 
 

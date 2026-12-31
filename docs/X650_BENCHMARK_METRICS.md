@@ -17,3 +17,18 @@
 - 仿真器或进程异常单列，未核验的分片不发布为完整批次。每项 10 回合的区间很宽，10/10 也不能证明总体可靠性为 100%。
 
 常用证据有 `tasks.tsv`、`stages.tsv`、`failures.tsv`、`evidence.tsv`、`summary.json` 和每个回合的原始状态。见[运行与复核](X650_PARALLEL.md)。
+
+## 独立抓取与连续执行的交叉表
+
+[按目标配对](../scripts/x650_stage_transfer.py)读取已审计完毕的批次。仅允许相同选择器、观测策略、相同工单和同一组种子。实例掩码几何组与中点组分别运行，不能将模型指点与实例掩码的差异记为阶段间误差。
+
+~~~bash
+python -B -m scripts.x650_stage_transfer --prepared "$ENTRY" --stage "$GRIP_ARM" \
+  --comparison "$PAIRED/comparison.json" --wrists "$ORDERS/results/geometry" --output "$STUDY"
+~~~
+
+中点组的 `--wrists` 改为该组的 `results/mask`。可省略该参数，仅分析裁判报告。提供时按观察次序读取原始腕图，对比相机位姿、掩码质心、像素区域重叠、RGB 平均绝对误差及深度和标定的一致性。所有比较均是观测差异的描述，不能据此认定控制误差导致失败。
+
+- `rows.tsv` 每个计划目标一行，区分两边均抓稳、仅独立抓稳、仅连续抓稳、都未通过以及前序终止没有进入。未进入时连续抓取判定保留空值。
+- `totals.tsv` 给出各任务的交叉计数和整单数。完整回合是否成功只在第一个目标计一次。不要把未进入目标在独立测试中的成功加回连续分数。
+- `transfer.json` 绑定独立计划、独立审计和连续配对报告的摘要。输入批次必须另行完成其原始证据核验，交叉表不会启动仿真或重做物理裁判。

@@ -195,7 +195,7 @@ def run(plant, model, case, solver, out, video, selector="stable", fast_control=
                 video_fps=FPS if video else None, nmpc=info)
 
 
-def main(argv=None, *, trial=None, station=None):
+def main(argv=None, *, trial=None, station=None, sensor_setup=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", choices=plan.JOBS, required=True)
     parser.add_argument("--seed", type=int, default=101)
@@ -245,7 +245,7 @@ def main(argv=None, *, trial=None, station=None):
 
         def setup(cfg, sim_utils):
             report = _add(cfg, sim_utils, case, out, prepared)
-            rgbd.configure(cfg, overview=args.video)
+            (sensor_setup or rgbd.configure)(cfg, overview=args.video)
             return report
 
         plant = IsaacPlant(model, usd, DT, "cpu", setup_scene=setup, start_pos=home,
