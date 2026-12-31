@@ -1,0 +1,176 @@
+"""Independent sensor-only single-object flights from a shared horizontal reset."""
+import argparse
+from collections import Counter
+import fcntl
+from itertools import product
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from ambench_harness.x650 import click_segment, horizontal_policy as skills
+from ambench_harness.x650 import horizontal_trial as trial, tabletop_wire as wire
+from scripts import x650_benchmark as batch, x650_parallel as parallel
+from scripts.x650_tabletop import digest, _files, _assert, _load
+
+MODULE="scripts.x650_horizontal"
+
+
+def axes(modes,jobs,seeds):
+    for values,allowed in ((modes,skills.MODES),(jobs,trial.JOBS)):
+        _assert(values and set(values)<=set(allowed) and len(values)==len(set(values)),"Unexpected run axes")
+    _assert(seeds and len(set(seeds))==len(seeds) and all(type(i) is int and i>=0 for i in seeds),
+            "Expected unique nonnegative seeds")
+    return [[mode,job,seed] for seed,mode,job in product(seeds,modes,jobs)]
+
+
+def sources():
+    base=Path(trial.__file__).parent
+    files=[base/(name+".py") for name in (
+        "horizontal_policy","horizontal_trial","side_survey","point_object","click_segment",
+        "side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
+        "cloud_strips","tabletop_wire","tabletop_policy","point_region","workcell","shelf",
+        "rgbd","flight","check_l1")]
+    files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py")])
+    return {file.name:digest(file) for file in files}
+
+
+def _command(action,root,cell,kit):
+    return [sys.executable,"-uB","-m",MODULE,action,str(root),*map(str,cell),str(kit)]
+
+
+def _infer(root,plan,kind,rgb,arg):
+    with (root/".grounding.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        limit=time.monotonic()+240
+        while True:
+            ram,_,free,cards=parallel.resources(root)
+            uuid,memory=cards[plan["model_gpu"]]
+            if memory>=19500 and ram>=20 and free>=plan["min_disk_gib"]:
+                break
+            if time.monotonic()>=limit:
+                raise RuntimeError("Inference card unavailable")
+            time.sleep(4)
+        if kind=="ground":
+            return wire.batch_ground([(arg,rgb)],plan["model"],uuid)[0]
+        _assert(kind=="segment","Unexpected visual tool")
+        meta,records=click_segment.batch([(rgb,arg)],plan["sam"],uuid)
+        return meta,records[0]
+
+
+def worker(args):
+    root=args.root
+    plan=_load(root/"plan.json")
+    cell=[args.mode,args.job,args.seed]
+    _assert(plan["sources"]==sources() and cell in plan["cells"],"Unexpected run")
+    out=parallel.folder(root,cell)
+    if args.cmd=="_flight":
+        return trial.run(args.job,args.seed,out,args.mode,args.kit,plan["solver"],
+                         lambda prompt,rgb:_infer(root,plan,"ground",rgb,prompt),
+                         lambda rgb,xy:_infer(root,plan,"segment",rgb,xy),plan["video"])
+    with (args.kit/".x650-benchmark.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fingerprint=digest(root/"plan.json")
+        child=subprocess.run(_command("_flight",root,cell,args.kit),pass_fds=(lock.fileno(),))
+        if out.is_dir():
+            batch._save(out/"exit.json",dict(returncode=child.returncode,plan_sha256=fingerprint,files=_files(out)))
+        return child.returncode
+
+
+def inspect(root,cell,track=None):
+    out=parallel.folder(root,cell)
+    plan=_load(root/"plan.json")
+    receipt=_load(out/"exit.json")
+    _assert(type(receipt["returncode"]) is int and receipt["returncode"]==0
+            and receipt["plan_sha256"]==digest(root/"plan.json") and receipt["files"]==_files(out)
+            and not (out/"failure.txt").exists(),"Nonzero exit or changed evidence")
+    return dict(json.loads(wire._json(trial.verify(out,*cell,plan))),method=cell[0])
+
+
+def report(root):
+    plan=_load(root/"plan.json")
+    cells=axes(plan["modes"],plan["jobs"],plan["seeds"])
+    _assert(plan["protocol"]==trial.PROTOCOL and plan["sources"]==sources() and cells==plan["cells"],
+            "Unexpected schedule or source")
+    rows=[inspect(root,cell) for cell in cells]
+    counts={}
+    for mode,job in product(plan["modes"],plan["jobs"]):
+        group=[r for r in rows if r["mode"]==mode and r["job"]==job]
+        counts[mode+"/"+job]=dict(planned=len(group),completed=sum(r["success"] for r in group),
+            attempted=sum(r["attempts"] for r in group),grasped=sum(r["stages"]["grasp"] is True for r in group),
+            reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
+            decisions=sum(r["model_calls"] for r in group),segmentations=sum(r["sam_calls"] for r in group))
+    return dict(protocol=trial.PROTOCOL,verified=len(rows),rows=rows,summary=counts)
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    sub=parser.add_subparsers(dest="cmd",required=True)
+    for action in ("_launch","_flight"):
+        cli=sub.add_parser(action)
+        cli.add_argument("root",type=Path)
+        cli.add_argument("mode")
+        cli.add_argument("job")
+        cli.add_argument("seed",type=int)
+        cli.add_argument("kit",type=Path)
+    sub.add_parser("verify").add_argument("--input",type=Path,required=True)
+    run=sub.add_parser("run")
+    run.add_argument("--output",type=Path,required=True)
+    run.add_argument("--seed",nargs="+",type=int,required=True)
+    run.add_argument("--jobs",nargs="+",choices=trial.JOBS,default=list(trial.JOBS))
+    run.add_argument("--modes",nargs="+",choices=skills.MODES,default=["depth"])
+    run.add_argument("--gpu",type=int,nargs="+",required=True)
+    run.add_argument("--per-gpu",type=int,default=1)
+    run.add_argument("--model",type=Path,required=True)
+    run.add_argument("--sam",type=Path)
+    run.add_argument("--model-gpu",type=int,required=True)
+    run.add_argument("--min-disk-gib",type=float,default=8.)
+    run.add_argument("--kit-roots",type=Path,nargs="+",required=True)
+    run.add_argument("--arc-solver",type=Path,required=True)
+    run.add_argument("--video",action="store_true")
+    run.add_argument("--dry-run",action="store_true")
+    args=parser.parse_args(argv)
+    if args.cmd.startswith("_"):
+        return worker(args)
+    if args.cmd=="verify":
+        fresh=report(args.input)
+        trial.check_l1._match("summary",_load(args.input/"summary.json"),fresh)
+        print(json.dumps(fresh["summary"],indent=2))
+        return 0
+    cells=axes(args.modes,args.jobs,args.seed)
+    root=args.output=args.output.resolve()
+    kits=args.kit_roots=[p.resolve() for p in args.kit_roots]
+    if (len(set(args.gpu))!=len(args.gpu) or min(args.gpu)<0 or args.model_gpu in args.gpu
+            or args.model_gpu<0 or args.per_gpu<1 or not 0<args.min_disk_gib<float("inf")
+            or len(set(kits))!=len(kits) or any(k.is_relative_to(root) or root.is_relative_to(k) for k in kits)):
+        parser.error("Use independent simulations, caches, inference card and storage")
+    plan=dict(protocol=trial.PROTOCOL,cells=cells,jobs=args.jobs,modes=args.modes,seeds=args.seed,
+              model=str(args.model.resolve()),model_config_sha256=digest(args.model/"config.json"),
+              model_gpu=args.model_gpu,solver=str(args.arc_solver.resolve()),video=args.video,
+              min_disk_gib=args.min_disk_gib,sources=sources())
+    if "sam" in args.modes:
+        if args.sam is None:
+            parser.error("A segmentation checkpoint is required for this mode")
+        plan.update(sam=str(args.sam.resolve()),sam_config_sha256=digest(args.sam/"config.json"))
+    if args.dry_run:
+        print(json.dumps(plan))
+        return 0
+    _assert(args.arc_solver.is_dir() and set(args.gpu+[args.model_gpu])<=set(parallel.resources(root.parent)[3]),
+            "Unavailable solver or device")
+    root.mkdir(exist_ok=False)
+    batch._save(root/"plan.json",plan)
+    for p in [*kits,*(root/m for m in args.modes)]:
+        p.mkdir(exist_ok=True,parents=True)
+    status=parallel.schedule(args,cells,launch_command=lambda a,c,k:_command("_launch",root,c,k),
+                             inspect_result=inspect)
+    if status:
+        return status
+    data=report(root)
+    batch._save(root/"summary.json",data)
+    print(json.dumps(data["summary"],indent=2))
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())
