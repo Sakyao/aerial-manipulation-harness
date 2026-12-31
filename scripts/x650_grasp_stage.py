@@ -102,7 +102,7 @@ def _expected_preparation(plan):
                         calibration=bank.get("path"), replica=bank.get("replica", 0))
 
 
-def run_plan(root, methods, solver):
+def run_plan(root, methods, solver, *, pointing=None):
     if (not methods or len(set(methods)) != len(methods)
             or any(method not in stage.METHODS for method in methods)):
         raise ValueError("Expected distinct registered methods")
@@ -118,6 +118,15 @@ def run_plan(root, methods, solver):
         j, s, i = row["job"], row["seed"], row["index"]
         hashes[f"{j}-{s}"][i-1] = row["sha256"]
         cells.extend([[f"{m}-{i}", j, s] for m in methods])
+    if (pointing is not None) != ("pointed" in methods):
+        raise ValueError("The pointed method requires frozen RGB responses only")
+    if pointing is not None:
+        from scripts import x650_stage_pointing as points
+        scores = audit.read(pointing.with_name("pointing.json"))
+        if scores["protocol"] != points.PROTOCOL or scores["response_sha256"] != digest(pointing):
+            raise ValueError("Unverified or changed model responses")
+        source.update(pointing=str(pointing.resolve()), response_sha256=digest(pointing),
+                      answers=points.validate(pointing, root, source, admitted["slots"]))
     return dict(source, mode="run", solver=str(solver), methods=list(methods),
                 identities={m:stage.METHODS[m] for m in methods}, input=str(root),
                 source_plan_sha256=digest(root/"plan.json"), cells=cells, hashes=hashes)
@@ -173,7 +182,8 @@ def verify(root):
         expected = _expected_preparation(plan)
         _confirm_calibration(plan)
     elif plan["mode"] == "run":
-        expected = run_plan(Path(plan["input"]), plan["methods"], plan["solver"])
+        expected = run_plan(Path(plan["input"]), plan["methods"], plan["solver"],
+                            pointing=Path(plan["pointing"]) if plan.get("pointing") else None)
     else:
         raise ValueError("Unknown stage protocol")
     if expected != plan:
@@ -199,7 +209,7 @@ def _worker(mode, root, group, job, number, kit):
     if mode == "_worker":
         return stage.fly(job, cell[2], out, kit, plan["solver"], method=method,
                          target=target, source=source, hashes=hashes, expert_route=plan.get("expert_route"),
-                         assignment=audit.assignment_for(plan, cell, target))
+                         assignment=audit.assignment_for(plan, cell, target), answer=audit.answer_for(plan, cell, target))
     # Kit may terminate the interpreter during app.close(). Only the parent
     # can attest to a clean exit and bind the last files actually on disk.
     with (kit/".x650-benchmark.lock").open("a") as lock:
@@ -242,6 +252,7 @@ def main(argv=None):
     collect.add_argument("--seed", nargs="+", type=int, required=True)
     run = sub.add_parser("run")
     run.add_argument("--input", type=Path, required=True)
+    run.add_argument("--pointing", type=Path, help="Verified precomputed RGB responses for pointed")
     run.add_argument("--methods", choices=stage.METHODS, nargs="+", required=True)
     for parser in (collect, run):
         parser.add_argument("--gpu", type=int, nargs="+", required=True)
@@ -287,7 +298,7 @@ def main(argv=None):
         source = args.input.resolve()
         if any(p.is_relative_to(source) or source.is_relative_to(p) for p in [root, *args.kit_roots]):
             cli.error("Keep input, output and Kit paths separate")
-        plan = run_plan(source, args.methods, solver)
+        plan = run_plan(source, args.methods, solver, pointing=args.pointing)
     if args.dry_run:
         print(json.dumps(plan, indent=2))
         return 0

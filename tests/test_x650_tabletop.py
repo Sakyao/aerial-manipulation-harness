@@ -151,3 +151,18 @@ def test_same_plane_distractor_requires_a_real_disambiguating_point():
     with pytest.raises(p.Abstain, match="ambiguous_pickup"):
         p.locate(frame, "depth")
     assert p.locate(frame, "vlm", "[788,501,214,501]")["points"][0] == [302, 192]
+
+
+def test_cross_platform_clearance_roundoff_cannot_change_labels_counts_or_commands():
+    row = dict(clearance_m=.08370660638740471, success=True, seconds=21., model_calls=1)
+    record = dict(rows=[row], summary=dict(success=1))
+    changed = dict(row, clearance_m=float(np.nextafter(row["clearance_m"], 0.)))
+    cli.compare_summary(record, dict(record, rows=[changed]))
+    for alteration in (dict(clearance_m=.08370660638), dict(success=1), dict(model_calls=True),
+                       dict(seconds=21.-1e-14), dict(clearance_m=None), dict(clearance_m=float("nan"))):
+        with pytest.raises(ValueError):
+            cli.compare_summary(record, dict(record, rows=[dict(changed, **alteration)]))
+    with pytest.raises(ValueError):
+        cli.compare_summary(record, dict(record, rows=[]))
+    with pytest.raises(ValueError):
+        cli.compare_summary(record, dict(record, summary=dict(success=0)))

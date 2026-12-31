@@ -49,3 +49,25 @@ python -m scripts.x650_grasp_stage verify --input "$ROOT/grasp"
 ~~~
 
 准备阶段只验证进入状态及图像质量，不计为被测方法抓稳。stable 对应连续任务中的 geometry，midpoint 对应 mask。十个种子的准备计划含 110 条物理航次、120 个目标。单独报告每种方法的目标成功数与失败类型。进入和复飞过程中的故障、未覆盖目标及拒绝须保留。输入质量筛选本身可能影响分布，因此不能据此推算连续任务成绩。
+
+## 不给方法实例掩码时
+
+`pointed` 是另一条独立抓取条件。它使用相同的专家站位与观测准入。模型进程每次只收一张腕部 RGB 和一个公开目标短语，沿用[指点说明](X650_POINTING.md)中的英文提示。K1 询问岛台上的肉罐，A3 每次均询问树上的成熟黄柠檬，I3 根据工序先后询问旧件和备件。没有实例标识、种子、任务号、深度、参考点或前次回答。相同输入也各算一次推理。进程在本机同一用户下运行，未建立面对恶意代码的安全沙箱。
+
+模型按 RGB 字节摘要排序接收请求。Qwen3-VL 以 bfloat16、贪心解码、最多 56 个新词元回答一个归一化点或不可见。全部原答先写盘，随后才按实例掩码在裁判端计算命中和掩码交并比。固定中心 `[500,500]` 使用同一个分割算法，是检验专家站位是否已把目标放在中心的对照。每条输入都保留，非法回答和拒绝不会请求第二次模型调用。
+
+1. [指点工具](../src/ambench_harness/x650/point_object.py)优先提取点下方相对局部平面凸起的部分，没有合适支撑面时查找紧凑的连续深度表面。候选须含指点，大小以标定的夹爪行程限制。禁止根据实例掩码裁切、补全或吸附到最近的目标。深度缺失和不合格预测保留空掩码。
+2. [物理执行](../src/ambench_harness/x650/grasp_stage.py)按已冻结图像的摘要和原答重新分割，只把预测掩码送给和 `stable` 相同的几何搜索和夹爪安全检查。不得退回实例掩码。各组在相同入口复飞，物理裁判将拒绝计为本目标未抓稳。
+3. [独立复核](../src/ambench_harness/x650/grasp_stage_audit.py)按源输入重建候选与拒绝，侧向任务还逐段核对指令。离线复核只用已记录的回答，不重复模型推理。外部保存源码、输入计划、回答与输出的摘要以防混批。
+
+~~~bash
+src="$ROOT/entries"
+dst="$ROOT/grounding"
+python -B -m scripts.x650_stage_pointing run --input "$src" --output "$dst" --model "$MODEL" --model-gpu 3
+python -B -m scripts.x650_stage_pointing verify --input "$src" --output "$dst"
+python -B -m scripts.x650_grasp_stage run "${args[@]}" --input "$src" --methods pointed \
+  --pointing "$dst/responses.json" --output "$ROOT/predicted"
+python -B -m scripts.x650_grasp_stage verify --input "$ROOT/predicted"
+~~~
+
+离线指点与交并比见 `grounding/pointing.json`。实际抓稳率见 `predicted/report.json`。两者均以给定合格观测为前提。模型即便始终点中目标，也可能因遮挡、几何拒绝、接触滑动而抓取失败。自主寻找、抵近与交付见[桌面完整任务](X650_TABLETOP.md)。

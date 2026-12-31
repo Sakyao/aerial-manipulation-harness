@@ -95,7 +95,26 @@ def _replay_isolated(out, case, scene, data, index, packet):
     return stage.isolated_score(case, scene, data, index, receipt.get("refusal"))
 
 
-def _inspect(out, job, seed, method, target, source, hashes, result, expert_route, assignment=None):
+def _replay_action(out, model, method, frozen, case, scene, i, before, top,
+                   isolated, answer, cursor, data):
+    """Reconstruct the selection and all post-exposure side commands from the same observation."""
+    generated = {}
+    routes = []
+    stage.execute(model, method, frozen, case, scene, i, before, routes.append, generated,
+                  (lambda _grasp:None) if top else None, isolated=isolated, answer=answer)
+    recorded = read(out/"decision.json")
+    if set(generated) != set(recorded) or generated.get("perception") != recorded.get("perception"):
+        raise ValueError("Changed receipt, point or predicted region")
+    check_l1._match("replayed grasp", recorded, generated)
+    if not top:
+        stop = cursor
+        for route in routes:
+            stop = _side_route(data, stop, i, route)
+        if stop != len(data["t"]):
+            raise ValueError("Unaccounted commands after model decision")
+
+
+def _inspect(out, job, seed, method, target, source, hashes, result, expert_route, assignment=None, answer=None):
     model = X650Model("tilt")
     case, scene = read(out/"case.json"), read(out/"scene.json")
     geometry = None
@@ -167,6 +186,8 @@ def _inspect(out, job, seed, method, target, source, hashes, result, expert_rout
                 outcome = "different_start"
                 break
             if i+1 == target:
+                _replay_action(out, model, method, frozen, case, scene, i, before, top,
+                               bool(geometry), answer, cursor, data)
                 score = (_replay_isolated(out, case, scene, data, i, packet) if geometry
                          else _replay_score(out, case, scene, data))
                 check_l1._match("physical judge", result["physical_judge"], score)
@@ -227,8 +248,15 @@ def inspect_flight(root, cell, plan_data):
         target=target, retries=0, nmpc=dict(interface="native", solver="acados", failures=0)))
     with missions.mesh_receiver(), high.scene(job, "geometry"):
         row = _inspect(out, job, seed, method, target, source, hashes, result, plan_data.get("expert_route"),
-                       assignment_for(plan_data, cell, target))
+                       assignment_for(plan_data, cell, target), answer_for(plan_data, cell, target))
         return dict(row, evidence_dir=str(out), inherited=out.parent.parent != root)
+
+
+def answer_for(plan, cell, target):
+    group, job, seed = cell
+    if not group.startswith("pointed-"):
+        return None
+    return plan["answers"][f"{job}-{seed}-{target}"]
 
 
 def assignment_for(plan_data, cell, target):

@@ -14,12 +14,13 @@ from ..unified import missions
 from ..unified.stages import digest
 from . import benchmark as high
 from . import cloud_execution, cloud_grasp, cloud_strips, delivery, entry_bank, expert_view as qa
-from . import l1, rgbd, side_plan as plan, side_score, side_trial, workcell
+from . import point_object, l1, rgbd, side_plan as plan, side_score, side_trial, workcell
 from .flight import DT, HZ, DEFAULT_FORCE_LIMIT_N, DEFAULT_SLEW_REFERENCE, make_control
 from .mpc import LoadCompensation
 
 
-METHODS = dict(cloud_grasp.POLICIES, stable=cloud_strips.POLICY)
+METHODS = dict(cloud_grasp.POLICIES, stable=cloud_strips.POLICY,
+               pointed="rgb_point_depth_component_then_strips")
 TOP = tuple(j for j in workcell.JOBS if j not in high.LAMPS)
 EXPERT_ROUTE = "mesh_clearance"
 SIDE_MARGIN_M = .004
@@ -173,9 +174,19 @@ def isolated_score(case, scene, data, index, refusal):
 
 
 def execute(model, method, packet, case, report, index, prefix_ticks, move, receipt, top_run, *,
-            isolated=False):
+            isolated=False, answer=None):
     """No stage metadata, actor poses, landmarks or outcomes enter the policy."""
-    frame = {k: np.array(packet[k], copy=True) for k in qa.SENSOR}
+    if (answer is not None) != (method == "pointed"):
+        raise ValueError("Expected exactly one independent RGB answer for the pointed method")
+    if method == "pointed":
+        camera = {k:np.array(packet[k], copy=True) for k in ("rgb","depth","K","camera_to_world")}
+        if (set(answer) != {"rgb_sha256", "raw"} or
+                sha256(camera["rgb"].tobytes()).hexdigest() != answer["rgb_sha256"]):
+            raise ValueError("Mismatched RGB observation")
+        frame, receipt["perception"] = point_object.predict(camera, answer["raw"], 2*plan.OPEN)
+        method = "stable"
+    else:
+        frame = {k: np.array(packet[k], copy=True) for k in qa.SENSOR}
     view = np.array(packet["view"], copy=True)
     if top_run is not None:
         _, grasp, refusal = cloud_execution.top(model, frame, view, method)
@@ -217,7 +228,10 @@ def stage_verdict(case, index, score):
 class Flight:
     """One fresh Kit process with no retry and no post-reset teleports."""
     def __init__(self, method=None, target=None, source=None, hashes=None, *, expert_route=EXPERT_ROUTE,
-                 assignment=None):
+                 assignment=None, answer=None):
+        if (answer is not None) != (method == "pointed"):
+            raise ValueError("Wrong prediction policy")
+        self.answer = answer
         if expert_route not in (None, EXPERT_ROUTE):
             raise ValueError("Unknown expert prefix")
         self.expert_route = expert_route
@@ -339,7 +353,7 @@ class Flight:
 
                     decision = execute(model, self.method, frozen, case, report, i, before,
                                        lambda route: rec.step(i, route), receipt, transfer if top else None,
-                                       isolated=isolated)
+                                       isolated=isolated, answer=self.answer)
                     l1.save_json(out/"decision.json", receipt)
                     if isolated:
                         score = isolated_score(case, report, rec.arrays(), i, decision)
@@ -370,9 +384,9 @@ class Flight:
 
 
 def fly(job, seed, folder, kit, solver, *, method=None, target=None, source=None, hashes=None,
-        expert_route=EXPERT_ROUTE, assignment=None):
+        expert_route=EXPERT_ROUTE, assignment=None, answer=None):
     """Use the existing X650 scene, asset validation, Kit and controller setup."""
-    trial = Flight(method, target, source, hashes, expert_route=expert_route, assignment=assignment)
+    trial = Flight(method, target, source, hashes, expert_route=expert_route, assignment=assignment, answer=answer)
     args = ["--job", job, "--seed", str(seed), "--kit-root", str(kit), "--output", str(folder),
             "--arc-solver", str(solver), "--arc-native", "--fast-control", "--video"]
     if job.startswith("A"):

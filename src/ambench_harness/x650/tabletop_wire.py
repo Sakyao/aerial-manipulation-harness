@@ -1,4 +1,5 @@
 """Isolated X650 policy process. The caller transmits a bounded, typed sensor record."""
+from functools import lru_cache
 import io
 import json
 import os
@@ -110,6 +111,20 @@ def ground(rgb, instruction, checkpoint, gpu, *, python=None):
     return dict(result, prompt=question)
 
 
+@lru_cache(maxsize=1)
+def _load_model(checkpoint):
+    """Keep weights between standalone images, never attention state or answers."""
+    import torch
+    import transformers
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("No assigned inference device")
+    processor = transformers.AutoProcessor.from_pretrained(checkpoint, local_files_only=True)
+    model = transformers.Qwen3VLForConditionalGeneration.from_pretrained(
+        checkpoint, local_files_only=True, dtype=torch.bfloat16).eval().to("cuda")
+    return processor, model
+
+
 def _ground(packet, checkpoint):
     import hashlib
     from pathlib import Path
@@ -124,11 +139,7 @@ def _ground(packet, checkpoint):
     start = perf_counter()
     torch.manual_seed(101)
     checkpoint = Path(checkpoint)
-    processor = transformers.AutoProcessor.from_pretrained(checkpoint, local_files_only=True)
-    if not torch.cuda.is_available():
-        raise RuntimeError("No assigned inference device")
-    model = transformers.Qwen3VLForConditionalGeneration.from_pretrained(
-        checkpoint, local_files_only=True, dtype=torch.bfloat16).eval().to("cuda")
+    processor, model = _load_model(checkpoint)
     content = [{"type": "image"}, {"type": "text", "text": meta["prompt"]}]
     prompt = processor.apply_chat_template([{"role": "user", "content": content}],
                                            tokenize=False, add_generation_prompt=True)
@@ -147,10 +158,48 @@ def _ground(packet, checkpoint):
         device=torch.cuda.get_device_name(), dtype="bfloat16", decoding="greedy", max_tokens=56)
 
 
+def batch_ground(pairs, checkpoint, gpu):
+    """One isolated forward generation per exposure, with no trial identifiers."""
+    if not 0 < len(pairs) <= 512:
+        raise ValueError("Expected 1 to 512 exposures")
+    messages = []
+    for prompt, rgb in pairs:
+        if not isinstance(prompt, str) or not 0 < len(prompt) <= 1600:
+            raise ValueError("Expected a task instruction")
+        if rgb.dtype != np.uint8 or rgb.shape != (384, 384, 3):
+            raise ValueError("Expected wrist RGB only")
+        packet = _pack(dict(prompt=prompt), dict(rgb=rgb))
+        messages.append(len(packet).to_bytes(4, "big")+packet)
+    data = _invoke(b"".join(messages), [sys.executable, "-B", "-m", "ambench_harness.x650.tabletop_wire",
+                   "ground-batch", str(checkpoint)], timeout=max(420, 20*len(pairs)), gpu=gpu)
+    results = [json.loads(row) for row in data.splitlines()]
+    if len(results) != len(pairs):
+        raise ValueError("Missing model output")
+    return results
+
+
+def _serve_batch(stream, out, checkpoint):
+    count = 0
+    while raw := stream.read(4):
+        n = int.from_bytes(raw, "big")
+        count += 1
+        if len(raw) != 4 or not 0 < n <= MAX_BYTES or count > 512:
+            raise ValueError("Malformed image batch")
+        packet = stream.read(n)
+        if len(packet) != n:
+            raise ValueError("Truncated image")
+        response = _ground(packet, checkpoint)
+        out.write((_json(response)+"\n").encode())
+        out.flush()
+
+
 if __name__ == "__main__":
     # Library chatter must not contaminate the binary response.
     with os.fdopen(os.dup(1), "wb") as out:
         os.dup2(2, 1)
+        if len(sys.argv) == 3 and sys.argv[1] == 'ground-batch':
+            _serve_batch(sys.stdin.buffer, out, sys.argv[2])
+            raise SystemExit(0)
         data = sys.stdin.buffer.read(MAX_BYTES+1)
         if len(sys.argv) == 3 and sys.argv[1] == "ground":
             out.write(_json(_ground(data, sys.argv[2])).encode())

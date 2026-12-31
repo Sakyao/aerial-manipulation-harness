@@ -1,0 +1,212 @@
+"""Synthetic observation-only pointing, batch transport, receipt and physical plan tests."""
+from hashlib import sha256
+from io import BytesIO
+import json
+
+import numpy as np
+import pytest
+
+from ambench_harness.unified.stages import digest
+from ambench_harness.x650 import cloud_execution, grasp_stage as stage, grasp_stage_audit as audit
+from ambench_harness.x650 import point_object as point, tabletop_wire as wire
+from scripts import x650_grasp_stage as entry, x650_stage_pointing as points
+
+
+def scene(tint=1):
+    rgb = np.full((384,384,3), tint, np.uint8)
+    k = np.array([[350.,0.,191.5], [0.,350.,191.5], [0.,0.,1.]])
+    z = np.full((384,384), .6, np.float32)
+    z[171:212,170:208] = .55
+    return dict(rgb=rgb, depth=z, K=k, camera_to_world=np.eye(4))
+
+
+def test_compact_depth_segment_and_no_exposed_mask(monkeypatch):
+    frame = scene()
+    correct = frame["depth"] < .58
+    for backup in (False, True):
+        if backup:
+            monkeypatch.setattr(point.point_region, "segment", lambda *a:np.zeros_like(correct))
+        predicted, receipt = point.predict(frame, "[500,500]", .124)
+        mask = predicted["mask"]
+        assert receipt["status"] == "point" and receipt["pixel"] == [192,192]
+        assert (mask & correct).sum() / (mask | correct).sum() > .98
+        assert receipt["pixels"] == mask.sum() and receipt["region_sha256"] == sha256(mask.tobytes()).hexdigest()
+        assert not point.predict(frame, "[40,40]", .124)[0]["mask"].any()
+        assert not point.predict(frame, "[500,500]", .01)[0]["mask"].any()
+    with pytest.raises(ValueError, match="Unexpected"):
+        point.predict(dict(frame, mask=correct), "[500,500]", .124)
+    with pytest.raises(ValueError, match="travel"):
+        point.predict(frame, "[500,500]", np.inf)
+
+
+@pytest.mark.parametrize("raw,status", [
+    ("NOT_VISIBLE","not_visible"), ("","invalid"), ("[500,500] or [120,120]","invalid"),
+    ("[500,0.5]","invalid"), ("[099,32]","invalid"), ("[1001,20]","invalid")])
+def test_abstention_without_center_fallback(raw, status):
+    result, log = point.predict(scene(), raw, .124)
+    assert log["status"] == status and log["pixel"] is None
+    assert log["pixels"] == 0 and not result["mask"].any()
+
+
+@pytest.mark.parametrize("missing", [0., np.inf, np.nan, -.5])
+def test_missing_depth_no_nearest_object_substitution(missing):
+    frame = scene()
+    frame["depth"][192,192] = missing
+    assert not point.predict(frame, "[500,500]", .124)[0]["mask"].any()
+
+
+def test_pointed_stage_has_no_access_to_truth_or_hidden_fallback(tmp_path, monkeypatch):
+    class PublicOnly(dict):
+        def __getitem__(self, key):
+            if key in ("mask", "actors", "seed", "target"):
+                raise AssertionError(key)
+            return super().__getitem__(key)
+
+    frame = PublicOnly(scene(), mask=np.ones((384,384), bool), view=np.zeros(3))
+    sha = sha256(frame["rgb"].tobytes()).hexdigest()
+    seen = []
+
+    def top(_model, sensor, _view, method):
+        assert set(sensor) == {"depth","rgb","K","mask","camera_to_world"}
+        assert method == "stable"
+        seen.append(sensor["mask"].sum())
+        return "measured", None, "empty"
+    monkeypatch.setattr(cloud_execution, "top", top)
+    receipt = {}
+    args = (None, "pointed", frame, {}, {}, 0, 0, None, receipt, lambda _g: pytest.fail("no motion"))
+    answer = dict(rgb_sha256=sha, raw="NOT_VISIBLE")
+    for invalid in (None, dict(answer, rgb_sha256="other"), dict(answer, seed=1)):
+        with pytest.raises(ValueError):
+            stage.execute(*args, answer=invalid)
+    stage.execute(*args, answer=answer)
+    assert seen == [0] and receipt["refusal"] == "empty"
+    receipt.clear()
+    answer = dict(answer, raw="[500,500]")
+    stage.execute(*args, answer=answer)
+    assert 0 < seen[-1] < 2000
+    (tmp_path/"decision.json").write_text(json.dumps(receipt))
+    replay = (tmp_path, None, "pointed", frame, {}, {}, 0, 0, True, False, answer, 0, {})
+    audit._replay_action(*replay)
+    receipt["perception"]["pixels"] += 1
+    (tmp_path/"decision.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="receipt"):
+        audit._replay_action(*replay)
+
+
+def test_separate_model_worker_sees_no_filename_depth_or_identity(monkeypatch):
+    seen = []
+
+    def ground(packet, checkpoint):
+        header, rgb = wire._unpack(packet)
+        assert set(header) == {"prompt"} and set(rgb) == {"rgb"}
+        seen.append((header["prompt"], int(rgb["rgb"][0,0,0]), checkpoint))
+        return {"raw":"[501,491]"}
+
+    def invoke(stream, cmd, **kwargs):
+        out = BytesIO()
+        wire._serve_batch(BytesIO(stream), out, cmd[-1])
+        return out.getvalue()
+
+    monkeypatch.setattr(wire, "_ground", ground)
+    monkeypatch.setattr(wire, "_invoke", invoke)
+    queries = [("find it", scene(j)["rgb"]) for j in (2,1,2)]
+    assert wire.batch_ground(queries, "/checkpoint", "GPU") == [{"raw":"[501,491]"}]*3
+    assert seen == [("find it",j,"/checkpoint") for j in (2,1,2)]
+    monkeypatch.setattr(wire, "_invoke", lambda *a, **kw:b'{"raw":"NOT_VISIBLE"}\n')
+    with pytest.raises(ValueError, match="Missing"):
+        wire.batch_ground(queries, "model", "GPU")
+    for invalid in ([], [("", scene()["rgb"])], [("find it", scene()["depth"])], queries*200):
+        with pytest.raises(ValueError):
+            wire.batch_ground(invalid, "model", "GPU")
+
+
+@pytest.mark.parametrize("packet", [b"123", b"\0\0\0\0", b"\0\0\0\4x", b"1234"])
+def test_batch_corruption_refused(packet):
+    with pytest.raises(ValueError):
+        wire._serve_batch(BytesIO(packet), BytesIO(), "model")
+
+
+@pytest.fixture
+def prepared(tmp_path, monkeypatch):
+    source, model, output = [tmp_path/d for d in ("inputs", "model", "out")]
+    model.mkdir()
+    (model/"config.json").write_text("{}")
+    slots = []
+    plan = dict(mode="prepare", jobs=["K1", "A3"], targets={"K1-16":["can"],"A3-17":["lemon"]},
+                planned=2, wall_starts={"A3-17":[{"key":"test"}]})
+    for folder, job, seed, tint in (("expert","K1",16,1),("expert-1","A3",17,2)):
+        path = source/folder/f"{job}-{seed}"/"input_1.npz"
+        path.parent.mkdir(parents=True)
+        frame = scene(tint)
+        np.savez_compressed(path, **frame, mask=frame["depth"] < .58)
+        slots.append(dict(job=job,seed=seed,index=1,status="accepted",sha256=digest(path)))
+    (source/"plan.json").write_text(json.dumps(plan))
+    monkeypatch.setattr(entry,"verify",lambda root:dict(ready=True,slots=slots))
+    monkeypatch.setattr(points.parallel, "resources", lambda root:(50,0,20,{3:("GPU-1",20000)}))
+
+    def predict(queries, checkpoint, device):
+        assert checkpoint == model and device == "GPU-1"
+        assert len(queries) == 2 and all("K1" not in q and "A3" not in q for q,_ in queries)
+        return [dict(raw="[500,500]" if rgb[0,0,0] == 1 else "NOT_VISIBLE", checkpoint="model",
+                     config_sha256=digest(model/"config.json"), inference_s=.25, load_s=0.,
+                     transformers="test", torch="test", device=device, dtype="bfloat16",
+                     decoding="greedy", max_tokens=56) for _,rgb in queries]
+
+    monkeypatch.setattr(wire,"batch_ground",predict)
+    args = ["--input",str(source),"--output",str(output)]
+    points.main(["run",*args,"--model",str(model),"--model-gpu","3"])
+    return source,plan,slots,output,args
+
+
+def test_frozen_responses_join_by_exposure(prepared):
+    root, plan, slots, out, args = prepared
+    points.main(["verify",*args])
+    rows = audit.read(out/"pointing.json")
+    vlm, center = rows["totals"][-2:]
+    assert vlm["hit"] == vlm["iou50"] == 1 and center["hit"] == center["iou50"] == 2
+    assert vlm["observed"] == 2 and rows["rows"][1]["vlm"]["status"] == "not_visible"
+    responses = out/"responses.json"
+    test = entry.run_plan(root, ["pointed"], "solver", pointing=responses)
+    assert audit.answer_for(test, ("pointed-1","A3",17), 1)["raw"] == "NOT_VISIBLE"
+    assert audit.answer_for(test, ("pointed-1","K1",16), 1)["raw"] == "[500,500]"
+    assert audit.answer_for(test, ("stable-1","A3",17), 1) is None
+    with pytest.raises(ValueError):
+        entry.run_plan(root, ["pointed"], "solver")
+    with pytest.raises(ValueError):
+        entry.run_plan(root, ["midpoint"], "solver", pointing=responses)
+    rows["rows"][0]["vlm"]["hit"] = False
+    (out/"pointing.json").write_text(json.dumps(rows))
+    with pytest.raises(ValueError, match="scores"):
+        points.main(["verify",*args])
+
+
+@pytest.mark.parametrize("key", ["input","rejected","prompt","extra","source","order","decode","missing","raw"])
+def test_reject_unbound_answers(prepared, key):
+    root, plan, slots, out, _ = prepared
+    path = out/"responses.json"
+    data = audit.read(path)
+    row = data["rows"][0]
+    if key == "input":
+        (root/"expert"/"K1-16"/"input_1.npz").write_bytes(b"")
+    elif key == "rejected":
+        slots[0]["status"] = "invalid_expert_view"
+    elif key == "prompt":
+        row["question"]["prompt"] = "privileged clue"
+    elif key == "extra":
+        row["answer"]["actors"] = []
+    elif key == "source":
+        data["sources"] = {}
+    elif key == "order":
+        data["rows"].reverse()
+    elif key == "decode":
+        row["answer"]["decoding"] = "beam"
+    elif key == "missing":
+        data["rows"].pop()
+    elif key == "raw":
+        row["answer"]["raw"] = "[4,1]"
+    path.write_text(json.dumps(data))
+    if key != "raw":
+        with pytest.raises(ValueError):
+            points.validate(path,root,plan,slots)
+    with pytest.raises(ValueError):
+        entry.run_plan(root, ["pointed"], "solver", pointing=path)

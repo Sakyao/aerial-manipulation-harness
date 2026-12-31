@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 from itertools import product
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -128,6 +129,21 @@ def report(root):
     return dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary)
 
 
+def compare_summary(fresh, saved):
+    """Allow roundoff in the recomputed geometric clearance only, in metres."""
+    if set(fresh) != set(saved) or not isinstance(saved.get("rows"), list):
+        raise ValueError("Invalid summary fields")
+    cleaned = []
+    for observed, archived in zip(fresh["rows"], saved["rows"], strict=True):
+        row = dict(archived)
+        if "clearance_m" in observed and "clearance_m" in archived:
+            a, b = observed["clearance_m"], archived["clearance_m"]
+            if type(a) is type(b) is float and math.isfinite(a) and math.isfinite(b) and abs(a-b) <= 1e-12:
+                row["clearance_m"] = a
+        cleaned.append(row)
+    _assert(wire._json(fresh) == wire._json(dict(saved, rows=cleaned)), "Stored summary differs from replay")
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = cli.add_subparsers(dest="cmd", required=True)
@@ -160,7 +176,7 @@ def main(argv=None):
         return _worker(args)
     if args.cmd == "verify":
         fresh = report(args.input)
-        _assert(fresh == _load(args.input/"summary.json"), "Stored summary differs from replay")
+        compare_summary(fresh, _load(args.input/"summary.json"))
         print(json.dumps(fresh["summary"], indent=2))
         return 0
 

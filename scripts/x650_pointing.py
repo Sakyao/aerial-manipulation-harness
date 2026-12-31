@@ -9,12 +9,12 @@ from hashlib import sha256
 import io
 import json
 from pathlib import Path
-import re
 import sys
 
 import numpy as np
 from PIL import Image
 
+from ambench_harness.x650.point_object import parse as _parse
 from ambench_harness.x650.recover_vlm_worker import MODEL, Worker, validate_info
 
 if __package__:
@@ -98,19 +98,6 @@ def _request(prompt, rgb):
     stream = io.BytesIO()
     Image.fromarray(rgb).save(stream, format="PNG")
     return dict(prompt=prompt, rgb_png=base64.b64encode(stream.getvalue()).decode("ascii"))
-
-
-def _parse(raw, width, height):
-    text = raw.strip()
-    if text == "NOT_VISIBLE":
-        return "not_visible", None
-    match = re.fullmatch(r"\[\s*(0|[1-9][0-9]{0,3})\s*,\s*(0|[1-9][0-9]{0,3})\s*\]", text)
-    if match:
-        x, y = map(int, match.groups())
-        if x <= 1000 and y <= 1000:
-            # Nearest original pixel, half ties towards the larger index.
-            return "point", [(x*(width-1)+500)//1000, (y*(height-1)+500)//1000]
-    return "invalid", None
 
 
 def _receipt(question, rgb, response):
