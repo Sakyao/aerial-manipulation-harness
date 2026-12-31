@@ -32,3 +32,24 @@ python -B -m scripts.x650_tabletop verify --input "$OUT/results"
 ~~~
 
 `plan.json` 是运行前的组合与源码记录。`progress.json` 里面的基础设施异常不得计为策略失败。`summary.json` 仅在全部完成和复算通过后生成。`events.json`、`survey.npz`、`close.npz`、`predicted_region.npy` 和 `grounding.json` 随实际进入的步骤产生。策略首帧拒绝时没有后续影像属于正常停止。
+
+## 语言选择的成对干扰试验
+
+这是单独的开发试验。对一个布局保持房间、物理物品、位置、盘子和起点不变，只替换语言工单和裁判追踪的目标。同一张厨房岛台上同时放一个罐和一个柠檬，奇偶种子交换两类物体的相对位置并加扰动。命令行中 K1 和 A1 在此只表示要罐或要柠檬的工单。不能将这个房间记入农业单果任务或原九任务成绩。
+
+- 使用已经固定的桌面几何策略与模型指点策略。存在多个可搬候选时，原深度组应按既有规则报告歧义，不会静默选一个。模型只看第一张 RGB 和自然语言，点出物体及容器，后续仍使用相同的几何关联、近景采集、技能、限时和抓取检查。
+- [场景与独立裁判](../src/ambench_harness/x650/tabletop_choice.py)记录两件物品从起飞前悬停结束至最后一个动作结束的轨迹。原交付裁判独立判定目标。若非目标的可见中心相对悬停后移动曾超过 10 毫米，整单也失败。最近平面中心关联小于 80 毫米是选取诊断，单靠选中不能给交付分。
+- 每对独立运行都报告场景图层、初始物品位姿、相机内外参、深度与 RGB 的实际差异。另用[同图换指令](../scripts/x650_tabletop_language.py)消除渲染差异。每个种子固定取纯深度、罐头指令、名义条件、位置反馈组的第一张图。包括被拒绝的回合。让同一模型在单独上下文分别回答两条指令，结果冻结后才和场景对照。额外的最近图心候选不使用语言。该对照只评价感知与关联，绝不作为物理成功。
+- 以布局为配对单位，列出拒绝、选对件、两条指令都正确的布局、保护物移动及最后交付。模型权重在相邻推理请求间可以复用，不复用历史回答。有效任务失败不重放。
+
+~~~bash
+python -B -m scripts.x650_tabletop run --paired-language --jobs K1 A1 \
+  --seed 2301 2302 2303 2304 2305 2306 --modes depth vlm --responses feedback \
+  --conditions nominal --gpu 0 1 2 --per-gpu 2 --kit-roots "${kits[@]:0:6}" \
+  --arc-solver "$X650_ARC_BUILD" --model "$MODEL" --model-gpu 3 --video \
+  --output "$OUT/results"
+python -B -m scripts.x650_tabletop verify --input "$OUT/results"
+python -B -m scripts.x650_tabletop_language run --model-gpu 3 \
+  --input "$OUT/results" --output "$OUT/frozen"
+python -B -m scripts.x650_tabletop_language verify --input "$OUT/results" --output "$OUT/frozen"
+~~~

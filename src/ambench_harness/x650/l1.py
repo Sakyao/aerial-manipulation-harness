@@ -193,7 +193,7 @@ def orchard_batch(root, args):
             raise RuntimeError(f"A1-{seed} ended without a valid result")
 
 
-def main(argv=None, *, trial=None, station=None, sensor_setup=None):
+def main(argv=None, *, trial=None, station=None, sensor_setup=None, case_factory=None, scene_adder=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", choices=workcell.JOBS, default="I1")
     parser.add_argument("--seed", type=int, nargs="+", default=[101])
@@ -266,7 +266,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
             if len(args.seed) > 1:
                 out = root / f"{args.job}-{seed}"
                 out.mkdir()
-            case = workcell.make_case(seed, args.job)
+            case = (case_factory or workcell.make_case)(seed, args.job)
             prepared = workcell.compose(case, out)
             home = (station or start_position)(model, case, prepared[1])
             case.update(platform="x650_tilt", arm_init_deg=np.rad2deg(ARM).tolist(),
@@ -275,7 +275,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
             video = args.video or (args.video_first and index == 0)
             if plant is None:
                 def setup(cfg, sim_utils):
-                    report = workcell.add_scene(cfg, sim_utils, case, out, prepared=prepared)
+                    report = (scene_adder or workcell.add_scene)(cfg, sim_utils, case, out, prepared=prepared)
                     (sensor_setup or rgbd.configure)(cfg, overview=video)
                     return report
 

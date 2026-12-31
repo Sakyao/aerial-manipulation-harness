@@ -13,6 +13,7 @@ import time
 
 from ambench_harness.x650 import tabletop_policy as skills, tabletop_trial as trial, tabletop_wire as wire
 from scripts import x650_benchmark as batch, x650_parallel as parallel
+from ambench_harness.x650 import tabletop_choice as choice
 
 MODULE = "scripts.x650_tabletop"
 
@@ -44,7 +45,7 @@ def _axes(modes, responses, conditions, jobs, seeds):
 def _sources():
     folder = Path(trial.__file__).parent
     paths = [folder/(s+".py") for s in (
-        "tabletop_policy", "tabletop_trial", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
+        "tabletop_policy", "tabletop_trial", "tabletop_choice", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
         "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight")]
     return {f.name:digest(f) for f in [*paths, Path(__file__)]}
 
@@ -82,7 +83,8 @@ def _worker(args):
     out = parallel.folder(root, cell)
     if args.cmd == "_flight":
         return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
-                         lambda rgb, instruction:_point(root, plan, rgb, instruction), plan["video"])
+                         lambda rgb, instruction:_point(root, plan, rgb, instruction), plan["video"],
+                         paired_language=plan["protocol"] == choice.PROTOCOL)
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         receipt = digest(root/"plan.json")
@@ -105,7 +107,8 @@ def inspect(root, cell, track=None):
         _assert(meta["config_sha256"] == plan["model_config_sha256"] and
                 meta["checkpoint"] == Path(plan["model"]).name and meta["dtype"] == "bfloat16",
                 "Different model checkpoint")
-    row = trial.verify(folder, arm.split("-"), job, seed, video=plan["video"])
+    row = trial.verify(folder, arm.split("-"), job, seed, video=plan["video"],
+                       paired_language=plan["protocol"] == choice.PROTOCOL)
     return dict(json.loads(wire._json(row)), method=arm)
 
 
@@ -113,7 +116,7 @@ def report(root):
     plan = _load(root/"plan.json")
     expected = _axes(*(plan[k] for k in ("modes", "responses", "conditions", "jobs", "seeds")))
     _assert(expected == plan["cells"] and plan["sources"] == _sources()
-            and plan["protocol"] == trial.PROTOCOL, "Mismatched protocol or schedule")
+            and plan["protocol"] in (trial.PROTOCOL, choice.PROTOCOL), "Mismatched protocol or schedule")
     rows = [inspect(root, c) for c in expected]
     summary = {}
     for arm in sorted(set(c[0] for c in expected)):
@@ -126,7 +129,20 @@ def report(root):
                 attempted=sum(r["manipulation_attempts"] for r in group),
                 reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
                 decisions=sum(r["model_calls"] for r in group))
-    return dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary)
+    result = dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary)
+    if plan["protocol"] == choice.PROTOCOL:
+        _assert(set(plan["jobs"]) == set(trial.JOBS), "Missing second language instruction")
+        result["pairs"] = []
+        for arm in sorted({c[0] for c in expected}):
+            for seed in plan["seeds"]:
+                folders = [parallel.folder(root, [arm, job, seed]) for job in trial.JOBS]
+                pair = choice.compare(*folders)
+                group = [r for r in rows if r["seed"] == seed and r["method"] == arm]
+                pair.update(method=arm, selected=sum(r["choice"]["selected"] == "target" for r in group),
+                            protected=sum(r["choice"]["protected"] for r in group),
+                            delivered=sum(r["success"] for r in group))
+                result["pairs"].append(pair)
+    return result
 
 
 def compare_summary(fresh, saved):
@@ -170,6 +186,8 @@ def main(argv=None):
     run.add_argument("--model", type=Path)
     run.add_argument("--model-gpu", type=int)
     run.add_argument("--video", action="store_true")
+    run.add_argument("--paired-language", action="store_true",
+                     help="Both articles in one scene. Counterbalance positions and change only the instruction.")
     run.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
     if args.cmd.startswith("_"):
@@ -187,7 +205,10 @@ def main(argv=None):
             or min(args.gpu) < 0 or args.per_gpu < 1 or not 0 < args.min_disk_gib < float("inf")
             or any(k.is_relative_to(root) or root.is_relative_to(k) for k in args.kit_roots)):
         cli.error("Use distinct GPU IDs and independent Kit caches")
-    plan = dict(protocol=trial.PROTOCOL, cells=cells, jobs=args.jobs, seeds=args.seed,
+    if args.paired_language and set(args.jobs) != set(trial.JOBS):
+        cli.error("Paired language experiments require both instructions for every layout")
+    protocol = choice.PROTOCOL if args.paired_language else trial.PROTOCOL
+    plan = dict(protocol=protocol, cells=cells, jobs=args.jobs, seeds=args.seed,
                 modes=args.modes, responses=args.responses, conditions=args.conditions,
                 video=args.video, solver=str(args.arc_solver.resolve()),
                 min_disk_gib=args.min_disk_gib, sources=_sources())

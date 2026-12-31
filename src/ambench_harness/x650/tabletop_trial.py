@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ..unified import missions
-from . import check_l1, delivery, l1, rgbd, workcell
+from . import check_l1, delivery, l1, rgbd, tabletop_choice, workcell
 from . import tabletop_policy as skills, tabletop_wire as wire
 from .flight import DT, HZ, make_control
 from .model import X650Model
@@ -118,6 +118,7 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                            slew_reference=True, arc_solver=arc_solver, fast_control=True)
     rows = {k:[] for k in ("measured", "vehicle", "reference", "phase", "thrust")}
     frames, answers, calls = [], [], []
+    articles = [] if case.get('experiment') == tabletop_choice.PROTOCOL else None
 
     def sensor(name, tick):
         state = plant.state()
@@ -156,6 +157,8 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 k = len(rows["phase"])
                 state = plant.state()
                 # Private telemetry is written for the judge. Nothing reads it before the policy ends.
+                if articles is not None:
+                    articles.append(tabletop_choice.record(plant))
                 rows["measured"].append(np.r_[k/HZ, plant.stock_pose(), delivery.tcp_pose(model, state), state[5]])
                 rows["vehicle"].append(np.r_[state[0], Rotation.from_matrix(state[1]).as_quat(), state[4],
                                               state[6], state[2], state[3]])
@@ -178,6 +181,8 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
             start = np.r_[initial[0], Rotation.from_matrix(initial[1]).as_quat(), initial[4]]
             events, transfer_at, mask = _protocol(cell, sensor, lambda: np.array(plant.state()[0], copy=True),
                                                   act, decide, ask)
+            if articles is not None:
+                articles.append(tabletop_choice.record(plant))
             final = plant.state()
             final_state = np.r_[final[0], Rotation.from_matrix(final[1]).as_quat(), final[4]]
         finally:
@@ -191,8 +196,13 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
     l1.save_json(out/"events.json", events)
     # General judge sees the whole task only after every physical action.
     score = _score(case, plant.report, arrays, events, transfer_at)
+    protocol = PROTOCOL
+    if articles is not None:
+        np.save(out/"articles.npy", np.stack(articles))
+        score = tabletop_choice.audit(case, plant.report, events, arrays["measured"], np.stack(articles), score)
+        protocol = tabletop_choice.PROTOCOL
     ticks = len(rows["phase"])
-    return dict(score, protocol=PROTOCOL, cell=cell, controller=REFERENCE, hz=HZ,
+    return dict(score, protocol=protocol, cell=cell, controller=REFERENCE, hz=HZ,
                 engine="isaac_lab_physx", job=case["job"], seed=case["seed"], ticks=ticks,
                 transfer_at=transfer_at, navigation_s=(ticks if transfer_at is None else transfer_at)/HZ,
                 seconds=ticks/HZ, video_frames=len(frames), nmpc=info, policy_seconds=calls,
@@ -201,15 +211,16 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 manipulation_attempts=int(transfer_at is not None))
 
 
-def run(job, seed, out, cell, kit, solver, ground, video):
+def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False):
     if job not in JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Unsupported tabletop scene")
     args = ["--job", job, "--seed", str(seed), "--output", str(out), "--arc-native", "--fast-control",
             "--arc-solver", str(solver), "--kit-root", str(kit), "--no-active-view"]
     if video:
         args.append("--video")
+    setup = dict(case_factory=tabletop_choice.make_case, scene_adder=tabletop_choice.add_scene) if paired_language else {}
     with missions.mesh_receiver():
-        return l1.main(args, station=_station, sensor_setup=_sensor,
+        return l1.main(args, station=_station, sensor_setup=_sensor, **setup,
                        trial=partial(_run, cell=cell, ground=ground))
 
 
@@ -217,7 +228,7 @@ def _read(folder, name):
     return json.loads((folder/name).read_text())
 
 
-def verify(folder, cell, job, seed, *, video):
+def verify(folder, cell, job, seed, *, video, paired_language=False):
     """Replay measurements and commands, then apply the external judge to the untouched trace."""
     folder = Path(folder)
     result, case = _read(folder, "result.json"), _read(folder, "case.json")
@@ -267,6 +278,14 @@ def verify(folder, cell, job, seed, *, video):
         events, start, mask = _protocol(cell, camera, lambda: state()[:3], replay,
                                         partial(wire.evaluate, model), answer)
         verdict = _score(case, report, data, events, start)
+    protocol = PROTOCOL
+    if paired_language:
+        tabletop_choice.verify_case(folder, case, report)
+        poses = np.load(folder/"articles.npy", allow_pickle=False)
+        verdict = tabletop_choice.audit(case, report, events, data["measured"], poses, verdict)
+        protocol = tabletop_choice.PROTOCOL
+    elif "experiment" in case or (folder/"articles.npy").exists() or len(report["objects"]) != 1:
+        raise ValueError("Unexpected change to the single-article protocol")
     if ticks != n or bool(cell[0] == "vlm") != (folder/"grounding.json").is_file():
         raise ValueError("Unaccounted actions or inference")
     if (mask is not None) != (folder/"predicted_region.npy").exists():
@@ -275,7 +294,7 @@ def verify(folder, cell, job, seed, *, video):
         np.testing.assert_array_equal(mask, np.load(folder/"predicted_region.npy", allow_pickle=False))
     check_l1._match("events", _read(folder, "events.json"), json.loads(wire._json(events)))
     count = len(range(0, n, HZ//delivery.FPS)) if video else 0
-    expected = dict(verdict, protocol=PROTOCOL, cell=list(cell), controller=REFERENCE, hz=HZ,
+    expected = dict(verdict, protocol=protocol, cell=list(cell), controller=REFERENCE, hz=HZ,
                     engine="isaac_lab_physx", job=job, seed=seed, ticks=n,
                     seconds=n/HZ, transfer_at=start, navigation_s=(n if start is None else start)/HZ,
                     video_frames=count, model_calls=int(cell[0] == "vlm"),
