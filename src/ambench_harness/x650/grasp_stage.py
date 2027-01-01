@@ -21,8 +21,9 @@ from .mpc import LoadCompensation
 
 METHODS = dict(cloud_grasp.POLICIES, stable=cloud_strips.POLICY,
                pointed="rgb_point_depth_component_then_strips",
+               surface="rgb_point_depth_edges_and_support_then_strips",
                segmented="rgb_point_sam_max_score_then_strips")
-RGB_METHODS = ("pointed", "segmented")
+RGB_METHODS = ("pointed", "segmented", "surface")
 TOP = tuple(j for j in workcell.JOBS if j not in high.LAMPS)
 EXPERT_ROUTE = "mesh_clearance"
 SIDE_MARGIN_M = .004
@@ -186,7 +187,10 @@ def execute(model, method, packet, case, report, index, prefix_ticks, move, rece
         if (set(answer) != fields or
                 sha256(camera["rgb"].tobytes()).hexdigest() != answer["rgb_sha256"]):
             raise ValueError("Mismatched RGB observation")
-        if method == "pointed":
+        if method == "surface":
+            from . import surface_region
+            frame, receipt["perception"] = surface_region.predict(camera, answer["raw"], 2*plan.OPEN)
+        elif method == "pointed":
             frame, receipt["perception"] = point_object.predict(camera, answer["raw"], 2*plan.OPEN)
         else:
             from . import click_segment

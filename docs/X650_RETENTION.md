@@ -21,3 +21,14 @@ python -B -m scripts.x650_retention_audit --input "$BATCH/results" \
 ~~~
 
 此入口读取逐回合完整任务目录。它需要 `audit.json`、`case.json`、`result.json` 和 `states.npz`，输出 `rows.tsv`、`summary.tsv` 和有原始状态摘要的 `diagnostic.json`。先用 [九任务核验](X650_PARALLEL.md)检查来源和完整性。物理轨迹不作修改。
+
+## 单独评估独立抓取
+
+[阶段复核](../scripts/x650_stage_retention.py)只对指定工件计一次。I3 第二抓之前的专家撤出作为前置条件保留，不能重复计作方法的成绩。用相同的随动条件核对目标，另列闭合到带离期间夹爪垫片和圆柱套筒中心线在工具局部 Z 轴上投影重合长度的最小值。套筒碰撞体的轴向中心是 −3 毫米，长度 44 毫米。垫片区间来自机器人几何标定。投影重合不能证明两面接触，也不改变原有的 11 毫米位置上限。
+
+~~~bash
+python -B -m scripts.x650_stage_retention --input "$STAGE_RUN" \
+  --method stable --seed {1701..1710} --output "$NEW"
+~~~
+
+先使用阶段复核入口检查准备批次和判分，再核对同一飞行目录。每次指定一种已执行的方法，可选 `stable`、`midpoint`、`pointed`、`segmented` 和 `surface`。输入须有三项工业任务所有计划目标、完整退出凭据、原始传感器与轨迹。每个选中阶段须与该计划和原裁判相符。单独列出随动且未通过原判的数量，以及随动中轴向偏心超限的数量。未发出动作也保留在分母中。此入口不评价后续交付。
