@@ -151,3 +151,115 @@ def test_regular_and_model_aware_workers_get_both_scripts(tmp_path,monkeypatch):
     monkeypatch.setattr(trial,"_run",lambda args,options:dict(summary=dict(
         first=args.policy.name, second=args.comparison_policy.name)))
     trial.main(cmd[4:])
+
+
+def test_relative_progress_is_unit_and_direction_invariant():
+    p=public()
+    v=agent.measurements(p)
+    skills=[x["skill"] for x in p["previous"]]
+    expected=dict(remaining=5.,latest=0.,preceding=1.)
+    assert agent.stride_evidence(v,skills)==expected
+    for i in range(20):
+        rng=np.random.default_rng(i)
+        R=np.linalg.qr(rng.normal(size=(3,3)))[0]
+        assert agent.stride_evidence((v@R)*rng.uniform(.01,80.),skills)==expected
+    for n in (0,1):
+        assert set(agent.stride_evidence(v[:n+1],skills[:n]).values())=={None}
+    assert set(agent.stride_evidence(v,["observe"]*4).values())=={None}
+    assert agent.stride_evidence(np.array([[10,0,0],[8,0,0],[3,0,0],[2,0,0]],float),
+            ["continue","observe","continue"])==dict(remaining=1.,latest=.5,preceding=2.5)
+    for array,bad in ((v,skills[:-1]),(v,skills[:-1]+["force"]),(v+np.nan,skills)):
+        with pytest.raises(ValueError):
+            agent.stride_evidence(array,bad)
+
+
+def test_strictly_matched_history_numeric_and_relationships():
+    p=public()
+    original=deepcopy(p)
+    a,pixels=agent.question(p,"ratios")
+    b,other=agent.question(p,"relations")
+    note=' Comparisons: {"range":"far","latest":"low","preceding":"advancing"}'
+    assert note in b and a==b.replace(note,"")
+    assert "5.0" in a and "private-input" not in a+b and "tcp_xyz_xyzw" not in a+b
+    np.testing.assert_array_equal(pixels,other)
+    assert p==original
+    p["previous"]=[]
+    assert agent.question(p,"ratios")[0]==agent.question(p,"relations")[0]
+    for mode in agent.COMPARISONS["stride"]:
+        with pytest.raises(ValueError):
+            main.record(mode,dict(p,interruption=True),lambda *_:pytest.fail("unexpected call"))
+        for letter,(_,action) in agent.CHOICES.items():
+            record=main.record(mode,p,lambda *_:dict(raw=letter))
+            assert record["response"]["skill"]==action
+        assert main.record(mode,p,lambda *_:dict(raw="AB"))["response"]=="invalid_choice"
+
+
+def test_phase_differences_never_expose_a_diagnosis_or_override_a_reply():
+    p=public()
+    p["previous"].append(dict(p["previous"][-1],skill="observe",diagnosis="uncertain"))
+    text=agent.question(p,"relations")[0]
+    extra=json.loads(text.split(" Comparisons: ")[-1].split(". Reply")[0])
+    assert extra==dict(range="far",latest="low",preceding="low")
+    assert main.record("relations",p,lambda *_:dict(raw="C"))["response"]["skill"]=="continue"
+    p["command_delta_m"]=[.01,0,0]
+    assert '"range":"near"' in agent.question(p,"relations")[0]
+    assert main.record("relations",p,lambda *_:dict(raw="R"))["response"]["skill"]=="replan"
+
+
+def test_experiment_plan_ties_two_new_adapters_to_exact_evidence(tmp_path):
+    registered=main.plan([11,12,13,14],"a"*64,"weights","abc","stride")
+    assert registered["model_budget"]==416
+    assert registered["arms"]=={"external":"ratios","comparison":"relations"}
+    assert set(registered["adapters"])==set(agent.COMPARISONS["stride"])
+    assert len(set(registered["adapters"].values()))==2
+    with pytest.raises(ValueError):
+        main.plan([11],"a"*64,"weights","abc","other")
+    args=type("A",(),dict(output=tmp_path,arc_solver=tmp_path/"build",comparison="stride"))()
+    cmd=main.command(args,registered["cells"][0],tmp_path/"kit")
+    assert cmd[-4:]==["--policy",str(tmp_path/"ratios.py"),"--comparison-policy",str(tmp_path/"relations.py")]
+    rows=[]
+    for i,(policy,mode) in enumerate(registered["arms"].items()):
+        d=tmp_path/mode
+        d.mkdir()
+        item=main.record(mode,public(),fake)
+        main.save(tmp_path/f"reply-{i:04d}.json",item)
+        main.save(d/"input_00.json",public())
+        main.save(d/"answer_00.json",dict(response=item["response"]))
+        rows.append(dict(policy=policy,questions=1,relative=mode))
+    assert main.inventory(tmp_path,registered,rows)["model_calls"]==2
+    with pytest.raises(ValueError,match="Unmatched"):
+        main.inventory(tmp_path,dict(registered,arms=main.ARMS),rows)
+
+
+def _png(frame,level=1,info=None):
+    blob=BytesIO()
+    Image.fromarray(frame).save(blob,"PNG",compress_level=level,pnginfo=info)
+    return base64.b64encode(blob.getvalue()).decode()
+
+
+@pytest.mark.parametrize("key,shape,typ", [
+    ("rgb_png",(384,384,3),np.uint8),("depth_mm_png",(384,384),np.uint16)])
+def test_portable_packet_comparison_preserves_strict_image_and_metadata_checks(key,shape,typ):
+    from PIL.PngImagePlugin import PngInfo
+    frame=np.full(shape,13,dtype=typ)
+    p=public()
+    p["wrist"][key]=_png(frame,1)
+    q=deepcopy(p)
+    q["wrist"][key]=_png(frame,9)
+    before=deepcopy(q)
+    assert p!=q and trial.io._same_observation(p,q)
+    assert q==before
+    assert not trial.io._same_observation(p,dict(q,extra=False))
+    assert not trial.io._same_observation(p,dict(q,period_s=.53))
+    assert not trial.io._same_observation(p,dict(q,wrist=dict(q["wrist"],K=[])))
+    frame[0,0]=14
+    q["wrist"][key]=_png(frame)
+    assert not trial.io._same_observation(p,q)
+    frame[0,0]=13
+    info=PngInfo()
+    info.add_text("unexpected","metadata")
+    for bad in (_png(frame,1,info),_png(frame[1:]),"not_base64",
+                base64.b64encode(base64.b64decode(p["wrist"][key])+b"tail").decode()):
+        q["wrist"][key]=bad
+        with pytest.raises(ValueError):
+            trial.io._same_observation(p,q)

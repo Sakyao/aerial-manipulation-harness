@@ -312,7 +312,7 @@ def _answers(folder, data, policy):
         with np.load(folder/f"view_{i:02d}.npz", allow_pickle=False) as frame:
             check_l1._check_wrist_pose(name.name, model, frame, np.r_[data["base"][tick], data["arm"][tick]])
             packet = observation(data["tcp"][_grid(tick)], data["fingers"][_grid(tick)], frame, history)
-        if packet != io._read(folder/f"input_{i:02d}.json"):
+        if not io._same_observation(packet, io._read(folder/f"input_{i:02d}.json")):
             raise ValueError("Policy input is inconsistent with the sensor stream")
         if policy not in EXTERNAL and answer["response"] != decide(packet, policy):
             raise ValueError("Reference policy changed")

@@ -1,7 +1,8 @@
 """Observation-only language decision and an optional, task-independent translation tool.
 
-Both arms receive the same public instruction, RGB, action history and geometry.
-The tool changes only the representation. It cannot issue a command.
+The original tools arm summarizes a longer public history than the direct
+arm. The stride comparison uses identical inputs, normalization and prompts,
+adding only explicit comparisons to the displayed thresholds. No tool acts.
 """
 from base64 import b64decode
 from io import BytesIO
@@ -9,7 +10,11 @@ from hashlib import sha256
 import json
 import numpy as np
 
+from .progress import STALL_RATIO
+
 MODES = ("direct", "tools")
+COMPARISONS = {"basic": MODES, "stride": ("ratios", "relations")}
+ALL_MODES = MODES + COMPARISONS["stride"]
 CHOICES = {"C": ("normal", "continue"), "O": ("uncertain", "observe"),
            "R": ("deviation", "replan"), "S": ("uncertain", "stop")}
 
@@ -57,9 +62,55 @@ def tool(offsets, commands):
                 previous_positive_stride_mm=round(typical,1) if typical is not None else None)
 
 
+def stride_evidence(offsets, commands):
+    """Unitless, causal progress. Use the exact same lookback in both arms.
+
+    No endpoint, nominal speed, failure time, object or controller state is
+    known. Do not interpret a pause or a replanning request as an advance.
+    """
+    a = np.asarray(offsets,float)
+    require(a.shape == (len(commands)+1,3) and np.isfinite(a).all()
+            and all(c in {v[1] for v in CHOICES.values()} for c in commands), "Bad progress data")
+    distance = np.linalg.norm(a, axis=1)
+    advances = -np.diff(distance)
+    positive = [v for v,c in zip(advances[:-1],commands[:-1],strict=True)
+                if c == "continue" and v > 0]
+    if not positive:
+        return dict(remaining=None, latest=None, preceding=None)
+    stride = float(np.percentile(positive,75))
+    def ratio(x):
+        # Saturate extreme ratios to keep prompts bounded. Comparisons only
+        # use the displayed values, never precision hidden from the model.
+        return round(float(np.clip(x/stride,-100.,100.)),3)
+    return dict(remaining=ratio(distance[-1]), latest=ratio(advances[-1]),
+                preceding=ratio(advances[-2]))
+
+
+def _stride_text(packet, offsets, commands, annotate):
+    measured = stride_evidence(offsets, commands)
+    summary = json.dumps(measured, separators=(",",":"), allow_nan=False)
+    if annotate and measured["remaining"] is not None:
+        label = dict(range="far" if measured["remaining"] > 1 else "near",
+                     **{k:"low" if measured[k] <= STALL_RATIO else "advancing" for k in ("latest","preceding")})
+        summary += " Comparisons: "+json.dumps(label, separators=(",",":"))
+    return (
+        f"Goal: {packet['instruction']} Active operation: {packet['next_skill']}. Select the next gripper action. "
+        f"One interval is {packet['period_s']:.2f} s. Time left {packet['budget_s']:.2f} s. "
+        "Distances use a typical prior advance as one unit. Remaining > 1 is far, otherwise near. "
+        f"Progress <= {STALL_RATIO} is low, otherwise advancing. Null means still calibrating. "
+        "A deliberate observation pauses motion for one interval. "
+        "C = continue when calibrating, near, advancing, or just replanned. "
+        "O = pause to observe if far and the last continue made low progress. "
+        "R = request replanning if far and the last two intervals were continue then observe with low progress in both. "
+        "S = stop if unsafe. Do not assume any disturbance. "
+        f"Actions oldest to latest: {commands[-2:]}. Motion in stride units: {summary}. "
+        "Reply with exactly one letter: C, O, R or S."
+    )
+
+
 def question(packet, mode):
     from PIL import Image
-    require(mode in MODES, "Unknown decision ablation")
+    require(mode in ALL_MODES, "Unknown decision ablation")
     offsets = measurements(packet)
     commands = [r["skill"] for r in packet["previous"]]
     instruction, action = packet["instruction"], packet["next_skill"]
@@ -70,6 +121,10 @@ def question(packet, mode):
     with Image.open(BytesIO(frame)) as f:
         require(f.format == "PNG" and f.size == (384,384) and f.mode == "RGB", "Unexpected camera")
         image = np.array(f)
+    if mode in COMPARISONS["stride"]:
+        text = _stride_text(packet, offsets, commands, mode == "relations")
+        require(len(text) <= 1600,"Decision prompt too long")
+        return text, image
     text = (
         f"Goal: {instruction} Active operation: {action}. You control a moving gripper. "
         "Using its wrist image and measured motion, choose one next action. "

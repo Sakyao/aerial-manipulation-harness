@@ -43,7 +43,7 @@ def read(f):
 
 def adapter(mode):
     """The two client scripts differ only by their declared experimental arm."""
-    require(mode in agent.MODES,"Unknown experiment arm")
+    require(mode in agent.ALL_MODES,"Unknown experiment arm")
     return f'''import os,socket,sys
 packet = sys.stdin.buffer.readline({MAX_BYTES+1})
 if not packet.endswith(b"\\n") or len(packet) > {MAX_BYTES}:
@@ -159,28 +159,33 @@ def broker(root, ask, limit, *, parent=None, handler=Handler):
             require(not server.errors,"One or more live requests failed. Retain the unscored evidence")
 
 
-def plan(seeds,solver,checkpoint,config):
+def plan(seeds,solver,checkpoint,config,comparison="basic"):
+    require(comparison in agent.COMPARISONS,"Unknown model comparison")
+    modes=agent.COMPARISONS[comparison]
     require(0 < len(seeds) <= 4 and len(set(seeds)) == len(seeds)
             and all(type(s) is int and s>=0 for s in seeds),"Expected one to four unique seeds")
-    budget=len(seeds)*len(agent.MODES)*len(trial.CONDITIONS)*trial.QUESTIONS
+    budget=len(seeds)*len(modes)*len(trial.CONDITIONS)*trial.QUESTIONS
     require(budget<=512,"Too many prompts for a model process")
     return dict(protocol=PROTOCOL,solver=solver,checkpoint=checkpoint,config_sha256=config,seeds=seeds,
                 sources=_sources(),model_budget=budget,cells=[["matched","K3",s] for s in seeds],
-                arms=ARMS,adapters={k:sha256(adapter(k).encode()).hexdigest() for k in agent.MODES})
+                comparison=comparison,arms=dict(zip(trial.EXTERNAL,modes,strict=True)),
+                adapters={k:sha256(adapter(k).encode()).hexdigest() for k in modes})
 
 
 def command(args,cell,kit):
     root=args.output
+    first,second=agent.COMPARISONS[getattr(args,"comparison","basic")]
     return [sys.executable,"-uB","-m",trial.__name__,"run","--seed",str(cell[2]),
             "--kit-root",str(kit),"--arc-solver",str(args.arc_solver),"--output",str(parallel.folder(root,cell)),
-            "--policy",str(root/"direct.py"),"--comparison-policy",str(root/"tools.py")]
+            "--policy",str(root/(first+".py")),"--comparison-policy",str(root/(second+".py"))]
 
 
 def _cell(root,cell):
     folder=parallel.folder(root,cell)
     manifest=read(folder/"manifest.json")
     config=read(root/"plan.json")
-    expected=trial._manifest([cell[2]],config["solver"],config["adapters"]["direct"],config["adapters"]["tools"])
+    first,second=agent.COMPARISONS[config["comparison"]]
+    expected=trial._manifest([cell[2]],config["solver"],config["adapters"][first],config["adapters"][second])
     require(manifest==expected,"Wrong motion study, solver or client")
     return folder,read(folder/"summary.json")
 
@@ -210,7 +215,7 @@ def inventory(root,config,rows):
         actual[agent.signature([item["request"],item["response"]])]+=1
         latency.append(pred["inference_s"])
     for row in rows:
-        mode=ARMS.get(row["policy"])
+        mode=config["arms"].get(row["policy"])
         if mode is None:
             continue
         folder=root/row["relative"]
@@ -226,7 +231,7 @@ def inventory(root,config,rows):
 
 def verify(root):
     config=read(root/"plan.json")
-    require(config==plan(config["seeds"],config["solver"],config["checkpoint"],config["config_sha256"]),
+    require(config==plan(config["seeds"],config["solver"],config["checkpoint"],config["config_sha256"],config["comparison"]),
             "Motion plan changed")
     for label,sha in config["adapters"].items():
         require(digest(root/(label+".py"))==sha,"Different external policy")
@@ -236,10 +241,10 @@ def verify(root):
         checked=trial.verify(folder)
         require(checked==saved and len(saved["flights"])==8,"Trial scores changed")
         rows.extend(dict(r,relative=str((folder/r["folder"]).relative_to(root)),
-                         arm=ARMS.get(r["policy"],r["policy"])) for r in checked["flights"])
+                         arm=config["arms"].get(r["policy"],r["policy"])) for r in checked["flights"])
     calls=inventory(root,config,rows)
-    summary={ARMS.get(k,k):v for k,v in trial.summarize(rows).items()}
-    return dict(protocol=PROTOCOL,flights=rows,summary=summary,**calls)
+    summary={config["arms"].get(k,k):v for k,v in trial.summarize(rows).items()}
+    return dict(protocol=PROTOCOL,comparison=config["comparison"],flights=rows,summary=summary,**calls)
 
 
 def run(args):
@@ -254,7 +259,7 @@ def run(args):
             and 0 < args.min_disk_gib < float("inf") and not root.exists()
             and all(not (p.is_relative_to(root) or root.is_relative_to(p)) for p in [*kit,args.arc_solver,args.model]),
             "Expected a fresh output, independent GPU, and separate source and Kit directories")
-    config=plan(args.seed,trial.io._build(args.arc_solver),args.model.name,digest(args.model/"config.json"))
+    config=plan(args.seed,trial.io._build(args.arc_solver),args.model.name,digest(args.model/"config.json"),args.comparison)
     if args.dry_run:
         print(json.dumps(config,indent=2))
         return
@@ -267,7 +272,7 @@ def run(args):
     for k in kit:
         k.mkdir(parents=True,exist_ok=True)
     save(root/"plan.json",config)
-    for label in agent.MODES:
+    for label in config["adapters"]:
         (root/(label+".py")).write_text(adapter(label))
     with model_process(args.model,device) as ask,broker(root,ask,config["model_budget"],parent="/dev/shm"):
         code=parallel.schedule(args,config["cells"],launch_command=command,inspect_result=inspected)
@@ -290,6 +295,7 @@ def main(argv=None):
     launch.add_argument("--kit-roots",type=Path,nargs="+",required=True)
     for key in ("seed","gpu"):
         launch.add_argument("--"+key,type=int,nargs="+",required=True)
+    launch.add_argument("--comparison",choices=agent.COMPARISONS,default="basic")
     launch.add_argument("--model-gpu",type=int,required=True)
     launch.add_argument("--min-disk-gib",type=float,default=8.)
     launch.add_argument("--dry-run",action="store_true")

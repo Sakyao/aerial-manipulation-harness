@@ -69,6 +69,53 @@ def _join(a, b):
                            for k in ("tcp", "grip", "phases", "segments", "heading")))
 
 
+def _pixels(encoded):
+    """Read only the plain, single-frame PNG format produced by our sensor.
+
+    The receipt separately binds the exact encoded bytes. Different zlib builds
+    can compress the same measurements differently on another replay machine.
+    """
+    from base64 import b64decode
+    from io import BytesIO
+    from PIL import Image
+    if not isinstance(encoded, str) or not 0 < len(encoded) <= 2**20:
+        raise ValueError("Invalid camera payload")
+    raw = b64decode(encoded, validate=True)
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("Expected a PNG frame")
+    pos, kinds = 8, []
+    while pos < len(raw):
+        size = int.from_bytes(raw[pos:pos+4], "big")
+        kinds.append(raw[pos+4:pos+8])
+        pos += size+12
+    if (pos != len(raw) or len(kinds) < 3 or kinds[0] != b"IHDR" or kinds[-1] != b"IEND"
+            or set(kinds[1:-1]) != {b"IDAT"}):
+        raise ValueError("Unexpected PNG metadata or trailing bytes")
+    with Image.open(BytesIO(raw)) as im:
+        if im.format != "PNG" or im.size != (384,384):
+            raise ValueError("Incorrect PNG dimensions")
+        im.verify()
+    with Image.open(BytesIO(raw)) as im:
+        return im.mode, np.array(im)
+
+
+def _same_observation(measured, recorded):
+    """Allow only lossless encoding differences. Never change a policy packet."""
+    if not isinstance(recorded, dict) or not isinstance(recorded.get("wrist"), dict):
+        return False
+    camera = dict(recorded["wrist"])
+    for key in ("rgb_png", "depth_mm_png"):
+        a, b = measured["wrist"][key], camera.get(key)
+        if a != b:
+            first_mode, first = _pixels(a)
+            other_mode, other = _pixels(b)
+            if first_mode != other_mode or first.dtype != other.dtype or not np.array_equal(first,other):
+                return False
+            camera[key] = a
+    return json.dumps(measured, sort_keys=True, allow_nan=False) == json.dumps(
+        dict(recorded, wrist=camera), sort_keys=True, allow_nan=False)
+
+
 def observation(tcp, fingers, wrist):
     """Whitelist recent measurements, RGB-D, camera calibration and public goals only."""
     tcp, fingers = np.asarray(tcp), np.asarray(fingers)
@@ -238,7 +285,7 @@ def _replay(folder, cell, backend):
         check_l1._check_wrist_pose("door_view", side_trial.X650Model("tilt"), frame,
                                    np.r_[data["base"][HANDOFF], data["arm"][HANDOFF]])
         packet = observation(data["tcp"][SAMPLES], data["fingers"][SAMPLES], frame)
-        if packet != _read(folder/"public.json"):
+        if not _same_observation(packet, _read(folder/"public.json")):
             raise ValueError("Policy input differs from the measured observation")
         if cell["policy"] != "external" and decide(packet, cell["policy"]) != record["response"]:
             raise ValueError("Reference decision did not replay")
@@ -264,7 +311,7 @@ def _manifest(seeds, solver, script):
     cells.sort(key=lambda cell:sha256(json.dumps(cell).encode()).digest())
     for i, cell in enumerate(cells):
         cell["folder"] = f"trial_{i:04d}"
-    modules = (Path(__file__), Path(benchmark.__file__), Path(plan.__file__), Path(side_trial.__file__),
+    modules = (Path(__file__), Path(benchmark.__file__), Path(recover_protocol.__file__), Path(plan.__file__), Path(side_trial.__file__),
                Path(side_trial.side_score.__file__), Path(side_trial.side_policy.__file__), Path(missions.__file__),
                *(Path(__file__).with_name(name+".py") for name in ("shelf", "cloud_grasp", "cloud_strips",
                "cloud_execution", "grasp_safety", "scene_evidence", "rgbd", "flight", "check_side",
