@@ -16,7 +16,7 @@ JOBS=tuple(INSTRUCTIONS)
 HZ=policy.motion.HZ
 
 
-def score(case,report,data,events,ticks,started=None):
+def score(case,report,data,events,ticks,started=None,*,fixed_wrist=False):
     if (case["job"] not in JOBS or not events or started is not None
             or not 0<=ticks<=policy.MAX_S*HZ or ticks!=len(data.get("t",[]))):
         raise ValueError("Unexpected service record")
@@ -26,8 +26,10 @@ def score(case,report,data,events,ticks,started=None):
     sent=[e for e in contact if "stop_tick" in e]
     stop=events[-1].get("veto") or events[-1]["action"].get("reason")
     if ticks:
-        side_score._validate(case,report,data,max_cycles=policy.LIMIT)
-        if (not np.isfinite(data["arm_reference"]).all() or data["arm_reference"].shape!=(ticks,3)
+        side_score._validate(case,report,data,max_cycles=3 if fixed_wrist else policy.LIMIT)
+        actuated="arm_reference" in data
+        if (actuated == fixed_wrist or (actuated and (not np.isfinite(data["arm_reference"]).all()
+                or data["arm_reference"].shape!=(ticks,3)))
                 or np.max(np.linalg.norm(np.diff(data["tcp"][:,:3],axis=0),axis=1))>.03):
             raise ValueError("Missing arm command or discontinuous motion")
         verdict=high_score.evaluate(case,data["t"],data["tcp"],data["fingers"],

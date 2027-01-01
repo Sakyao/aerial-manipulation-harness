@@ -120,7 +120,7 @@ def _slide(arrays,tcp):
     return path
 
 
-def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers):
+def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers,make_prompt=prompt):
     """Bounded dispatch of decisions. No simulator, scene report or judge arguments."""
     if mode not in h.MODES:
         raise ValueError("Unknown tool")
@@ -174,7 +174,7 @@ def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers):
     for opened in (False,True):
         label="after_slide" if opened else "inventory"
         packet,e=observe(label)
-        raw=e["raw"]=ask(label,prompt(order,after_slide=opened),packet["rgb"])
+        raw=e["raw"]=ask(label,make_prompt(order,after_slide=opened),packet["rgb"])
         action=send(e,packet,dict(kind="inventory",raw=raw,allow_slide=not opened),
                     {"inspect_receiver"} if opened else {"inspect_receiver","slide"},budget_start=nav0)
         if not action:

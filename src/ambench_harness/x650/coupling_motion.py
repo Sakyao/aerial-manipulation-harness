@@ -77,9 +77,12 @@ def acquire(model,frame,tcp,location,raw,mode,segmentation):
     else:
         if segmentation is not None:
             raise ValueError("Unexpected segmentation")
-        marked,_=h.point_object.predict(frame,raw,2*OPEN)
+        from . import surface_region
+        extractor=surface_region if mode=="surface" else h.point_object
+        marked,_=extractor.predict(frame,raw,2*OPEN)
         mask=marked["mask"]
-    mask=h.supported_region(frame,mask,pixel)
+    if mode!="surface":
+        mask=h.supported_region(frame,mask,pixel)
     xyz,valid=h.camera.project(frame)
     p=xyz[mask&valid]
     require(len(p)>=cloud_grasp.MIN_POINTS,"insufficient_surface")

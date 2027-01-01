@@ -44,7 +44,7 @@ def apply_disturbance(start, goal, condition):
     return np.asarray(start) + INTERRUPT_FRACTION*np.subtract(goal, start)
 
 
-def _protocol(item, sensor, state, act, invoke, reply):
+def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
     """Harness. Blind decisions are made via invoke. This layer enforces a command budget."""
     mode, response, condition = item
     if mode not in skills.MODES or response not in skills.RESPONSES or condition not in CONDITIONS:
@@ -52,10 +52,19 @@ def _protocol(item, sensor, state, act, invoke, reply):
     events, tick = [], 0
     start = np.asarray(state(), dtype=float)
     packet = sensor("survey", tick)
+    if selector is not None:
+        choice = selector(packet)
+        if choice["skill"] == "stop":
+            stop = dict(skill="stop", reason=choice["reason"])
+            return [dict(tick=tick, action=stop, selection=choice)], None, None
+        if choice["skill"] != "overhead_transfer":
+            raise ValueError("Sensor adapter does not match measured posture")
     raw = reply(packet["rgb"]) if mode == "vlm" else None
     instruction = dict(kind="survey", mode=mode, reply=raw)
     action, data = invoke(instruction, dict(packet, base=start))
     events.append(dict(tick=tick, action=action))
+    if selector is not None:
+        events[0]["selection"] = choice
     if action["skill"] == "stop":
         return events, None, None
     if action["skill"] != "approach":
@@ -111,7 +120,7 @@ def _log_frame(out, streams):
     return writer
 
 
-def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast_control, **unused):
+def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast_control, select_skill=None, **unused):
     if not fast_control or not np.allclose(home, INITIAL):
         raise ValueError("Trial requires fixed reset and native ARC")
     control = make_control(plant, model, LoadCompensation(DT, force_limit=6.),
@@ -180,7 +189,7 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
             initial = plant.state()
             start = np.r_[initial[0], Rotation.from_matrix(initial[1]).as_quat(), initial[4]]
             events, transfer_at, mask = _protocol(cell, sensor, lambda: np.array(plant.state()[0], copy=True),
-                                                  act, decide, ask)
+                                                  act, decide, ask, selector=select_skill)
             if articles is not None:
                 articles.append(tabletop_choice.record(plant))
             final = plant.state()
@@ -206,14 +215,16 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 engine="isaac_lab_physx", job=case["job"], seed=case["seed"], ticks=ticks,
                 transfer_at=transfer_at, navigation_s=(ticks if transfer_at is None else transfer_at)/HZ,
                 seconds=ticks/HZ, video_frames=len(frames), nmpc=info, policy_seconds=calls,
-                observations=1+int((out/"close.npz").exists()), model_calls=len(answers),
+                observations=1+int((out/"close.npz").exists()), model_calls=len(answers)+int(select_skill is not None),
                 replans=sum(e["action"]["skill"] == "replan" for e in events),
                 manipulation_attempts=int(transfer_at is not None))
 
 
-def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False):
+def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False, select_skill=None):
     if job not in JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Unsupported tabletop scene")
+    if select_skill is not None and (paired_language or cell[0] != "vlm"):
+        raise ValueError("Visual selection requires a single public order")
     args = ["--job", job, "--seed", str(seed), "--output", str(out), "--arc-native", "--fast-control",
             "--arc-solver", str(solver), "--kit-root", str(kit), "--no-active-view"]
     if video:
@@ -221,14 +232,14 @@ def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=Fal
     setup = dict(case_factory=tabletop_choice.make_case, scene_adder=tabletop_choice.add_scene) if paired_language else {}
     with missions.mesh_receiver():
         return l1.main(args, station=_station, sensor_setup=_sensor, **setup,
-                       trial=partial(_run, cell=cell, ground=ground))
+                       trial=partial(_run, cell=cell, ground=ground, select_skill=select_skill))
 
 
 def _read(folder, name):
     return json.loads((folder/name).read_text())
 
 
-def verify(folder, cell, job, seed, *, video, paired_language=False):
+def verify(folder, cell, job, seed, *, video, paired_language=False, select_skill=None):
     """Replay measurements and commands, then apply the external judge to the untouched trace."""
     folder = Path(folder)
     result, case = _read(folder, "result.json"), _read(folder, "case.json")
@@ -272,11 +283,15 @@ def verify(folder, cell, job, seed, *, video, paired_language=False):
         record = _read(folder, "grounding.json")
         if record["prompt"] != skills.ground_prompt(case["instruction"]) or record["decoding"] != "greedy":
             raise ValueError("Different grounding prompt")
+        if select_skill is not None and rgb is not None:
+            from hashlib import sha256
+            if record.get("rgb_sha256") != sha256(rgb.tobytes()).hexdigest():
+                raise ValueError("Wrong model input pixels")
         return record["raw"]
 
     with missions.mesh_receiver():
         events, start, mask = _protocol(cell, camera, lambda: state()[:3], replay,
-                                        partial(wire.evaluate, model), answer)
+                                        partial(wire.evaluate, model), answer, selector=select_skill)
         verdict = _score(case, report, data, events, start)
     protocol = PROTOCOL
     if paired_language:
@@ -286,7 +301,8 @@ def verify(folder, cell, job, seed, *, video, paired_language=False):
         protocol = tabletop_choice.PROTOCOL
     elif "experiment" in case or (folder/"articles.npy").exists() or len(report["objects"]) != 1:
         raise ValueError("Unexpected change to the single-article protocol")
-    if ticks != n or bool(cell[0] == "vlm") != (folder/"grounding.json").is_file():
+    asked = cell[0] == "vlm" and events[0].get("selection", {}).get("skill") != "stop"
+    if ticks != n or asked != (folder/"grounding.json").is_file():
         raise ValueError("Unaccounted actions or inference")
     if (mask is not None) != (folder/"predicted_region.npy").exists():
         raise ValueError("Mismatched region presence")
@@ -297,7 +313,7 @@ def verify(folder, cell, job, seed, *, video, paired_language=False):
     expected = dict(verdict, protocol=protocol, cell=list(cell), controller=REFERENCE, hz=HZ,
                     engine="isaac_lab_physx", job=job, seed=seed, ticks=n,
                     seconds=n/HZ, transfer_at=start, navigation_s=(n if start is None else start)/HZ,
-                    video_frames=count, model_calls=int(cell[0] == "vlm"),
+                    video_frames=count, model_calls=int(asked)+int(select_skill is not None),
                     observations=1+int(any(e["action"]["skill"] == "inspect" for e in events)),
                     replans=sum(e["action"]["skill"] == "replan" for e in events),
                     manipulation_attempts=int(start is not None))
@@ -313,5 +329,5 @@ def verify(folder, cell, job, seed, *, video, paired_language=False):
         raise ValueError("Unexpected video evidence")
     return dict(expected, detail=verdict.get("detail"), verified=True,
                 selected_actions=[e["action"]["skill"] for e in events],
-                model_reply=answer(None) if cell[0] == "vlm" else None,
+                model_reply=answer(None) if asked else None,
                 policy_seconds=result["policy_seconds"])

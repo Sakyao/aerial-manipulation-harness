@@ -16,7 +16,7 @@ from . import point_object, side_plan as motion
 from . import tabletop_policy as camera, tabletop_wire as wire
 from .model import X650Model
 
-MODES = ("depth", "sam")
+MODES = ("depth", "sam", "surface")
 NAV_S = 40.
 PICK_S = 18.
 TRANSFER_S = 36.
@@ -198,16 +198,18 @@ def deliver(model,frame,tcp,loc,receiver,point,mode,segmentation):
     frame=camera.public_frame(frame)
     if mode not in MODES or set(receiver)!=REGION:
         raise ValueError("Unexpected manipulation request")
-    if mode=="depth":
+    if mode in ("depth","surface"):
+        from . import surface_region
         if segmentation is not None:
             raise ValueError("Unexpected region")
-        marked,receipt=point_object.predict(frame,point,2*motion.OPEN)
+        extractor=surface_region if mode=="surface" else point_object
+        marked,receipt=extractor.predict(frame,point,2*motion.OPEN)
     else:
         status,xy=point_object.parse(point,*frame["depth"].shape[::-1])
         mask=click_segment.region(frame["rgb"],xy,segmentation)
         marked=dict(frame,mask=mask)
         receipt=dict(status=status,pixel=xy,region_sha256=sha256(mask.tobytes()).hexdigest(),pixels=int(mask.sum()))
-    mask=supported_region(frame,marked["mask"],receipt["pixel"])
+    mask=(marked["mask"] if mode=="surface" else supported_region(frame,marked["mask"],receipt["pixel"]))
     marked=dict(frame,mask=mask)
     receipt.update(supported_pixels=int(mask.sum()),supported_sha256=sha256(mask.tobytes()).hexdigest())
     xyz,valid=camera.project(frame)

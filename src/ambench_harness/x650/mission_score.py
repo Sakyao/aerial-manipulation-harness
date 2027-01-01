@@ -34,7 +34,7 @@ def _reason(event):
     return event.get("veto") or event["action"].get("reason") or "decision_stopped"
 
 
-def score(case,report,data,events,ticks,starts):
+def score(case,report,data,events,ticks,starts,*,allow_pivot=False):
     if (case["job"] not in JOBS or len(data.get("t",[]))!=ticks or not events
             or len(starts)>mission_policy.MAX_ITEMS):
         raise ValueError("Invalid episode")
@@ -75,8 +75,9 @@ def score(case,report,data,events,ticks,starts):
     last=prefix
     for s,name in zip(starts,labels,strict=True):
         start,end=s["start"],s["stop"]
+        allowed=("approach","orient") if allow_pivot else ("approach",)
         if (not last<start<=end<=ticks or s["slot"]!=len(cycles) or bool(end-start)!=s["issued"]
-                or not np.all(data["phase"][last:start]=="approach")
+                or not np.isin(data["phase"][last:start],allowed).all()
                 or not np.all(data["cycle"][last:end]==s["slot"])):
             raise ValueError("Missing navigation or inconsistent contact")
         last=end

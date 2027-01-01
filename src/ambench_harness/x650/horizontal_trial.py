@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 
 from ..unified import missions
 from . import check_l1, delivery, horizontal_policy as skills, point_object, rgbd
-from . import coupling_policy, coupling_score, high_lamp, mission_policy, mission_score
+from . import coupling_policy, coupling_score, high_lamp, mission_policy, mission_score, visual_harness
 from . import shelf, side_plan as motion, side_score, side_survey as survey, side_trial
 from .l1 import save_json
 from .model import X650Model
@@ -133,9 +133,28 @@ def score(case,scene,data,events,ticks,started):
                 model_calls=sum("raw" in e for e in events),sam_calls=sum("mask_sha256" in e for e in events))
 
 
-def _roles(agenda,couplings):
-    if agenda and couplings:
+def _instruction(case):
+    return (case["instruction"] if "instruction" in case else coupling_score.INSTRUCTIONS[case["job"]])
+
+
+def _after_selection(case,scene,data,events,ticks,starts):
+    """The scene supplies a judge after execution, never a tool choice."""
+    selected=events[0]["selection"]["skill"]
+    guided=selected=="guided_transfer"
+    if case["job"] in coupling_score.JOBS:
+        verdict=coupling_score.score(case,scene,data,events,ticks,fixed_wrist=not guided)
+    else:
+        verdict=mission_score.score(case,scene,data,events,ticks,starts,allow_pivot=guided)
+    verdict.update(protocol=visual_harness.PROTOCOL,selection=events[0]["selection"],
+                   model_calls=verdict["model_calls"]+1)
+    return verdict
+
+
+def _roles(agenda,couplings,shared=False):
+    if sum(map(bool,(agenda,couplings,shared)))>1:
         raise ValueError("Select one protocol")
+    if shared:
+        return mission_score.JOBS+coupling_score.JOBS,_after_selection,visual_harness.MAX_VIEWS
     if couplings:
         return coupling_score.JOBS,coupling_score.score,coupling_policy.MAX_VIEWS
     if agenda:
@@ -143,9 +162,9 @@ def _roles(agenda,couplings):
     return JOBS,score,3
 
 
-def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False):
+def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False,shared=False):
     from PIL import Image
-    _assert(case["job"] in _roles(agenda,couplings)[0],"Expected a horizontal work order")
+    _assert(case["job"] in _roles(agenda,couplings,shared)[0],"Expected a horizontal work order")
     if video:
         side_trial._overview(plant,plant.report)
     control,offset,arm=survey.settle(plant,model,case,solver,fast_control)
@@ -169,13 +188,13 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
 
     def cut(rgb,pixel,index=0):
         meta,answer=segment(rgb,pixel)
-        save_json(out/_name("segmentation",index,agenda or couplings,"json"),dict(meta=meta,answer=answer))
+        save_json(out/_name("segmentation",index,agenda or couplings or shared,"json"),dict(meta=meta,answer=answer))
         return answer
 
     def act(tick,path,mask,index=0,arm_samples=None):
         _assert(len(rec.rows["t"])==tick,"Recorder not synchronized")
         if mask is not None:
-            np.save(out/_name("predicted_region",index,agenda or couplings,"npy"),mask)
+            np.save(out/_name("predicted_region",index,agenda or couplings or shared,"npy"),mask)
         if arm_samples is None:
             rec.step(index,path)
         else:
@@ -183,7 +202,12 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
                      offsets=coupling_policy.motion.offsets(model,arm_samples))
 
     try:
-        if couplings:
+        if shared:
+            _assert(mode=="surface","Expected the registered visual region tool")
+            events,ticks,started=visual_harness.front(
+                model,_instruction(case),sense,ask,act,route,lambda tick:rec.selected[-1]["fingers"],
+                open_tool=mission_policy.request,guide_tool=coupling_policy.request)
+        elif couplings:
             events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[case["job"]],
                     sense,ask,cut,coupling_policy.request,act,fingers=lambda tick:rec.selected[-1]["fingers"])
             started=None
@@ -196,7 +220,7 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
     finally:
         rec.close()
         info=control.controller.save(out)
-    result=_roles(agenda,couplings)[1](case,plant.report,rec.arrays(),events,ticks,started)
+    result=_roles(agenda,couplings,shared)[1](case,plant.report,rec.arrays(),events,ticks,started)
     return dict(result,mode=mode,nmpc=info,video_frames=len(rec.frames))
 
 
@@ -204,15 +228,15 @@ def _name(stem,index,agenda,suffix):
     return stem+("_"+str(index+1) if agenda else "")+"."+suffix
 
 
-def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False):
-    _assert(job in _roles(agenda,couplings)[0] and mode in skills.MODES,"Unexpected experiment cell")
+def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False):
+    _assert(job in _roles(agenda,couplings,shared)[0] and mode in skills.MODES,"Unexpected experiment cell")
     args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
     if video:
         args.append("--video")
     with shelf.work_orders(), missions.mesh_receiver():
         return side_trial.main(args,trial=partial(_run,mode=mode,ground=ground,segment=segment,
-                                                          agenda=agenda,couplings=couplings),
+                                                          agenda=agenda,couplings=couplings,shared=shared),
                                station=survey.initial,sensor_setup=survey.camera_setup)
 
 
@@ -232,9 +256,10 @@ def verify(folder,mode,job,seed,plan):
     start=survey.initial(model,case,None)
     agenda=plan.get("protocol")==mission_policy.PROTOCOL
     couplings=plan.get("protocol")==coupling_policy.PROTOCOL
-    if couplings:
+    shared=plan.get("protocol")==visual_harness.PROTOCOL
+    if couplings or (shared and job in coupling_score.JOBS):
         high_lamp.evidence(folder,job,seed)
-    _assert(job in _roles(agenda,couplings)[0] and scene["seed"]==seed and np.array_equal(start,recorded["base_init_m"]),
+    _assert(job in _roles(agenda,couplings,shared)[0] and scene["seed"]==seed and np.array_equal(start,recorded["base_init_m"]),
             "Wrong case or survey reset")
     for key in ("job","seed","target","targets","task","family","instruction","mode","version","layout"):
         check_l1._match("case."+key,recorded.get(key),case.get(key))
@@ -242,7 +267,7 @@ def verify(folder,mode,job,seed,plan):
         data=dict(archive)
     observations=_read(folder,"observations.json")
     n=len(data.get("t",[]))
-    _assert(1<=len(observations)<=_roles(agenda,couplings)[2] and result["nmpc"]["interface"]=="native","Bad survey or solver")
+    _assert(1<=len(observations)<=_roles(agenda,couplings,shared)[2] and result["nmpc"]["interface"]=="native","Bad survey or solver")
     if n:
         _assert(np.isfinite(data["thrust"]).all() and data["thrust"].min()>=-1.e-5
                 and np.max(np.linalg.norm(np.diff(data["base"][:,:3],axis=0),axis=1))<.03,
@@ -284,11 +309,14 @@ def verify(folder,mode,job,seed,plan):
                 and response["dtype"]=="bfloat16" and response["max_tokens"]==56
                 and response["checkpoint"]==Path(plan["model"]).name and response["inference_s"]>0
                 and response["config_sha256"]==plan["model_config_sha256"],"Different model or prompt")
+        if shared:
+            _assert(response.get("rgb_sha256")==sha256(rgb.tobytes()).hexdigest(),
+                    "Wrong model input pixels")
         replies.append(response["raw"])
         return response["raw"]
 
     def segment(rgb,xy,index=0):
-        name=_name("segmentation",index,agenda or couplings,"json")
+        name=_name("segmentation",index,agenda or couplings or shared,"json")
         segments.add(name)
         saved=_read(folder,name)
         _assert(saved["meta"]["dtype"]=="float32","Different visual tool")
@@ -308,12 +336,18 @@ def verify(folder,mode,job,seed,plan):
             offset=coupling_policy.motion.offsets(model,arm_samples)
         check_l1._timeline("base velocity",data["base_velocity"][s],path.base(offset)[1])
         if mask is not None:
-            name=_name("predicted_region",index,agenda or couplings,"npy")
+            name=_name("predicted_region",index,agenda or couplings or shared,"npy")
             masks.add(name)
             _assert(np.array_equal(mask,np.load(folder/name,allow_pickle=False)),
                     "Different predicted region")
 
-    if couplings:
+    if shared:
+        _assert(mode=="surface","Unexpected visual region tool")
+        events,ticks,started=visual_harness.front(
+            model,_instruction(case),sense,answer,replay,route,
+            lambda tick:observations[len(seen)-1]["fingers"],
+            open_tool=partial(mission_policy.evaluate,model),guide_tool=partial(coupling_policy.evaluate,model))
+    elif couplings:
         events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[job],
                 sense,answer,segment,partial(coupling_policy.evaluate,model),replay,
                 fingers=lambda tick:observations[len(seen)-1]["fingers"])
@@ -333,7 +367,7 @@ def verify(folder,mode,job,seed,plan):
             and {p.name for p in folder.glob("predicted_region*.npy")}==masks,
             "Different observations, visual calls or regions")
     with shelf.work_orders(), missions.mesh_receiver():
-        verdict=_roles(agenda,couplings)[1](case,scene,data,events,ticks,started)
+        verdict=_roles(agenda,couplings,shared)[1](case,scene,data,events,ticks,started)
     _assert(len(masks)==verdict["attempts"] and len(segments)==verdict["sam_calls"]
             and len(queries)==verdict["model_calls"],"Extra visual call")
     count=len(range(0,n,HZ//delivery.FPS)) if plan["video"] else 0

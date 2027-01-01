@@ -136,11 +136,11 @@ class Handler(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def broker(root, ask, limit, *, parent=None):
+def broker(root, ask, limit, *, parent=None, handler=Handler):
     with TemporaryDirectory(prefix="x6-",dir=parent) as tmp:
         name=str(Path(tmp)/"model.sock")
         require(len(os.fsencode(name))<=100,"Channel path is too long")
-        with socketserver.UnixStreamServer(name,Handler) as server:
+        with socketserver.UnixStreamServer(name,handler) as server:
             os.chmod(name,0o600)
             server.ask,server.count,server.limit,server.root,server.errors=ask,0,limit,root,[]
             thread=Thread(target=server.serve_forever,kwargs={"poll_interval":.1},daemon=True)
