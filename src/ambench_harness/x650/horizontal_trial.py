@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 
 from ..unified import missions
 from . import check_l1, delivery, horizontal_policy as skills, point_object, rgbd
-from . import mission_policy, mission_score
+from . import coupling_policy, coupling_score, high_lamp, mission_policy, mission_score
 from . import shelf, side_plan as motion, side_score, side_survey as survey, side_trial
 from .l1 import save_json
 from .model import X650Model
@@ -133,9 +133,19 @@ def score(case,scene,data,events,ticks,started):
                 model_calls=sum("raw" in e for e in events),sam_calls=sum("mask_sha256" in e for e in events))
 
 
-def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False):
+def _roles(agenda,couplings):
+    if agenda and couplings:
+        raise ValueError("Select one protocol")
+    if couplings:
+        return coupling_score.JOBS,coupling_score.score,coupling_policy.MAX_VIEWS
+    if agenda:
+        return mission_score.JOBS,mission_score.score,mission_policy.MAX_VIEWS
+    return JOBS,score,3
+
+
+def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False):
     from PIL import Image
-    _assert(case["job"] in (mission_score.JOBS if agenda else JOBS),"Expected a horizontal work order")
+    _assert(case["job"] in _roles(agenda,couplings)[0],"Expected a horizontal work order")
     if video:
         side_trial._overview(plant,plant.report)
     control,offset,arm=survey.settle(plant,model,case,solver,fast_control)
@@ -159,17 +169,25 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
 
     def cut(rgb,pixel,index=0):
         meta,answer=segment(rgb,pixel)
-        save_json(out/_name("segmentation",index,agenda,"json"),dict(meta=meta,answer=answer))
+        save_json(out/_name("segmentation",index,agenda or couplings,"json"),dict(meta=meta,answer=answer))
         return answer
 
-    def act(tick,path,mask,index=0):
+    def act(tick,path,mask,index=0,arm_samples=None):
         _assert(len(rec.rows["t"])==tick,"Recorder not synchronized")
         if mask is not None:
-            np.save(out/_name("predicted_region",index,agenda,"npy"),mask)
-        rec.step(index,path)
+            np.save(out/_name("predicted_region",index,agenda or couplings,"npy"),mask)
+        if arm_samples is None:
+            rec.step(index,path)
+        else:
+            rec.step(index,path,arm_samples=arm_samples,
+                     offsets=coupling_policy.motion.offsets(model,arm_samples))
 
     try:
-        if agenda:
+        if couplings:
+            events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[case["job"]],
+                    sense,ask,cut,coupling_policy.request,act,fingers=lambda tick:rec.selected[-1]["fingers"])
+            started=None
+        elif agenda:
             events,ticks,started=mission_policy.execute(mode,case["instruction"],sense,ask,cut,
                     mission_policy.request,act,decode=route,fingers=lambda tick:rec.selected[-1]["fingers"])
         else:
@@ -178,7 +196,7 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
     finally:
         rec.close()
         info=control.controller.save(out)
-    result=(mission_score.score if agenda else score)(case,plant.report,rec.arrays(),events,ticks,started)
+    result=_roles(agenda,couplings)[1](case,plant.report,rec.arrays(),events,ticks,started)
     return dict(result,mode=mode,nmpc=info,video_frames=len(rec.frames))
 
 
@@ -186,14 +204,15 @@ def _name(stem,index,agenda,suffix):
     return stem+("_"+str(index+1) if agenda else "")+"."+suffix
 
 
-def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False):
-    _assert(job in (mission_score.JOBS if agenda else JOBS) and mode in skills.MODES,"Unexpected experiment cell")
+def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False):
+    _assert(job in _roles(agenda,couplings)[0] and mode in skills.MODES,"Unexpected experiment cell")
     args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
     if video:
         args.append("--video")
     with shelf.work_orders(), missions.mesh_receiver():
-        return side_trial.main(args,trial=partial(_run,mode=mode,ground=ground,segment=segment,agenda=agenda),
+        return side_trial.main(args,trial=partial(_run,mode=mode,ground=ground,segment=segment,
+                                                          agenda=agenda,couplings=couplings),
                                station=survey.initial,sensor_setup=survey.camera_setup)
 
 
@@ -212,7 +231,10 @@ def verify(folder,mode,job,seed,plan):
     model=X650Model("tilt")
     start=survey.initial(model,case,None)
     agenda=plan.get("protocol")==mission_policy.PROTOCOL
-    _assert(job in (mission_score.JOBS if agenda else JOBS) and scene["seed"]==seed and np.array_equal(start,recorded["base_init_m"]),
+    couplings=plan.get("protocol")==coupling_policy.PROTOCOL
+    if couplings:
+        high_lamp.evidence(folder,job,seed)
+    _assert(job in _roles(agenda,couplings)[0] and scene["seed"]==seed and np.array_equal(start,recorded["base_init_m"]),
             "Wrong case or survey reset")
     for key in ("job","seed","target","targets","task","family","instruction","mode","version","layout"):
         check_l1._match("case."+key,recorded.get(key),case.get(key))
@@ -220,7 +242,7 @@ def verify(folder,mode,job,seed,plan):
         data=dict(archive)
     observations=_read(folder,"observations.json")
     n=len(data.get("t",[]))
-    _assert(1<=len(observations)<=(mission_policy.MAX_VIEWS if agenda else 3) and result["nmpc"]["interface"]=="native","Bad survey or solver")
+    _assert(1<=len(observations)<=_roles(agenda,couplings)[2] and result["nmpc"]["interface"]=="native","Bad survey or solver")
     if n:
         _assert(np.isfinite(data["thrust"]).all() and data["thrust"].min()>=-1.e-5
                 and np.max(np.linalg.norm(np.diff(data["base"][:,:3],axis=0),axis=1))<.03,
@@ -266,13 +288,13 @@ def verify(folder,mode,job,seed,plan):
         return response["raw"]
 
     def segment(rgb,xy,index=0):
-        name=_name("segmentation",index,agenda,"json")
+        name=_name("segmentation",index,agenda or couplings,"json")
         segments.add(name)
         saved=_read(folder,name)
         _assert(saved["meta"]["dtype"]=="float32","Different visual tool")
         return saved["answer"]
 
-    def replay(tick,path,mask,index=0):
+    def replay(tick,path,mask,index=0,arm_samples=None):
         s=slice(tick,tick+len(path))
         _assert(np.all(data["cycle"][s]==index),"Unexpected physical cycle")
         _assert(np.array_equal(data["phase"][s],path.phases)
@@ -280,14 +302,23 @@ def verify(folder,mode,job,seed,plan):
         check_l1._timeline("reference",data["reference"][s],np.column_stack([path.tcp,path.grip]))
         check_l1._timeline("heading",data["heading"][s],path.heading)
         check_l1._timeline("speed",data["velocity"][s],path.velocity)
-        check_l1._timeline("base velocity",data["base_velocity"][s],path.base(motion.posture(model)[0])[1])
+        offset=motion.posture(model)[0]
+        if arm_samples is not None:
+            check_l1._timeline("joint reference",data["arm_reference"][s],arm_samples)
+            offset=coupling_policy.motion.offsets(model,arm_samples)
+        check_l1._timeline("base velocity",data["base_velocity"][s],path.base(offset)[1])
         if mask is not None:
-            name=_name("predicted_region",index,agenda,"npy")
+            name=_name("predicted_region",index,agenda or couplings,"npy")
             masks.add(name)
             _assert(np.array_equal(mask,np.load(folder/name,allow_pickle=False)),
                     "Different predicted region")
 
-    if agenda:
+    if couplings:
+        events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[job],
+                sense,answer,segment,partial(coupling_policy.evaluate,model),replay,
+                fingers=lambda tick:observations[len(seen)-1]["fingers"])
+        started=None
+    elif agenda:
         events,ticks,started=mission_policy.execute(mode,case["instruction"],sense,answer,segment,
                 partial(mission_policy.evaluate,model),replay,decode=route,
                 fingers=lambda tick:observations[len(seen)-1]["fingers"])
@@ -302,7 +333,7 @@ def verify(folder,mode,job,seed,plan):
             and {p.name for p in folder.glob("predicted_region*.npy")}==masks,
             "Different observations, visual calls or regions")
     with shelf.work_orders(), missions.mesh_receiver():
-        verdict=(mission_score.score if agenda else score)(case,scene,data,events,ticks,started)
+        verdict=_roles(agenda,couplings)[1](case,scene,data,events,ticks,started)
     _assert(len(masks)==verdict["attempts"] and len(segments)==verdict["sam_calls"]
             and len(queries)==verdict["model_calls"],"Extra visual call")
     count=len(range(0,n,HZ//delivery.FPS)) if plan["video"] else 0

@@ -117,9 +117,10 @@ def side_pickup(view, grasp, direction):
     return path
 
 
-def side(model, frame, method, view, direction):
+def side(model, frame, method, view, direction, *, arm=None):
     """Check the motion without requesting a delivery plan or scene information."""
-    _, arm = side_plan.posture(model)
+    if arm is None:
+        _, arm = side_plan.posture(model)
     frame_rotation = model.fk(arm=arm)["gripper_tcp_link"][:3, :3]
 
     def reference(grasp):

@@ -93,6 +93,15 @@ class Schedule:
 
     def base(self, offset):
         # Turning around the pads requires translating the vehicle.
+        if np.ndim(offset)==2:
+            # The TCP moves during a posture change even with the aircraft
+            # motionless. Differentiate the base path after subtracting FK.
+            if np.shape(offset)!=self.tcp.shape or not np.isfinite(offset).all():
+                raise ValueError("One finite arm offset per tick is required")
+            c,s=np.cos(self.heading),np.sin(self.heading)
+            x,y,z=np.asarray(offset).T
+            p=self.tcp-np.column_stack((c*x-s*y,s*x+c*y,z))
+            return p,np.gradient(p,axis=0)*HZ
         if not np.any(self.heading):
             return self.tcp-offset, self.velocity
         x, y, z = offset

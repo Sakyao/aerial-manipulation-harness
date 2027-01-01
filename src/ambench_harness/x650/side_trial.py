@@ -87,10 +87,14 @@ class Recorder:
         print("Observation", record, flush=True)
         return frame, record
 
-    def step(self, index, route):
+    def step(self, index, route, *, arm_samples=None, offsets=None):
         previous = ""
         velocities = route.velocity
-        positions, base_velocity = route.base(self.offset)
+        if (arm_samples is None)!=(offsets is None):
+            raise ValueError("Provide arm commands with their calibrated offsets")
+        if arm_samples is not None and (arm_samples.shape!=(len(route),3) or not np.isfinite(arm_samples).all()):
+            raise ValueError("Invalid joint trajectory")
+        positions, base_velocity = route.base(self.offset if offsets is None else offsets)
         for i, (tcp, grip, phase, label) in enumerate(zip(route.tcp, route.grip, route.phases, route.segments)):
             tick = len(self.rows["t"])
             if previous != label:
@@ -107,7 +111,11 @@ class Recorder:
             row.update({key:_actor(self.plant, key) for key in self.keys})
             if self.video and tick % (HZ // FPS) == 0:
                 self.write_frame(tick)
-            cmd = self.control.step(state, ref, route.heading[i], self.arm, grip, base_velocity[i])
+            arm=self.arm
+            if arm_samples is not None:
+                arm=arm_samples[i]
+                row["arm_reference"]=arm
+            cmd = self.control.step(state, ref, route.heading[i], arm, grip, base_velocity[i])
             row.update(thrust=cmd.thrust, compensation=self.control.compensation.bias.copy())
             for key, value in row.items():
                 self.rows[key].append(value)

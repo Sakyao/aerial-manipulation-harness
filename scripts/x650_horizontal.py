@@ -17,8 +17,8 @@ from scripts.x650_tabletop import digest, _files, _assert, _load
 MODULE="scripts.x650_horizontal"
 
 
-def axes(modes,jobs,seeds,*,agenda=False):
-    for values,allowed in ((modes,skills.MODES),(jobs,trial.mission_score.JOBS if agenda else trial.JOBS)):
+def axes(modes,jobs,seeds,*,agenda=False,couplings=False):
+    for values,allowed in ((modes,skills.MODES),(jobs,trial._roles(agenda,couplings)[0])):
         _assert(values and set(values)<=set(allowed) and len(values)==len(set(values)),"Unexpected run axes")
     _assert(seeds and len(set(seeds))==len(seeds) and all(type(i) is int and i>=0 for i in seeds),
             "Expected unique nonnegative seeds")
@@ -31,7 +31,9 @@ def sources():
         "horizontal_policy","horizontal_trial","side_survey","point_object","click_segment",
         "side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
         "cloud_strips","tabletop_wire","tabletop_policy","point_region","workcell","shelf",
-        "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool")]
+        "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool",
+        "coupling_policy","coupling_geometry","coupling_motion","coupling_score",
+        "high_lamp","high_score","high_layout","lamp_preview","insertion")]
     files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py")])
     return {file.name:digest(file) for file in files}
 
@@ -69,7 +71,8 @@ def worker(args):
         return trial.run(args.job,args.seed,out,args.mode,args.kit,plan["solver"],
                          lambda prompt,rgb:_infer(root,plan,"ground",rgb,prompt),
                          lambda rgb,xy:_infer(root,plan,"segment",rgb,xy),plan["video"],
-                         agenda=plan["protocol"]==trial.mission_policy.PROTOCOL)
+                         agenda=plan["protocol"]==trial.mission_policy.PROTOCOL,
+                         couplings=plan["protocol"]==trial.coupling_policy.PROTOCOL)
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fingerprint=digest(root/"plan.json")
@@ -92,8 +95,9 @@ def inspect(root,cell,track=None):
 def report(root):
     plan=_load(root/"plan.json")
     agenda=plan["protocol"]==trial.mission_policy.PROTOCOL
-    cells=axes(plan["modes"],plan["jobs"],plan["seeds"],agenda=agenda)
-    _assert(plan["protocol"] in (trial.PROTOCOL,trial.mission_policy.PROTOCOL) and plan["sources"]==sources() and cells==plan["cells"],
+    couplings=plan["protocol"]==trial.coupling_policy.PROTOCOL
+    cells=axes(plan["modes"],plan["jobs"],plan["seeds"],agenda=agenda,couplings=couplings)
+    _assert(plan["protocol"] in (trial.PROTOCOL,trial.mission_policy.PROTOCOL,trial.coupling_policy.PROTOCOL) and plan["sources"]==sources() and cells==plan["cells"],
             "Unexpected schedule or source")
     rows=[inspect(root,cell) for cell in cells]
     counts={}
@@ -103,8 +107,9 @@ def report(root):
             attempted=sum(r["attempts"] for r in group),grasped=sum(r["stages"]["grasp"] is True for r in group),
             reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
             decisions=sum(r["model_calls"] for r in group),segmentations=sum(r["sam_calls"] for r in group))
-        if agenda:
+        if agenda or couplings:
             counts[mode+"/"+job].update(
+                stops=dict(Counter(r["stop_reason"] for r in group if r["stop_reason"])),
                 required=sum(r["required"] for r in group),
                 entered=sum(r["entered"] for r in group),
                 verified_grasps=sum(len(r["grasped"]) for r in group),
@@ -126,8 +131,10 @@ def main(argv=None):
     run=sub.add_parser("run")
     run.add_argument("--output",type=Path,required=True)
     run.add_argument("--seed",nargs="+",type=int,required=True)
-    run.add_argument("--agenda",action="store_true",help="Enable a visual slide or up to three distinct items")
-    run.add_argument("--jobs",nargs="+",choices=trial.mission_score.JOBS)
+    family=run.add_mutually_exclusive_group()
+    family.add_argument("--couplings",action="store_true",help="Use inspected guides or plug-in receivers")
+    family.add_argument("--agenda",action="store_true",help="Enable a visual slide or up to three distinct items")
+    run.add_argument("--jobs",nargs="+",choices=trial.mission_score.JOBS+trial.coupling_score.JOBS)
     run.add_argument("--modes",nargs="+",choices=skills.MODES,default=["depth"])
     run.add_argument("--gpu",type=int,nargs="+",required=True)
     run.add_argument("--per-gpu",type=int,default=1)
@@ -147,12 +154,14 @@ def main(argv=None):
         trial.check_l1._match("summary",_load(args.input/"summary.json"),fresh)
         print(json.dumps(fresh["summary"],indent=2))
         return 0
+    jobs=trial._roles(args.agenda,args.couplings)[0]
     if args.jobs is None:
-        args.jobs=list(trial.mission_score.JOBS if args.agenda else trial.JOBS)
-    if not args.agenda and not set(args.jobs)<=set(trial.JOBS):
-        parser.error("Multiple pickups or access require --agenda")
-    cells=axes(args.modes,args.jobs,args.seed,agenda=args.agenda)
-    protocol=trial.mission_policy.PROTOCOL if args.agenda else trial.PROTOCOL
+        args.jobs=list(jobs)
+    if not set(args.jobs)<=set(jobs):
+        parser.error("The selected work orders require the corresponding control protocol")
+    cells=axes(args.modes,args.jobs,args.seed,agenda=args.agenda,couplings=args.couplings)
+    protocol=(trial.coupling_policy.PROTOCOL if args.couplings else
+              trial.mission_policy.PROTOCOL if args.agenda else trial.PROTOCOL)
     root=args.output=args.output.resolve()
     kits=args.kit_roots=[p.resolve() for p in args.kit_roots]
     if (len(set(args.gpu))!=len(args.gpu) or min(args.gpu)<0 or args.model_gpu in args.gpu
