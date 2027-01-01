@@ -74,11 +74,12 @@ def ground_prompt(instruction):
             "If either cannot be seen, return []. No prose.")
 
 
-def coordinate_list(text, reason):
+def coordinate_list(text, reason, *, record_width=None):
     """Parse an unambiguous list of integer points and symbolic actions.
 
-    A model may group x and y together. Only remove brackets around complete
-    pairs, without guessing missing values, reordering or interpreting prose.
+    A model may group x and y together. A caller accepting a sequence of
+    fixed-width records can also opt into one list per complete record.
+    Never join partial records, reorder fields, or interpret prose.
     The individual tools validate counts, verbs, ranges and spatial separation.
     """
     require(type(text) is str and 0 < len(text) <= 256, reason)
@@ -91,7 +92,7 @@ def coordinate_list(text, reason):
         values = json.loads(payload)
     except ValueError:
         try:
-            # A comma-delimited sequence of complete pairs, with no outer list.
+            # A comma-delimited sequence of grouped fields, with no outer list.
             values = json.loads("["+payload+"]")
         except ValueError:
             raise Abstain(reason) from None
@@ -99,6 +100,10 @@ def coordinate_list(text, reason):
     require(type(values) is list, reason)
     if not any(type(v) is list for v in values):
         return values
+    if record_width is not None and all(
+            type(row) is list and len(row) == record_width
+            and all(type(field) in (int, str) for field in row) for row in values):
+        return [field for row in values for field in row]
     flat = []
     for part in values:
         if type(part) is str:

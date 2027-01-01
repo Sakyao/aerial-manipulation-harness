@@ -171,6 +171,44 @@ def test_no_hidden_fallback(raw):
     assert called==["overview_wrist"]
 
 
+@pytest.mark.parametrize("wrapper", ["{}", "[{}]", "```json\n[{}]\n```"])
+def test_whole_transfer_records_keep_the_same_semantics(wrapper):
+    _,f,_,_=image()
+    f["depth"][:]=1.1
+    first='[210,400,760,610,"lift","lower"]'
+    second='[540,220,210,400,"pull","insert"]'
+    raw=wrapper.format(first+","+second)
+    flat=first[:-1]+","+second[1:]
+    assert policy.locations(f,raw)==policy.locations(f,flat)
+    with pytest.raises(h.camera.Abstain):
+        h.camera.coordinate_list(raw, "invalid_reply")
+    # Grouping cannot bypass the same depth gate or trigger a substitute point.
+    f["depth"][:]=4.2
+    with pytest.raises(h.camera.Abstain,match="missing_range_at_click"):
+        policy.locations(f,raw)
+
+
+@pytest.mark.parametrize("bad", [
+    '[540,220,210,400,"pull"]', '[540,220,210,400,"pull","insert",9]',
+    '[540,220,210,400,"push","insert"]', '[true,220,210,400,"pull","insert"]',
+    '[540,220,210,400.0,"pull","insert"]', '[540,220,210,1001,"pull","insert"]',
+    '[540,220,210,400,"pull","insert"] extra', '[540,220],[210,400],"pull","insert"',
+    '[540,220,210,400,"pull","insert"],[20,40,302,900,"lift","lower"]',
+    '[210,400,250,450,"pull","insert"]',
+])
+def test_grouped_transfer_preserves_refusals_and_does_not_request_again(bad):
+    model,frame,tcp,_=image()
+    frame["depth"][:]=1.1
+    calls=[]
+    def ask(label,*args):
+        calls.append(label)
+        return '[210,400,760,610,"lift","lower"],'+bad
+    events,ticks=policy.execute(model,"depth","An order",lambda *a:dict(frame,tcp=tcp),
+        ask,None,partial(policy.evaluate,model),None,fingers=None)
+    assert calls==["overview_wrist"]
+    assert ticks==0 and len(events)==1 and events[0]["action"]["skill"]=="stop"
+
+
 def test_verbs_and_locations_follow_public_answer():
     m,f,p,add=image()
     f["depth"][:]=1.1

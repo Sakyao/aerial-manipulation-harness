@@ -42,12 +42,13 @@ def prompt(order,near=False):
 
 
 def locations(frame,raw):
-    v = h.camera.coordinate_list(raw, "invalid_work_order")
+    width = 6  # two points and two verbs per operation
+    v = h.camera.coordinate_list(raw, "invalid_work_order", record_width=width)
     require(v,"no_visible_work")
-    require(len(v) in (6,12),"invalid_work_order")
+    require(len(v) % width == 0 and len(v) <= LIMIT*width,"invalid_work_order")
     pairs=[]
-    for begin in range(0,len(v),6):
-        a=v[begin:begin+6]
+    for begin in range(0,len(v),width):
+        a=v[begin:begin+width]
         require(a[4] in ("lift","pull") and a[5] in ("lower","insert"),"unknown_verb")
         uv=h.camera.parse_points(json.dumps(a[:4]),frame["depth"].shape)
         obj=fit.inspection_anchor(frame,uv[0],h.MOTION[a[4]],2*motion.OPEN)
