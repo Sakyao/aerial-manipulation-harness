@@ -8,6 +8,7 @@ import traceback
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from . import cloud_execution, cloud_grasp, rgbd, workcell
 from .delivery import ARM, VIEW_TICK, execute, no_grasp
 from .flight import DT, HZ, DEFAULT_FORCE_LIMIT_N, DEFAULT_SLEW_REFERENCE, make_control
@@ -198,7 +199,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None, case_factory
     parser.add_argument("--job", choices=workcell.JOBS, default="I1")
     parser.add_argument("--seed", type=int, nargs="+", default=[101])
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default=DEFAULT_PHYSICS_DEVICE)
     parser.add_argument("--ros", action="store_true", help="Require matched ROS 2 commands at every delivery tick")
     parser.add_argument("--arc-solver", type=Path, help="Use the precompiled X650 acados solver at this path")
     parser.add_argument("--arc-native", action="store_true", help="Use native acados data transfer and warm start")
@@ -287,7 +288,8 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None, case_factory
                          force_limit=args.compensation_limit_n, timing=args.timing,
                          active_view=args.active_view, arc_solver=solver, carry_offset_m=args.carry_offset_m,
                          observation_policy=args.observation_policy, fast_control=args.fast_control)
-            save_json(out / "result.json", dict(result, device=args.device, object_mass_kg=plant.stock_mass()))
+            save_json(out / "result.json", dict(result, device=args.device, physx=plant.physx,
+                                                object_mass_kg=plant.stock_mass()))
             print(args.job, "score", seed, result["outcome"], result.get("audit", {}).get("audit_passed"), flush=True)
     except Exception:
         (out / "failure.txt").write_text(traceback.format_exc())

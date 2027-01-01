@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from .allocation import KM, MAX_THRUST
 from .model import ARM_JOINTS, GRIPPER_JOINTS, ROTOR_JOINTS, TILT_JOINTS, WORK_ARM
 
@@ -39,7 +40,7 @@ def _add_stock(cfg, sim_utils):
 class IsaacPlant:
     """The caller owns the running Kit application and the converted USD."""
 
-    def __init__(self, model, usd_path, dt, device="cpu", stock_lift=False, *,
+    def __init__(self, model, usd_path, dt, device=DEFAULT_PHYSICS_DEVICE, stock_lift=False, *,
                  setup_scene=None, start_pos=(0., 0., 1.2), start_arm=WORK_ARM, start_grip=.0156):
         import carb.settings
         from .kit_runtime import confirm_reporting_off
@@ -98,6 +99,8 @@ class IsaacPlant:
         bodies = [f"rotor_{i}" for i in range(4)] + mounts
         self.body_ids = [robot.body_names.index(n) for n in bodies]
         self.forces = torch.zeros((1, len(bodies), 3), device=robot.device, dtype=torch.float32)
+        from .physics_device import inspect_scene
+        self.physx = inspect_scene(self.sim, self.forces, device)
         self.torques = torch.zeros_like(self.forces)
         self.targets = self.forces.new_zeros((1, len(robot.joint_names)))
         self.targets[0, self.joint_ids] = self.targets.new_tensor(initial)

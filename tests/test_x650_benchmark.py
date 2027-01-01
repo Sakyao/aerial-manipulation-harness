@@ -18,7 +18,7 @@ def _arg(cmd, name):
 
 
 def _args(root, jobs=("K1",), seeds=(302, 301)):
-    return ["run", "--jobs", *jobs, "--seed", *map(str, seeds), "--kit-root", str(root.parent / "kit"),
+    return ["run", "--physics-device", "cpu", "--jobs", *jobs, "--seed", *map(str, seeds), "--kit-root", str(root.parent / "kit"),
             "--arc-solver", str(root.parent / "build"), "--output", str(root)]
 
 

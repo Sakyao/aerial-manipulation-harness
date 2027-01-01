@@ -9,6 +9,7 @@ from ..unified.stages import digest
 from . import benchmark as high, check_l1, delivery, entry_bank, expert_view as qa
 from . import grasp_stage as stage, side_plan as plan, side_score, side_trial, workcell
 from .model import X650Model
+from . import physics_device
 
 
 def read(path):
@@ -242,6 +243,7 @@ def inspect_flight(root, cell, plan_data):
             or (out/"failure.txt").exists() or receipt["files"] != evidence_files(out)):
         raise ValueError("Worker failed or evidence changed")
     result = read(out/"result.json")
+    physics_device.verify(result, physics_device.planned(plan_data))
     method, target, source, hashes = worker_args(plan_data, cell)
     check_l1._match("flight", result, dict(job=job, seed=seed, stage="grasp", rule=qa.RULE,
         engine="isaac_lab_physx", controller="arc_nmpc", method=stage.METHODS.get(method),

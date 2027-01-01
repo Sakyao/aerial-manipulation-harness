@@ -18,7 +18,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, mkdtemp
 
-from ambench_harness.x650 import benchmark, check_l1, check_side
+from ambench_harness.x650 import benchmark, check_l1, check_side, physics_device
 from ambench_harness.x650.recover_vlm_worker import WorkerUnavailable
 
 
@@ -44,6 +44,7 @@ def _validate(jobs, seeds):
 def _manifest(root):
     data = json.loads((root / "manifest.json").read_text())
     _validate(data["jobs"], data["seeds"])
+    physics_device.planned(data)
     if data["protocol"] != PROTOCOL or data["video"] not in ("first", "all"):
         raise ValueError(f"{root}: incompatible benchmark protocol")
     return data
@@ -62,6 +63,7 @@ def _command(plan, out, job, seed):
     cmd = [sys.executable, "-u", "-m", benchmark.MODULE, "_worker", PROTOCOL["method"],
            "--job", job, "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
            "--arc-solver", plan["arc_solver"], "--arc-native", "--fast-control"]
+    cmd.extend(["--device", physics_device.planned(plan)])
     if top_entry(job):
         cmd.extend(["--observation-policy", PROTOCOL["selector"], "--no-active-view", "--slew-reference",
                     "--compensation-limit-n", "6", "--carry-offset-m", "0"])
@@ -137,6 +139,7 @@ def _inspect(root, plan, job, seed):
                             error=process.get("error", f"Process exit {process['returncode']}"))
         if (out / "failure.txt").exists() or not (out / "result.json").is_file():
             return dict(row, status="infrastructure_failure", error="Simulator failed or did not finish")
+        physics_device.verify(json.loads((out/"result.json").read_text()), physics_device.planned(plan))
         replay = _replay(out, job, seed, row["video_requested"])
         json.dumps(replay, allow_nan=False)
         return dict(row, **replay, verified=True, status="verified")
@@ -188,10 +191,11 @@ def _trial(root, plan, job, seed, lock, resume, *, invoke=None, before_launch=No
     return _inspect(root, plan, job, seed)
 
 
-def _audit(dest, roots, jobs, seeds, inspect):
+def _audit(dest, roots, jobs, seeds, inspect, *, device="cpu"):
     rows = {job: [] for job in jobs}
     report = dict(protocol=PROTOCOL, inputs=list(map(str, roots)), jobs=rows, seeds=seeds,
-                  verified=False, planned=len(jobs)*len(seeds), checked=0, errors=[])
+                  verified=False, planned=len(jobs)*len(seeds), checked=0, errors=[],
+                  **physics_device.options(device))
     for job, seed in product(jobs, seeds):
         row = inspect(job, seed)
         rows[job].append(row)
@@ -208,7 +212,8 @@ def run(args, *, invoke=None, before_launch=None):
     _validate(args.jobs, args.seed)
     root, kit = args.output.resolve(), args.kit_root.resolve()
     plan = dict(protocol=PROTOCOL, jobs=args.jobs, seeds=args.seed, video=args.video,
-                kit_root=str(kit), arc_solver=str(args.arc_solver.resolve()))
+                kit_root=str(kit), arc_solver=str(args.arc_solver.resolve()),
+                **physics_device.options(getattr(args, "physics_device", "cpu")))
     if args.resume:
         if _manifest(root) != plan:
             raise ValueError("Resume requires the original jobs, seed order, video mode, solver and cache")
@@ -221,7 +226,8 @@ def run(args, *, invoke=None, before_launch=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return _audit(root, [root], args.jobs, args.seed,
                       lambda job, seed: _trial(root, plan, job, seed, lock, args.resume,
-                                               invoke=invoke, before_launch=before_launch))
+                                               invoke=invoke, before_launch=before_launch),
+                      device=physics_device.planned(plan))
 
 
 def verify(args):
@@ -229,8 +235,12 @@ def verify(args):
     if len(roots) > 1 and not args.output:
         raise ValueError("Merging shards requires --output NEW")
     sources = {}
+    devices = set()
     for root in roots:
         plan = _manifest(root)
+        devices.add(physics_device.planned(plan))
+        if len(devices) > 1:
+            raise ValueError("Cannot combine CPU and GPU physics batches")
         for key in product(plan["jobs"], plan["seeds"]):
             if key in sources:
                 raise ValueError(f"Duplicate evidence for {key[0]}-{key[1]}")
@@ -249,7 +259,7 @@ def verify(args):
         root, plan = sources[job, seed]
         return _inspect(root, plan, job, seed)
 
-    return _audit(dest, roots, jobs, seeds, inspect)
+    return _audit(dest, roots, jobs, seeds, inspect, device=devices.pop())
 
 
 def main(argv=None):
@@ -264,6 +274,7 @@ def main(argv=None):
     launch.add_argument("--kit-root", type=Path, required=True, help="Dedicated serial Kit cache per worker")
     launch.add_argument("--arc-solver", type=Path, required=True)
     launch.add_argument("--resume", action="store_true")
+    launch.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     video = launch.add_mutually_exclusive_group()
     video.add_argument("--video-first", dest="video", action="store_const", const="first",
                        help="Record the first seed of each job in this shard (default)")

@@ -24,6 +24,7 @@ from ambench_harness.x650 import (
 )
 from ambench_harness.x650.model import X650Model
 from scripts import x650_horizontal as side, x650_motion_model as process
+from ambench_harness.x650 import physics_device
 from scripts import x650_parallel as parallel, x650_tabletop as surface
 from scripts.x650_tabletop import _assert, _files, digest
 
@@ -125,9 +126,10 @@ def run_flight(folder, job, seed, kit, plan):
         order = workcell.make_case(seed, job)["instruction"]
         return overhead.run(job, seed, folder, list(TOP), kit, plan["solver"],
                             lambda rgb, text: question(overhead.skills.ground_prompt(text), rgb),
-                            plan["video"], select_skill=selection(folder, order, True))
+                            plan["video"], select_skill=selection(folder, order, True),
+                            device=physics_device.planned(plan))
     return front.run(job, seed, folder, MODE, kit, plan["solver"], question, _unused,
-                     plan["video"], shared=True)
+                     plan["video"], shared=True, device=physics_device.planned(plan))
 
 
 def _launch(action, root, cell, kit):
@@ -192,6 +194,7 @@ def inspect(root, cell, _track=None):
             and exit_record["plan_sha256"] == digest(root/"plan.json")
             and exit_record["files"] == _files(folder) and not (folder/"failure.txt").exists(),
             "Changed evidence or unscored flight")
+    physics_device.verify(read(folder/"result.json"), physics_device.planned(plan))
     result = verify_flight(folder, cell[1], cell[2], plan)
     calls = list(model_records(folder, plan))
     _assert(len(calls) == result["model_calls"], "Unaccounted model calls")
@@ -228,7 +231,8 @@ def report(root):
             choices=dict(Counter(r["selection"]["skill"] for r in group)),
             failures=dict(Counter(r.get("stop_reason") or r["outcome"] for r in group if not r["success"])))
     _assert(count == totals["all"]["model_calls"], "Missing model receipts")
-    return dict(protocol=agent.PROTOCOL, verified=len(rows), summary=totals, rows=rows)
+    return dict(protocol=agent.PROTOCOL, verified=len(rows), summary=totals, rows=rows,
+                **physics_device.options(physics_device.planned(plan)))
 
 
 def run(args):
@@ -242,9 +246,10 @@ def run(args):
                     for k in [*kits, args.arc_solver.resolve(), args.model.resolve()]),
             "Use independent storage, dedicated Kit paths, and separate graphics and inference cards")
     plan = dict(protocol=agent.PROTOCOL, jobs=args.jobs, seeds=args.seed, cells=grid,
-                model=str(args.model.resolve()), model_config_sha256=digest(args.model/"config.json"),
+                model=str(args.model.resolve()), model_gpu=args.model_gpu,
+                model_config_sha256=digest(args.model/"config.json"),
                 model_budget=len(grid)*agent.MAX_CALLS, solver=str(args.arc_solver.resolve()),
-                video=args.video, sources=_sources())
+                video=args.video, sources=_sources(), **physics_device.options(args.physics_device))
     if args.dry_run:
         print(json.dumps(plan, indent=2))
         return 0
@@ -283,6 +288,7 @@ def main(argv=None):
     launch.add_argument("--jobs", choices=JOBS, nargs="+", default=list(JOBS))
     for option in ("arc-solver", "output", "model"):
         launch.add_argument("--"+option, type=Path, required=True)
+    launch.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     launch.add_argument("--gpu", type=int, nargs="+", required=True)
     launch.add_argument("--kit-roots", type=Path, nargs="+", required=True)
     launch.add_argument("--model-gpu", type=int, required=True)

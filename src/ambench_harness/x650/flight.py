@@ -10,6 +10,7 @@ from time import perf_counter_ns
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from .allocation import Allocator
 from .model import GRIPPER_JOINTS, WORK_ARM, X650Model
 from .mpc import HoverMPC, LoadCompensation
@@ -271,7 +272,7 @@ def main():
     parser.add_argument("--fast-control", action="store_true", help="Batch X650 control math with --arc-native")
     parser.add_argument("--arc-solver", type=Path, help="Precompiled X650 acados directory (tilt only)")
     parser.add_argument("--seconds", type=float)
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default=DEFAULT_PHYSICS_DEVICE)
     parser.add_argument("--ros", action="store_true")
     parser.add_argument("--stock-lift", action="store_true",
                         help="Isaac Lab only, scripted lift of the calibration block")

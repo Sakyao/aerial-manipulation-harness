@@ -87,6 +87,8 @@ def _read_audit(path, roots, digests=None):
     for source in data["inputs"]:
         root = _mapped(source, roots)
         plan = batch._manifest(root)
+        _require(batch.physics_device.planned(plan) == batch.physics_device.planned(data),
+                 "Audit and manifest disagree on the physics device")
         _require(plan == _load(root/"manifest.json"), "Manifest changed while reading")
         for key in product(plan["jobs"], plan["seeds"]):
             _require(key not in sources, f"Duplicate source for {key}")
@@ -261,6 +263,7 @@ def scored_pick(span):
 
 def collect(inputs, roots=(), partial=False, digests=None):
     registry, records, seen = set(), {}, set()
+    devices = set()
     for source in inputs:
         audit = Path(source).resolve()
         if audit.is_dir():
@@ -268,6 +271,8 @@ def collect(inputs, roots=(), partial=False, digests=None):
         keys, entries, sources = _read_audit(audit, roots, digests)
         _require(not registry.intersection(keys), "Duplicate job/seed across audit files")
         registry.update(keys)
+        devices.update(batch.physics_device.planned(p) for _, p in sources.values())
+        _require(len(devices) == 1, "Cannot pool CPU and GPU physics results")
         for key, row in zip(keys, entries):
             data = dict(job=key[0], seed=key[1], status=row["status"], detail=row.get("error", ""),
                         directory=row.get("directory", ""))
@@ -287,6 +292,9 @@ def collect(inputs, roots=(), partial=False, digests=None):
     rows = [records.get((j, s), dict(job=j, seed=s, status="pending", detail="无已核验记录")) for j, s in GRID]
     if not partial:
         _require(all(r["status"] == "verified" for r in rows), "Incomplete benchmark matrix. Use --partial for a draft")
+    if devices:
+        for row in rows:
+            row.update(batch.physics_device.options(next(iter(devices))))
     return rows
 
 
@@ -351,7 +359,9 @@ def summarize(records, *, partial):
         levels.append(dict(level=level, jobs=[t["job"] for t in selected], gap=gap,
                            conclusion=reason+"，未证明难度相当"))
     totals = {k: sum(t[k] for t in tasks) for k in ("episodes", "successes", "targets", "entered", "grasped")}
-    return dict(mode="进度稿" if partial else "完整批次", protocol=batch.PROTOCOL, seeds=list(SEEDS),
+    devices = {batch.physics_device.planned(r) for r in records}
+    _require(len(devices) == 1, "Cannot pool CPU and GPU physics results")
+    return dict(physics_device=devices.pop(), mode="进度稿" if partial else "完整批次", protocol=batch.PROTOCOL, seeds=list(SEEDS),
                 expected_runs=len(GRID), expected_targets=sum(TARGETS.values())*len(SEEDS),
                 statuses=dict(Counter(r["status"] for r in records)), tasks=tasks, totals=totals, macro=macro,
                 stages=stages, levels=levels, records=records)
@@ -384,7 +394,8 @@ def _document(report):
     view_policy = ("每个目标只观测一次，失败后不重抓。" if report.get("protocol", {}).get("viewpoint_mode") == "single"
                    else "允许闭爪前调整观察位，无失败重抓。")
     partial = mode == "进度稿"
-    lines = [f"# X650 空中操作九任务评测（{mode}）", ""]
+    lines = [f"# X650 空中操作九任务评测（{mode}）", "",
+             f"PhysX 计算设备为 `{batch.physics_device.planned(report)}`。", ""]
     if partial:
         lines.extend(["**批次尚未定稿。表中只统计已复核回合，未运行、仿真异常和证据异常均不计为任务失败。**", ""])
     lines += [

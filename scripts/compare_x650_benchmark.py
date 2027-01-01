@@ -212,6 +212,8 @@ def _interval(draws):
 
 def compare(primary, baseline):
     """Pair independent audits before computing any contrast, retaining each seed as one block."""
+    _require(export.batch.physics_device.planned(primary) == export.batch.physics_device.planned(baseline),
+             "Method comparison requires the same physics device")
     lookup = []
     for report in (primary, baseline):
         rows = report["records"]

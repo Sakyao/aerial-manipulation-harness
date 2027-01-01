@@ -8,7 +8,7 @@ from scripts import x650_parallel as p
 
 
 def args(root):
-    return ["--gpu","0","2","3","--per-gpu","3","--kit-roots",str(root/"k0"),str(root/"k1"),
+    return ["--physics-device","cpu","--gpu","0","2","3","--per-gpu","3","--kit-roots",str(root/"k0"),str(root/"k1"),
             "--arc-solver",str(root),"--output",str(root/"out"),"--methods","geometry","mask",
             "--seed","1201","1202"]
 

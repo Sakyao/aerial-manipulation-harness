@@ -14,6 +14,14 @@ python -u -m scripts.x650_parallel "${opts[@]}" --methods geometry mask \
 
 每个任务、方法、种子使用一个独立进程。两种方法共 180 个回合，单用 `--methods geometry` 为 90 个。调度器会检查显存、内存压力、空闲磁盘和 Kit 锁。`plan.json` 给出固定清单，`progress.json` 的 `checked` 只表示复核完毕。`rows[].success` 才表示物理成功。`issues` 中的异常须诊断和保留。相同计划的 `--resume` 只承接已核验单元，不能重抽失败种子。
 
+## 物理设备与卡号
+
+新建 X650 连续任务和独立抓取准备批次默认用 GPU 运行 PhysX。`--gpu 0 1` 指定调度可用的物理卡。调度器按卡的 UUID 限定子进程可见设备，所以两个进程都可以显示 `cuda:0`。用启动日志中的卡号确认分配。每个进程运行一个环境，实际并发还受独立 Kit 缓存数量和资源检查限制。ARC 原生求解器与视觉模型的设备配置独立。
+
+显式 CPU 对照使用 `--physics-device cpu`，相机渲染仍需要显卡。旧计划缺少 `physics_device` 时按 CPU 处理，续跑旧批次也要显式指定 CPU。独立抓取的执行阶段沿用准备批次的设备。更换后端请创建新目录，同一批次禁止混合两种设备。
+
+核对 GPU 运行时，先看 `plan.json` 中的 `physics_device`，再看每个回合 `result.json` 中的 `physx`。要求 `gpu_dynamics=true`、`broadphase="GPU"`、`tensor_device="cuda:0"`。这些值来自初始化后的物理场景和运行时张量。用同一任务、种子与控制器比较两种后端的耗时和物理结局，分别报告。
+
 ## 复核
 
 ~~~bash

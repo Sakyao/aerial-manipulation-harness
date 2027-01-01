@@ -12,6 +12,7 @@ import sys
 import time
 
 from ambench_harness.x650 import tabletop_policy as skills, tabletop_trial as trial, tabletop_wire as wire
+from ambench_harness.x650 import physics_device
 from scripts import x650_benchmark as batch, x650_parallel as parallel
 from ambench_harness.x650 import tabletop_choice as choice
 
@@ -45,7 +46,7 @@ def _axes(modes, responses, conditions, jobs, seeds):
 def _sources():
     folder = Path(trial.__file__).parent
     paths = [folder/(s+".py") for s in (
-        "tabletop_policy", "tabletop_trial", "tabletop_choice", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
+        "physics_device", "isaac_plant", "tabletop_policy", "tabletop_trial", "tabletop_choice", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
         "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight")]
     return {f.name:digest(f) for f in [*paths, Path(__file__)]}
 
@@ -84,7 +85,7 @@ def _worker(args):
     if args.cmd == "_flight":
         return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
                          lambda rgb, instruction:_point(root, plan, rgb, instruction), plan["video"],
-                         paired_language=plan["protocol"] == choice.PROTOCOL)
+                         paired_language=plan["protocol"] == choice.PROTOCOL, device=physics_device.planned(plan))
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         receipt = digest(root/"plan.json")
@@ -101,6 +102,7 @@ def inspect(root, cell, track=None):
             receipt["plan_sha256"] == digest(root/"plan.json") and receipt["files"] == _files(folder)
             and not (folder/"failure.txt").exists(), "Changed flight files or abnormal worker exit")
     plan = _load(root/"plan.json")
+    physics_device.verify(_load(folder/"result.json"), physics_device.planned(plan))
     arm, job, seed = cell
     if arm.startswith("vlm-"):
         meta = _load(folder/"grounding.json")
@@ -129,7 +131,8 @@ def report(root):
                 attempted=sum(r["manipulation_attempts"] for r in group),
                 reasons=dict(Counter(r.get("detail") or r["outcome"] for r in group)),
                 decisions=sum(r["model_calls"] for r in group))
-    result = dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary)
+    result = dict(protocol=plan["protocol"], verified=len(rows), rows=rows, summary=summary,
+                  **physics_device.options(physics_device.planned(plan)))
     if plan["protocol"] == choice.PROTOCOL:
         _assert(set(plan["jobs"]) == set(trial.JOBS), "Missing second language instruction")
         result["pairs"] = []
@@ -178,6 +181,7 @@ def main(argv=None):
     run.add_argument("--modes", choices=skills.MODES, nargs="+", default=["depth"])
     run.add_argument("--responses", choices=skills.RESPONSES, nargs="+", default=["feedback"])
     run.add_argument("--conditions", choices=trial.CONDITIONS, nargs="+", default=["nominal"])
+    run.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     run.add_argument("--gpu", type=int, nargs="+", required=True)
     run.add_argument("--min-disk-gib", type=float, default=8.)
     run.add_argument("--per-gpu", type=int, default=2)
@@ -211,7 +215,7 @@ def main(argv=None):
     plan = dict(protocol=protocol, cells=cells, jobs=args.jobs, seeds=args.seed,
                 modes=args.modes, responses=args.responses, conditions=args.conditions,
                 video=args.video, solver=str(args.arc_solver.resolve()),
-                min_disk_gib=args.min_disk_gib, sources=_sources())
+                min_disk_gib=args.min_disk_gib, sources=_sources(), **physics_device.options(args.physics_device))
     if "vlm" in args.modes:
         if (args.model is None or args.model_gpu is None or args.model_gpu in args.gpu
                 or args.model_gpu < 0):

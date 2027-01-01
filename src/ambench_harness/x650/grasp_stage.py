@@ -10,6 +10,7 @@ from io import BytesIO
 
 import numpy as np
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from ..unified import missions
 from ..unified.stages import digest
 from . import benchmark as high
@@ -401,11 +402,11 @@ class Flight:
 
 
 def fly(job, seed, folder, kit, solver, *, method=None, target=None, source=None, hashes=None,
-        expert_route=EXPERT_ROUTE, assignment=None, answer=None):
+        expert_route=EXPERT_ROUTE, assignment=None, answer=None, device=DEFAULT_PHYSICS_DEVICE):
     """Use the existing X650 scene, asset validation, Kit and controller setup."""
     trial = Flight(method, target, source, hashes, expert_route=expert_route, assignment=assignment, answer=answer)
     args = ["--job", job, "--seed", str(seed), "--kit-root", str(kit), "--output", str(folder),
-            "--arc-solver", str(solver), "--arc-native", "--fast-control", "--video"]
+            "--device", device, "--arc-solver", str(solver), "--arc-native", "--fast-control", "--video"]
     if job.startswith("A"):
         high.assets._assets()
     with missions.mesh_receiver(), high.scene(job, "geometry"):

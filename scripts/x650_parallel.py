@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence
+from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence, physics_device
 from scripts import x650_benchmark as batch
 
 RUNNERS = {"full": benchmark, "aligned": benchmark_assembly,
@@ -48,9 +48,12 @@ def choose(args, stats, active, now):
 def command(args, cell, kit):
     runner = RUNNERS[getattr(args, "track", "full")]
     method, job, seed = cell
-    return [sys.executable, "-uB", "-m", runner.MODULE, method, "run", "--jobs", job,
+    cmd = [sys.executable, "-uB", "-m", runner.MODULE, method, "run", "--jobs", job,
             "--seed", str(seed), "--video-all", "--kit-root", str(kit), "--arc-solver",
             str(args.arc_solver), "--output", str(folder(args.output, cell))]
+    device = getattr(args, "physics_device", "cpu")
+    cmd.extend(["--physics-device", device])
+    return cmd
 
 
 def folder(root, cell):
@@ -63,6 +66,9 @@ def result(root, cell, track="full"):
     path = folder(root, cell)
     audit = json.loads((path/"audit.json").read_text())
     row, = audit["jobs"][job]
+    plan = json.loads((root/"plan.json").read_text())
+    if physics_device.planned(plan) != physics_device.planned(audit):
+        raise ValueError("Worker physics device disagrees with the batch")
     exit_record = json.loads((path/"logs"/f"{job}-{seed}.exit.json").read_text())
     if (audit["protocol"]["version"] != RUNNERS[track].VERSIONS[method] or audit["inputs"] != [str(path)]
             or audit["planned"] != 1 or audit["checked"] != 1 or not audit["verified"]
@@ -150,6 +156,8 @@ def main(argv=None):
     cli.add_argument("--track", choices=RUNNERS, default="full", help="Continuous nominal/aligned tasks or a dedicated diagnostic")
     cli.add_argument("--gpu", type=int, nargs="+", required=True)
     cli.add_argument("--per-gpu", type=int, default=2)
+    cli.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT,
+                     help="PhysX device inside each worker, independent of --gpu placement")
     cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)
     cli.add_argument("--min-disk-gib", type=float, default=6.)
     cli.add_argument("--arc-solver", type=Path, required=True)
@@ -177,7 +185,8 @@ def main(argv=None):
     # Long tasks start early so short tasks can fill the last available slots.
     jobs = sorted(args.jobs, key=lambda j:j[-1], reverse=True)
     cells = [(m,j,s) for m in args.methods for s in args.seed for j in jobs]
-    plan = dict(versions=RUNNERS[args.track].VERSIONS, solver=str(args.arc_solver), cells=[list(c) for c in cells])
+    plan = dict(versions=RUNNERS[args.track].VERSIONS, solver=str(args.arc_solver),
+                cells=[list(c) for c in cells], **physics_device.options(args.physics_device))
     if args.dry_run:
         print(json.dumps(plan))
         return 0

@@ -9,6 +9,7 @@ import time
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from ..unified import missions
 from . import check_l1, delivery, l1, rgbd, tabletop_choice, workcell
 from . import tabletop_policy as skills, tabletop_wire as wire
@@ -220,13 +221,13 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 manipulation_attempts=int(transfer_at is not None))
 
 
-def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False, select_skill=None):
+def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False, select_skill=None, device=DEFAULT_PHYSICS_DEVICE):
     if job not in JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Unsupported tabletop scene")
     if select_skill is not None and (paired_language or cell[0] != "vlm"):
         raise ValueError("Visual selection requires a single public order")
     args = ["--job", job, "--seed", str(seed), "--output", str(out), "--arc-native", "--fast-control",
-            "--arc-solver", str(solver), "--kit-root", str(kit), "--no-active-view"]
+            "--arc-solver", str(solver), "--kit-root", str(kit), "--device", device, "--no-active-view"]
     if video:
         args.append("--video")
     setup = dict(case_factory=tabletop_choice.make_case, scene_adder=tabletop_choice.add_scene) if paired_language else {}

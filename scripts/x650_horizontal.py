@@ -11,6 +11,7 @@ import time
 
 from ambench_harness.x650 import click_segment, horizontal_policy as skills
 from ambench_harness.x650 import horizontal_trial as trial, tabletop_wire as wire
+from ambench_harness.x650 import physics_device
 from scripts import x650_benchmark as batch, x650_parallel as parallel
 from scripts.x650_tabletop import digest, _files, _assert, _load
 
@@ -28,7 +29,7 @@ def axes(modes,jobs,seeds,*,agenda=False,couplings=False):
 def sources():
     base=Path(trial.__file__).parent
     files=[base/(name+".py") for name in (
-        "horizontal_policy","horizontal_trial","side_survey","point_object","surface_region","click_segment",
+        "physics_device","isaac_plant","horizontal_policy","horizontal_trial","side_survey","point_object","surface_region","click_segment",
         "side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
         "cloud_strips","tabletop_wire","tabletop_policy","point_region","workcell","shelf",
         "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool",
@@ -72,7 +73,8 @@ def worker(args):
                          lambda prompt,rgb:_infer(root,plan,"ground",rgb,prompt),
                          lambda rgb,xy:_infer(root,plan,"segment",rgb,xy),plan["video"],
                          agenda=plan["protocol"]==trial.mission_policy.PROTOCOL,
-                         couplings=plan["protocol"]==trial.coupling_policy.PROTOCOL)
+                         couplings=plan["protocol"]==trial.coupling_policy.PROTOCOL,
+                         device=physics_device.planned(plan))
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fingerprint=digest(root/"plan.json")
@@ -89,6 +91,7 @@ def inspect(root,cell,track=None):
     _assert(type(receipt["returncode"]) is int and receipt["returncode"]==0
             and receipt["plan_sha256"]==digest(root/"plan.json") and receipt["files"]==_files(out)
             and not (out/"failure.txt").exists(),"Nonzero exit or changed evidence")
+    physics_device.verify(_load(out/"result.json"), physics_device.planned(plan))
     return dict(json.loads(wire._json(trial.verify(out,*cell,plan))),method=cell[0])
 
 
@@ -114,7 +117,8 @@ def report(root):
                 entered=sum(r["entered"] for r in group),
                 verified_grasps=sum(len(r["grasped"]) for r in group),
                 delivered=sum(len(r["delivered"]) for r in group))
-    return dict(protocol=plan["protocol"],verified=len(rows),rows=rows,summary=counts)
+    return dict(protocol=plan["protocol"],verified=len(rows),rows=rows,summary=counts,
+                **physics_device.options(physics_device.planned(plan)))
 
 
 def main(argv=None):
@@ -136,6 +140,7 @@ def main(argv=None):
     family.add_argument("--agenda",action="store_true",help="Enable a visual slide or up to three distinct items")
     run.add_argument("--jobs",nargs="+",choices=trial.mission_score.JOBS+trial.coupling_score.JOBS)
     run.add_argument("--modes",nargs="+",choices=skills.MODES,default=["depth"])
+    run.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     run.add_argument("--gpu",type=int,nargs="+",required=True)
     run.add_argument("--per-gpu",type=int,default=1)
     run.add_argument("--model",type=Path,required=True)
@@ -171,7 +176,7 @@ def main(argv=None):
     plan=dict(protocol=protocol,cells=cells,jobs=args.jobs,modes=args.modes,seeds=args.seed,
               model=str(args.model.resolve()),model_config_sha256=digest(args.model/"config.json"),
               model_gpu=args.model_gpu,solver=str(args.arc_solver.resolve()),video=args.video,
-              min_disk_gib=args.min_disk_gib,sources=sources())
+              min_disk_gib=args.min_disk_gib,sources=sources(), **physics_device.options(args.physics_device))
     if "sam" in args.modes:
         if args.sam is None:
             parser.error("A segmentation checkpoint is required for this mode")

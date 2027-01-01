@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from ..unified import missions
 from . import check_l1, delivery, horizontal_policy as skills, point_object, rgbd
 from . import coupling_policy, coupling_score, high_lamp, mission_policy, mission_score, visual_harness
@@ -228,9 +229,9 @@ def _name(stem,index,agenda,suffix):
     return stem+("_"+str(index+1) if agenda else "")+"."+suffix
 
 
-def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False):
+def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,device=DEFAULT_PHYSICS_DEVICE):
     _assert(job in _roles(agenda,couplings,shared)[0] and mode in skills.MODES,"Unexpected experiment cell")
-    args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),
+    args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),"--device",device,
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
     if video:
         args.append("--video")

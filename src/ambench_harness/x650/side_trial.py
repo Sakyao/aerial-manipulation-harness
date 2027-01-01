@@ -11,6 +11,7 @@ import traceback
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from ..unified import missions
 from . import high_lamp, rgbd, side_plan as plan, side_policy, side_score, workcell
 from .delivery import FPS, skid_height, tcp_pose
@@ -211,6 +212,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
     parser.add_argument("--video", action="store_true")
     parser.add_argument("--selector", choices=side_policy.SELECTORS, default="stable")
     parser.add_argument("--kit-root", type=Path)
+    parser.add_argument("--device", default=DEFAULT_PHYSICS_DEVICE, help="PhysX device, e.g. cpu or cuda:0")
     parser.add_argument("--arc-solver", type=Path, required=True)
     parser.add_argument("--arc-native", action="store_true")
     parser.add_argument("--fast-control", action="store_true", help="Enable batched FK with a native solver")
@@ -235,7 +237,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
         cache = args.kit_root.resolve() if args.kit_root else out / "kit"
         prepare(cache)
         from isaaclab.app import AppLauncher
-        app = AppLauncher(headless=True, enable_cameras=True, physics="physx", device="cpu",
+        app = AppLauncher(headless=True, enable_cameras=True, physics="physx", device=args.device,
                           visualizer=["none"], visualizer_explicit=True, multi_gpu=False).app
         from .isaac_import import convert
         from .isaac_plant import IsaacPlant
@@ -256,10 +258,10 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
             (sensor_setup or rgbd.configure)(cfg, overview=args.video)
             return report
 
-        plant = IsaacPlant(model, usd, DT, "cpu", setup_scene=setup, start_pos=home,
+        plant = IsaacPlant(model, usd, DT, args.device, setup_scene=setup, start_pos=home,
                            start_arm=arm, start_grip=plan.OPEN)
         result = (trial or run)(plant, model, case, solver, out, args.video, args.selector, args.fast_control)
-        save_json(out / "result.json", result)
+        save_json(out / "result.json", dict(result, device=args.device, physx=plant.physx))
         print("Finished", args.job, args.seed, result["outcome"], flush=True)
     except Exception:
         (out / "failure.txt").write_text(traceback.format_exc())
