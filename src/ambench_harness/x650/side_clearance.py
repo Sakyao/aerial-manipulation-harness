@@ -182,7 +182,7 @@ def _fixtures(stage, case, a):
             size = (high-low)*scale/2
         elif prim.IsA(UsdGeom.Cube):
             size = scale*float(prim.GetAttribute("size").Get())/2
-        elif prim.IsA(UsdGeom.Cylinder):
+        elif prim.IsA(UsdGeom.Cylinder) or prim.IsA(UsdGeom.Capsule):
             # Use a local Z cylinder for all USD axis conventions.
             axis = prim.GetAttribute("axis").Get()
             _require(axis in ("X", "Y", "Z"), "Unknown cylinder axis")
@@ -192,6 +192,9 @@ def _fixtures(stage, case, a):
             _require(np.isclose(scale[0], scale[1]), "Elliptical rod")
             size = np.array([float(prim.GetAttribute("radius").Get())*scale[0],
                              float(prim.GetAttribute("height").Get())*scale[2]/2])
+            if prim.IsA(UsdGeom.Capsule):
+                # Conservative enclosing cylinder, including both rounded ends.
+                size[1] += float(prim.GetAttribute("radius").Get())*scale[2]
             kind = "cylinder"
         else:
             raise ValueError(f"Unsupported collider {path}")

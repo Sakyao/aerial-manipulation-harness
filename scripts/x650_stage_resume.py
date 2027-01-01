@@ -1,8 +1,9 @@
-"""Explicit continuation after a documented camera-process crash in a completed stage batch.
+"""Explicit continuation after a documented infrastructure failure in a finished batch.
 
 Run from the original frozen source environment. Never select on a method or
 a score. The parent directory, including the failed cell, remains untouched.
-Only named SIGSEGVs in the camera stack without a result may be re-launched.
+Only a named camera SIGSEGV or GPU allocator failure during initial scene
+creation is eligible. This is never invoked by the benchmark or by a policy.
 """
 import argparse
 import csv
@@ -21,21 +22,54 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def _initialization_failure(path, cell, log, files):
+    """Reject failures after reset, including failures before the first score."""
+    failure = path/"failure.txt"
+    require(failure.is_file() and not failure.is_symlink()
+            and b"PxgCudaDeviceMemoryAllocator failed to allocate memory" in log
+            and b"Unable to create scene" in log and b"Not enough GPU memory" in log
+            and all(line.startswith(b"X650 import ") for line in log.splitlines()
+                    if line.startswith(b"X650 ")), "Missing GPU scene allocation failure")
+    trace = failure.read_text()
+    require("plant = IsaacPlant(" in trace and "isaac_plant.py" in trace
+            and "self.sim.reset()" in trace and "Failed to create articulation" in trace,
+            "Expected failure in the initial PhysX reset")
+    require("case.json" in files, "Missing initial case")
+    case = audit.read(path/"case.json")
+    scene = case["scene"]
+    require((case["job"], case["seed"]) == tuple(cell[1:])
+            and scene and Path(scene).name == scene
+            and set(files) <= {"case.json", "scene.json", scene+".json"}
+            and all(p.name in {*files, "failure.txt", "exit.json", "usd", scene+".usda"}
+                    and not p.is_symlink() for p in path.iterdir()),
+            "Unexpected evidence in a pre-flight allocation failure")
+    return dict(reason="gpu_scene_allocation", failure_sha256=digest(failure))
+
+
 def fault(root, cell, plan_sha):
     path = parallel.folder(root, cell)
     status = audit.read(path/"exit.json")
     log = path.with_suffix(".log")
     require(log.is_file() and not log.is_symlink() and not path.is_symlink(),
             "Missing original crash log")
-    trace = log.read_bytes().split(b"Fatal Python error: Segmentation fault")
-    require(status["returncode"] == -signal.SIGSEGV and status["plan_sha256"] == plan_sha
-            and status["files"] == audit.evidence_files(path) and len(trace) == 2
-            and b"render_into_camera" in trace[1] and b"camera.py" in trace[1]
-            and not any((path/name).exists() for name in ("result.json","failure.txt","decision.json"))
-            and not any(path.glob("boundary_*.json")),
-            "Not an unscored camera crash, or evidence changed")
+    require(status["plan_sha256"] == plan_sha and status["files"] == audit.evidence_files(path)
+            and type(status["returncode"]) is int and not (path/"exit.json").is_symlink(),
+            "Changed worker receipt")
+    raw = log.read_bytes()
+    extra = {}
+    if status["returncode"] == 1:
+        require(audit.read(root/"plan.json").get("physics_device") == "cuda:0",
+                "Expected a GPU physics batch")
+        extra = _initialization_failure(path, cell, raw, status["files"])
+    else:
+        trace = raw.split(b"Fatal Python error: Segmentation fault")
+        require(status["returncode"] == -signal.SIGSEGV and len(trace) == 2
+                and b"render_into_camera" in trace[1] and b"camera.py" in trace[1]
+                and not any((path/name).exists() for name in ("result.json","failure.txt","decision.json"))
+                and not any(path.glob("boundary_*.json")),
+                "Not an unscored camera crash, or evidence changed")
     return dict(cell=list(cell), log_sha256=digest(log), exit_sha256=digest(path/"exit.json"),
-                returncode=status["returncode"], files=status["files"])
+                returncode=status["returncode"], files=status["files"], **extra)
 
 
 def inventory(original, crashed, plan_sha):

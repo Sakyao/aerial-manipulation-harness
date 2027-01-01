@@ -15,6 +15,7 @@ import select
 import socketserver
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Thread
 
@@ -68,7 +69,10 @@ def _serve(checkpoint):
     """Load weights before a policy is called. Keep stdout reserved for the protocol."""
     with os.fdopen(os.dup(1),"wb") as out:
         os.dup2(2,1)
+        start = time.monotonic()
+        print("Loading local model", checkpoint.name, file=sys.stderr, flush=True)
         wire._load_model(checkpoint)
+        print("Resident model ready in %.2f s" % (time.monotonic()-start), file=sys.stderr, flush=True)
         out.write(b"READY\n")
         out.flush()
         wire._serve_batch(sys.stdin.buffer,out,checkpoint)
@@ -87,7 +91,7 @@ def model_process(checkpoint, uuid):
             require(line.endswith(b"\n"),"Truncated model response")
             return line
         try:
-            require(recv(420)==b"READY\n","Model not ready")
+            require(recv(wire.MODEL_STARTUP_S)==b"READY\n","Model not ready")
             def ask(prompt,rgb):
                 request=wire._pack(dict(prompt=prompt),dict(rgb=rgb))
                 proc.stdin.write(len(request).to_bytes(4,"big")+request)

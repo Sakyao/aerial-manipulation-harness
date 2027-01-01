@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 import subprocess
 import sys
-import time
+from scripts import x650_rgb_service as service
 
 from ambench_harness.x650 import tabletop_policy as skills, tabletop_trial as trial, tabletop_wire as wire
 from ambench_harness.x650 import physics_device
@@ -48,7 +48,9 @@ def _sources():
     paths = [folder/(s+".py") for s in (
         "physics_device", "isaac_plant", "tabletop_policy", "tabletop_trial", "tabletop_choice", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
         "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight")]
-    return {f.name:digest(f) for f in [*paths, Path(__file__)]}
+    paths.extend([folder.parent/"unified"/"interiors.py", folder.parent/"unified"/"missions.py",
+                  Path(parallel.__file__), Path(__file__), Path(service.__file__), Path(service.process.__file__)])
+    return {f.name:digest(f) for f in paths}
 
 
 def _files(folder):
@@ -60,23 +62,6 @@ def _command(mode, root, cell, kit):
     return [sys.executable, "-uB", "-m", MODULE, mode, str(root), *map(str, cell), str(kit)]
 
 
-def _point(root, plan, rgb, instruction):
-    with (root/".grounding.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        index = plan["model_gpu"]
-        # A separate card, only for a pending image. No background model or GPU reservation.
-        limit = time.monotonic()+240
-        while True:
-            ram, pressure, free, cards = parallel.resources(root)
-            gpu, available = cards[index]
-            if available >= 19500 and ram >= 20 and free >= plan["min_disk_gib"]:
-                break
-            if time.monotonic() >= limit:
-                raise RuntimeError("No free GPU for the model. No substitute policy was used.")
-            time.sleep(4)
-        return wire.ground(rgb, instruction, plan["model"], gpu)
-
-
 def _worker(args):
     root, cell = args.root, [args.arm, args.job, args.seed]
     plan = _load(root/"plan.json")
@@ -84,7 +69,7 @@ def _worker(args):
     out = parallel.folder(root, cell)
     if args.cmd == "_flight":
         return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
-                         lambda rgb, instruction:_point(root, plan, rgb, instruction), plan["video"],
+                         lambda rgb, instruction:service.question(skills.ground_prompt(instruction), rgb), plan["video"],
                          paired_language=plan["protocol"] == choice.PROTOCOL, device=physics_device.planned(plan))
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -110,7 +95,7 @@ def inspect(root, cell, track=None):
                 meta["checkpoint"] == Path(plan["model"]).name and meta["dtype"] == "bfloat16",
                 "Different model checkpoint")
     row = trial.verify(folder, arm.split("-"), job, seed, video=plan["video"],
-                       paired_language=plan["protocol"] == choice.PROTOCOL)
+                       paired_language=plan["protocol"] == choice.PROTOCOL, require_rgb_hash="calls_per_cell" in plan)
     return dict(json.loads(wire._json(row)), method=arm)
 
 
@@ -120,6 +105,11 @@ def report(root):
     _assert(expected == plan["cells"] and plan["sources"] == _sources()
             and plan["protocol"] in (trial.PROTOCOL, choice.PROTOCOL), "Mismatched protocol or schedule")
     rows = [inspect(root, c) for c in expected]
+    if "vlm" in plan["modes"]:
+        _assert(plan["calls_per_cell"] == 1 and plan["model_budget"] == sum(
+            arm.split("-")[0] == "vlm" for arm, _, _ in expected), "Wrong model budget")
+        _assert(service.audit_calls(root, plan) == sum(row["model_calls"] for row in rows),
+                "Unaccounted model calls")
     summary = {}
     for arm in sorted(set(c[0] for c in expected)):
         for job in plan["jobs"]:
@@ -220,7 +210,11 @@ def main(argv=None):
         if (args.model is None or args.model_gpu is None or args.model_gpu in args.gpu
                 or args.model_gpu < 0):
             cli.error("VLM requires a local checkpoint and a separate GPU")
+        budget = sum(arm.split("-")[0] == "vlm" for arm, _, _ in cells)
+        if budget > service.MAX_BATCH:
+            cli.error("Split VLM studies into at most 512 model requests")
         plan.update(model=str(args.model.resolve()), model_gpu=args.model_gpu,
+                    calls_per_cell=1, model_budget=budget,
                     model_config_sha256=digest(args.model/"config.json"))
     if args.dry_run:
         print(json.dumps(plan))
@@ -231,8 +225,9 @@ def main(argv=None):
     batch._save(root/"plan.json", plan)
     for folder in [*args.kit_roots, *(root/arm for arm in set(c[0] for c in cells))]:
         folder.mkdir(exist_ok=True, parents=True)
-    status = parallel.schedule(args, cells, launch_command=lambda a,c,k:_command("_launch", root, c, k),
-                               inspect_result=inspect)
+    with service.session(root, plan):
+        status = parallel.schedule(args, cells, launch_command=lambda a,c,k:_command("_launch", root, c, k),
+                                   inspect_result=inspect)
     if status:
         return status
     verified = report(root)

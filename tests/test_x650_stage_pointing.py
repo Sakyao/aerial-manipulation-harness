@@ -384,3 +384,54 @@ def test_offline_sam_center_is_an_independent_arm(monkeypatch):
         measured("segmented",dict(point,segmentation=proposal))
     with pytest.raises(ValueError):
         measured("segmented_center",point)
+
+
+@pytest.mark.parametrize("raw", ["437,137", " 437, 137\n", "[437, 137]"])
+def test_one_point_allows_balanced_optional_brackets(raw):
+    assert point.parse(raw,384,384) == ("point",[167,52])
+
+
+@pytest.mark.parametrize("raw", ["437,137]", "[437,137", "437 137", "437,137,437,137",
+                                 "001,2", "-1,350", "4.5,5", "1001,500", "see 437,137",
+                                 "437,137,0", "(437,137)", "[[437,137]]", None])
+def test_point_parser_does_not_guess_a_correction(raw):
+    assert point.parse(raw,384,384) == ("invalid",None)
+
+
+def test_replay_binds_questions_and_original_bytes_without_calling_the_model(prepared, monkeypatch):
+    root, plan, slots, out, _ = prepared
+    dest = out.with_name("replayed")
+    frozen = (out/"responses.json").read_bytes()
+    monkeypatch.setattr(wire, "batch_ground", lambda *a:pytest.fail("No inference for replay"))
+    args = ["--input",str(root),"--output",str(dest)]
+    command = ["replay",*args,"--original",str(out),"--response-sha256"]
+    with pytest.raises(ValueError, match="unmodified"):
+        points.main([*command,"0"*64])
+    assert not dest.exists()
+    points.main([*command,sha256(frozen).hexdigest()])
+    points.main(["verify",*args])
+    assert (out/"responses.json").read_bytes() == (dest/"responses.json").read_bytes() == frozen
+    assert audit.read(dest/"replay.json")["additional_model_calls"] == 0
+    (dest/"responses.json").write_bytes(frozen+b" ")
+    with pytest.raises(ValueError, match="unmodified"):
+        points.main(["verify",*args])
+    (dest/"responses.json").write_bytes(frozen)
+    old = audit.read(out/"pointing.json")
+    old["rows"][0]["vlm"]["raw"] = "1000,1000"
+    (out/"pointing.json").write_text(json.dumps(old))
+    with pytest.raises(ValueError, match="Original score"):
+        points.main(["verify",*args])
+
+
+def test_mask_admission_waits_only_before_inference(tmp_path, monkeypatch):
+    from scripts import x650_stage_masks as masks
+    samples = iter([(30.,0.,9.,{2:("uuid",21000)}), (21.,0.,9.,{2:("uuid",23000)}),
+                    (25.,0.,9.,{2:("uuid",23000)}), (30.,0.,7.,{2:("uuid",23000)})])
+    waits = []
+    monkeypatch.setattr(masks.parallel, "resources", lambda path:next(samples))
+    monkeypatch.setattr(masks.time, "sleep", waits.append)
+    assert masks._device(tmp_path,2,100) == "uuid"
+    assert waits == [15., 15.]
+    with pytest.raises(ValueError, match="before segmentation"):
+        masks._device(tmp_path,2,0)
+    assert len(waits) == 2

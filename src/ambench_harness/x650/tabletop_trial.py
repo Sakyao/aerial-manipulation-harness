@@ -60,7 +60,10 @@ def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
             return [dict(tick=tick, action=stop, selection=choice)], None, None
         if choice["skill"] != "overhead_transfer":
             raise ValueError("Sensor adapter does not match measured posture")
-    raw = reply(packet["rgb"]) if mode == "vlm" else None
+    resolution = choice.get("resolution") if selector is not None else None
+    if resolution is not None and mode != "vlm":
+        raise ValueError("Unexpected role-based decision")
+    raw = resolution["resolved"] if resolution is not None else reply(packet["rgb"]) if mode == "vlm" else None
     instruction = dict(kind="survey", mode=mode, reply=raw)
     action, data = invoke(instruction, dict(packet, base=start))
     events.append(dict(tick=tick, action=action))
@@ -216,7 +219,8 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 engine="isaac_lab_physx", job=case["job"], seed=case["seed"], ticks=ticks,
                 transfer_at=transfer_at, navigation_s=(ticks if transfer_at is None else transfer_at)/HZ,
                 seconds=ticks/HZ, video_frames=len(frames), nmpc=info, policy_seconds=calls,
-                observations=1+int((out/"close.npz").exists()), model_calls=len(answers)+int(select_skill is not None),
+                observations=1+int((out/"close.npz").exists()), model_calls=len(answers)+int(select_skill is not None)
+                +len(events[0].get("selection", {}).get("resolution", {}).get("calls", [])),
                 replans=sum(e["action"]["skill"] == "replan" for e in events),
                 manipulation_attempts=int(transfer_at is not None))
 
@@ -240,7 +244,7 @@ def _read(folder, name):
     return json.loads((folder/name).read_text())
 
 
-def verify(folder, cell, job, seed, *, video, paired_language=False, select_skill=None):
+def verify(folder, cell, job, seed, *, video, paired_language=False, select_skill=None, require_rgb_hash=False):
     """Replay measurements and commands, then apply the external judge to the untouched trace."""
     folder = Path(folder)
     result, case = _read(folder, "result.json"), _read(folder, "case.json")
@@ -284,7 +288,7 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
         record = _read(folder, "grounding.json")
         if record["prompt"] != skills.ground_prompt(case["instruction"]) or record["decoding"] != "greedy":
             raise ValueError("Different grounding prompt")
-        if select_skill is not None and rgb is not None:
+        if rgb is not None and (select_skill is not None or require_rgb_hash):
             from hashlib import sha256
             if record.get("rgb_sha256") != sha256(rgb.tobytes()).hexdigest():
                 raise ValueError("Wrong model input pixels")
@@ -302,7 +306,9 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
         protocol = tabletop_choice.PROTOCOL
     elif "experiment" in case or (folder/"articles.npy").exists() or len(report["objects"]) != 1:
         raise ValueError("Unexpected change to the single-article protocol")
-    asked = cell[0] == "vlm" and events[0].get("selection", {}).get("skill") != "stop"
+    selection = events[0].get("selection", {})
+    split_calls = selection.get("resolution", {}).get("calls", [])
+    asked = cell[0] == "vlm" and selection.get("skill") != "stop" and not split_calls
     if ticks != n or asked != (folder/"grounding.json").is_file():
         raise ValueError("Unaccounted actions or inference")
     if (mask is not None) != (folder/"predicted_region.npy").exists():
@@ -314,7 +320,7 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
     expected = dict(verdict, protocol=protocol, cell=list(cell), controller=REFERENCE, hz=HZ,
                     engine="isaac_lab_physx", job=job, seed=seed, ticks=n,
                     seconds=n/HZ, transfer_at=start, navigation_s=(n if start is None else start)/HZ,
-                    video_frames=count, model_calls=int(asked)+int(select_skill is not None),
+                    video_frames=count, model_calls=int(asked)+int(select_skill is not None)+len(split_calls),
                     observations=1+int(any(e["action"]["skill"] == "inspect" for e in events)),
                     replans=sum(e["action"]["skill"] == "replan" for e in events),
                     manipulation_attempts=int(start is not None))

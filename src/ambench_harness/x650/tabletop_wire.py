@@ -12,6 +12,8 @@ from . import tabletop_policy as skills
 from .model import X650Model
 
 MAX_BYTES = 8_000_000
+# Separate cold reads of the local checkpoint from the online decision deadline.
+MODEL_STARTUP_S = 1200
 LOC = {"source_xy", "source_top", "support_z", "receiver_xy", "receiver_floor",
        "observed_rim", "observed_extent", "points"}
 
@@ -106,7 +108,7 @@ def ground(rgb, instruction, checkpoint, gpu, *, python=None):
     question = skills.ground_prompt(instruction)
     output = _invoke(_pack(dict(prompt=question), dict(rgb=rgb)),
                      [python or sys.executable, "-B", "-m", "ambench_harness.x650.tabletop_wire",
-                      "ground", str(checkpoint)], timeout=360, gpu=gpu)
+                      "ground", str(checkpoint)], timeout=MODEL_STARTUP_S+35, gpu=gpu)
     result = json.loads(output)
     return dict(result, prompt=question)
 
@@ -171,7 +173,7 @@ def batch_ground(pairs, checkpoint, gpu):
         packet = _pack(dict(prompt=prompt), dict(rgb=rgb))
         messages.append(len(packet).to_bytes(4, "big")+packet)
     data = _invoke(b"".join(messages), [sys.executable, "-B", "-m", "ambench_harness.x650.tabletop_wire",
-                   "ground-batch", str(checkpoint)], timeout=max(420, 20*len(pairs)), gpu=gpu)
+                   "ground-batch", str(checkpoint)], timeout=MODEL_STARTUP_S+20*len(pairs), gpu=gpu)
     results = [json.loads(row) for row in data.splitlines()]
     if len(results) != len(pairs):
         raise ValueError("Missing model output")

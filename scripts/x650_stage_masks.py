@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import time
 
 import numpy as np
 
@@ -44,15 +45,28 @@ def inputs(root,plan,slots,pointing):
     return result
 
 
-def run(root,plan,slots,pointing,model,gpu,out):
+def _device(out, gpu, wait_s):
+    """Check again after hashing the checkpoint. No examples have been submitted yet."""
+    deadline = time.monotonic()+wait_s
+    while True:
+        ram,_,free,cards=parallel.resources(out)
+        device,available=cards[gpu]
+        if available>=21800 and ram>=22 and free>=8:
+            return device
+        left = deadline-time.monotonic()
+        status = f"GPU {gpu} free {available} MiB, available RAM {ram:.1f} GiB, storage {free:.1f} GiB"
+        require(left>0, "Insufficient resources before segmentation: "+status)
+        print("Waiting before segmentation:", status, flush=True)
+        time.sleep(min(left, 15.))
+
+
+def run(root,plan,slots,pointing,model,gpu,out,*,wait_s=0):
     examples=inputs(root,plan,slots,pointing)
     indices=[(i,arm) for i,(_,_,_,pixels) in enumerate(examples) for arm in ARMS if pixels[arm] is not None]
     indices.sort(key=lambda t:sha256(examples[t[0]][2].tobytes()+bytes(str(examples[t[0]][3][t[1]]),"ascii")).digest())
     pairs=[(examples[i][2],examples[i][3][arm]) for i,arm in indices]
     hashes=fingerprint(model)
-    ram,_,free,cards=parallel.resources(out)
-    device,available=cards[gpu]
-    require(available>=21800 and ram>=22 and free>=8,"Expected one available model GPU")
+    device=_device(out,gpu,wait_s)
     print("Segmentation calls",len(pairs),"for",len(slots),"exposures",flush=True)
     runtime,replies=clicks.batch(pairs,model,device)
     cells=dict(zip(indices,replies,strict=True))
@@ -111,6 +125,7 @@ def main(argv=None):
         cli.add_argument("--"+k,type=Path,required=True)
     cli.add_argument("--model",type=Path)
     cli.add_argument("--model-gpu",type=int)
+    cli.add_argument("--wait-seconds",type=int,default=0,help="Wait before inference for sufficient memory")
     args=cli.parse_args(argv)
     root,pointing,out=(p.resolve() for p in (args.input,args.pointing,args.output))
     plan,qa=(audit.read(root/f) for f in ("plan.json","report.json"))
@@ -119,12 +134,13 @@ def main(argv=None):
             and len(slots)==plan["planned"]>0 and all(s["status"]=="accepted" for s in slots)
             and len({(s["job"],s["seed"],s["index"]) for s in slots})==len(slots),"Expected a complete admitted batch")
     if args.action=="run":
-        require(args.model and args.model_gpu is not None and args.model_gpu>=0,"Model and GPU required")
+        require(args.model and args.model_gpu is not None and args.model_gpu>=0 and args.wait_seconds>=0,
+                "Model, GPU and a nonnegative wait required")
         model=args.model.resolve()
         require(all(not out.is_relative_to(p) and not p.is_relative_to(out) for p in (root,pointing.parent,model)),
                 "Expected separate output")
         out.mkdir(exist_ok=False)
-        run(root,plan,slots,pointing,model,args.model_gpu,out)
+        run(root,plan,slots,pointing,model,args.model_gpu,out,wait_s=args.wait_seconds)
     result=score(out/"predictions.json",root,plan,slots,pointing)
     if args.action=="run":
         points.questions._write(out/"segments.json",result)

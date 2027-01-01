@@ -64,3 +64,35 @@ def test_reuse_ordinary_failure_but_never_incomplete_evidence(tmp_path,monkeypat
     with pytest.raises(ValueError, match="Unverified"):
         p.main(cmd+["--resume"])
     assert len(seen)==4
+
+
+def test_multi_queue_startup_and_peak_reservations():
+    a = SimpleNamespace(per_gpu=5, gpu=[0], min_disk_gib=6)
+    cards = p.Cards("0, GPU-A, 15000, 24564\n1, GPU-B, 23000, 49140")
+    stats = (70, 1, 16, cards)
+    held = [[-1, "GPU-A", 55], [-2, "GPU-B", 12], [p.os.getpid(), "GPU-A", 40]]
+    assert p.other_workers(cards, held) == [(0, 55), (1, 12)]
+    assert p.choose(a, stats, [], 60, p.other_workers(cards, held)) is None
+    assert p.choose(a, stats, [], 68, [(0, 55), (0, 45)]) is None
+    assert p.choose(a, stats, [(0, 0)]*2, 68, [(0, 0)]) == (0, "GPU-A")
+    assert p.choose(a, stats, [(0, 0)]*2, 68, [(0, 0)]*2) is None
+    a.gpu = [1]
+    assert p.choose(a, stats, [(1, 0)]*4, 68) == (1, "GPU-B")
+
+
+def test_start_slot_held_until_child_exit(tmp_path):
+    directory = tmp_path/"leases"
+    with p.admission(directory) as (held, lease):
+        assert not held
+        json.dump([12, "GPU-X", 123], lease)
+        lease.flush()
+        proc = p.subprocess.Popen([p.sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                  stdin=p.subprocess.PIPE, pass_fds=(lease.fileno(),))
+    try:
+        with p.admission(directory) as (held, slot):
+            assert held == [[12, "GPU-X", 123]]
+            assert slot.name != lease.name
+    finally:
+        proc.communicate(timeout=5)
+    with p.admission(directory) as (held, _):
+        assert not held

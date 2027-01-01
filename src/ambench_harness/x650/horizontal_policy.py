@@ -5,7 +5,6 @@ fixtures, simulator objects, episode identities, or controller state enter here.
 """
 from hashlib import sha256
 import json
-import re
 import sys
 
 import numpy as np
@@ -47,13 +46,7 @@ def prompt(order,kind):
 
 
 def survey_reply(raw,shape):
-    require(isinstance(raw,str) and 0<len(raw)<=256,"invalid_survey_reply")
-    cleaned=re.fullmatch(r"\s*(?:\x60\x60\x60(?:json)?\s*)?(\[[^]]*\])(?:\s*\x60\x60\x60)?\s*",raw)
-    require(cleaned,"invalid_survey_reply")
-    try:
-        values=json.loads(cleaned[1])
-    except ValueError as exc:
-        raise camera.Abstain("invalid_survey_reply") from exc
+    values = camera.coordinate_list(raw, "invalid_survey_reply")
     require(values,"survey_abstained")
     require(len(values)==5 and type(values[-1]) is str and values[-1] in MOTION,
             "invalid_withdrawal_or_coordinates")

@@ -48,7 +48,7 @@ def make_case(job, seed):
                 seat=list(WALL), supply=list(SPARE), recycle=list(RETURN),
                 socket=[WALL[0]+.0322, *WALL[1:]], axis=[1., 0., 0.],
                 width_m=WIDTH, tip_offset_m=.047, opening_m=[.028, .015],
-                socket_depth_m=.0158, mass_kg=MASS,
+                socket_depth_m=.0158, mass_kg=MASS, support_profile="round_ended_rails",
                 overview=dict(eye=list(OVERVIEW[0]), focus=list(OVERVIEW[1]), focal_mm=FOCAL_MM))
 
 
@@ -111,7 +111,7 @@ def build(case):
         solid(stage.GetPrimAtPath("/World/Receptacle/"+tag))
     proxy("/World/Receptacle/StemContact", (.092, 0., 0.), radius=.031, length=.056)
     for prim in stage.GetPrimAtPath("/World/Set").GetChildren():
-        if prim.IsA(UsdGeom.Cube) or prim.IsA(UsdGeom.Cylinder):
+        if prim.IsA(UsdGeom.Cube) or prim.IsA(UsdGeom.Cylinder) or prim.IsA(UsdGeom.Capsule):
             solid(prim)
     for name, xyz, size in [
         ("Worktop", (-1.121, -1.21, .879), (.54, .96, .042)),
@@ -126,7 +126,7 @@ def build(case):
     x, y, z = WALL
     for sign in (-1, 1):
         at = (y+sign*.011, z-.02135)
-        kit.rod((x-.018, *at), (x+.035, *at), .004, STEEL, True)
+        kit.rod((x-.018, *at), (x+.035, *at), .004, STEEL, True, rounded=True)
     return stage
 
 

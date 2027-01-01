@@ -61,10 +61,15 @@ def segment(rgb, depth, K, point, *, opening):
 
 
 def parse(raw, width, height):
+    """Accept exactly one integer pair, with either both square brackets or neither."""
+    if not isinstance(raw, str) or len(raw) > 4096:
+        return "invalid", None
     text = raw.strip()
     if text == "NOT_VISIBLE":
         return "not_visible", None
-    match = re.fullmatch(r"\[\s*(0|[1-9][0-9]{0,3})\s*,\s*(0|[1-9][0-9]{0,3})\s*\]", text)
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,3})\s*,\s*(0|[1-9][0-9]{0,3})", text)
     if match:
         x, y = map(int, match.groups())
         if x <= 1000 and y <= 1000:

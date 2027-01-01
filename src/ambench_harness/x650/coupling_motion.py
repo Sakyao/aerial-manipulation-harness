@@ -3,6 +3,8 @@
 All sites originate in sensor measurements. The base maintains heading zero
 when moving the arm. This module has no access to actor or judge interfaces.
 """
+from types import SimpleNamespace
+
 import numpy as np
 
 from . import cloud_execution, cloud_grasp, coupling_geometry as fit
@@ -34,6 +36,25 @@ def _open_scene(model,frame):
     measured=np.isfinite(d)&(d>.30)&(d<5.)
     require(np.count_nonzero(measured)>=100,"not_enough_navigation_depth")
     return cloud_grasp.measure(model,cloud_grasp.Observation.capture(dict(frame,mask=measured)))
+
+
+def check_survey(model,survey,route,arm):
+    """Check an empty-hand transit against the earlier wide view as well.
+
+    After swivelling the wrist, its current image may show only the floor.
+    Keep the old returns in odometry coordinates, never the old TCP pose.
+    They can veto a transit but cannot establish clearance in unseen space.
+    """
+    if not (len(route)>=2 and arm.shape==(len(route),3) and np.all(arm==arm[0])
+            and np.all(route.heading==0.) and np.all(route.grip==OPEN)):
+        raise ValueError("Expected a fixed-orientation open transit")
+    measured=_open_scene(model,survey)
+    pose=model.fk(arm=arm[0])["gripper_tcp_link"].copy()
+    pose[:3,3]=route.tcp[0]
+    points=np.vstack((measured.obstacles,measured.target))
+    scene=grasp_safety.Scene(SimpleNamespace(tcp=pose),measured.hand,np.empty((0,3)),points)
+    rotations=np.broadcast_to(pose[:3,:3],(len(route),3,3))
+    return grasp_safety.validate_motion(scene,route.tcp,rotations,len(route))
 
 
 def incline(model,frame,tcp):

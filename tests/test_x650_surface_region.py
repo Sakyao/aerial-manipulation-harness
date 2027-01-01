@@ -117,3 +117,24 @@ def test_isolated_stage_never_reads_target_or_retries(monkeypatch):
     assert other["region_sha256"] == measured["region_sha256"]
     assert not other["hit"] and other["iou"] == 0.
     assert seen == [42*58]
+
+
+def test_isolated_object_with_two_depth_levels_is_not_its_own_support():
+    frame = camera()
+    z = frame["depth"]
+    z[74:116, 104:124] = .560
+    mask = z < .60
+    step = .55/350
+    valid = np.isfinite(z)
+    before = surface._support_filter(z, valid, frame["K"], [0, 0, -1], 84, 91, .062, step)
+    assert not before[95, 115]
+    region = surface._separated(z, valid, 84, 91, step, .062, 4)
+    assert np.array_equal(region, mask)
+    z[74:116, 104:124] = .572
+    assert surface._separated(z, valid, 84, 91, step, .062, 4) is None
+
+
+def test_clipped_surface_does_not_bypass_the_support_check():
+    z = camera()["depth"]
+    z[74:116, :66] = .55
+    assert surface._separated(z, np.isfinite(z), 75, 91, .001, .062, 4) is None

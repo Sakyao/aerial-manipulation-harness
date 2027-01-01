@@ -186,6 +186,65 @@ def test_verbs_and_locations_follow_public_answer():
     assert not commands and action["reason"]=="unreleased_payload"
 
 
+def test_inspection_refines_only_a_local_unique_protrusion():
+    _,f,_,_=image()
+    f["depth"][:]=2.
+    f["camera_to_world"]=np.eye(4)
+    pixel=(188,150)
+    def locate():
+        return fit.inspection_anchor(f,pixel,[0.,0.,-1.],.06)
+    direct=h._sample(f,pixel)[0]
+    assert np.allclose(locate(),direct)
+    f["depth"][148:153,198:203]=1.84
+    cloud,_=h.camera.project(f)
+    assert np.allclose(locate(),cloud[150,200])
+    f["camera_to_world"][:3,3]=[.33,-.5,.4]
+    assert np.allclose(locate(),cloud[150,200]+[.33,-.5,.4])
+    f["depth"][148:153,174:179]=1.81
+    with pytest.raises(h.camera.Abstain,match="ambiguous_inspection_feature"):
+        locate()
+    f["depth"][:]=2.
+    f["depth"][148:153,204:211]=1.84  # cap clipped by the optical search window
+    assert np.allclose(locate(),h._sample(f,pixel)[0])
+    f["depth"][pixel[1],pixel[0]]=np.inf
+    with pytest.raises(h.camera.Abstain,match="missing_range"):
+        locate()
+
+
+def test_transit_remembers_obstacles_outside_the_current_view():
+    model,old,tcp,add=image()
+    arm=path.posture(model)[1]
+    route=path.Route(tcp)
+    route.move("approach","inspect",tcp+[.62,0.,0.],.16,hold=1.)
+    route=route.finish()
+    joints=np.broadcast_to(arm,(len(route),3))
+    add(tcp+[1.3,0.,0.],[.05,.75,.75])
+    assert ctrl.check_survey(model,old,route,joints)["checked"]==["observation_move"]
+    add(tcp+[.44,0.,0.],[.04,.33,.34])
+    with pytest.raises(h.grasp_safety.Refusal,match="obstacle_in_sweep"):
+        ctrl.check_survey(model,old,route,joints)
+    with pytest.raises(ValueError,match="open transit"):
+        ctrl.check_survey(model,old,route,joints[:-1])
+
+
+def test_missed_inspection_does_not_issue_a_contact_or_repeat():
+    model,f,tcp,_=image()
+    f["depth"][:]=1.2
+    calls=[]
+    moves=[]
+    def ask(label,*_):
+        calls.append(label)
+        return '[310,410,680,370,"lift","insert"]'
+    def sense(label,tick):
+        return dict(f,tcp=tcp.copy())  # did not move
+    events,ticks=policy.execute(model,"surface","Take the free part.",sense,ask,None,
+        partial(policy.evaluate,model),lambda *args:moves.append(args[0]),fingers=None)
+    assert calls==["overview_wrist"] and moves==[0] and ticks>0
+    assert events[-1]["action"]==dict(skill="stop",reason="inspection_pose_missed")
+    assert events[-1]["inspection_error_m"]>h.camera.GOAL_TOLERANCE_M
+    assert "stop_tick" not in events[-1]
+
+
 @pytest.mark.parametrize("job",judge.JOBS)
 def test_missing_plan_keeps_required_items(job):
     case=high_lamp.make_case(job,5100)

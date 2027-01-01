@@ -11,7 +11,7 @@ from scipy.ndimage import distance_transform_edt, label
 
 from . import point_object, point_region
 
-PROTOCOL = "point_depth_edges_and_support"
+PROTOCOL = "point_depth_consensus_and_support"
 CAMERA = frozenset(("rgb", "depth", "K", "camera_to_world"))
 
 
@@ -86,6 +86,25 @@ def _compact(mask, z, x, y, step, span):
             and len(j) > width*height*.20)
 
 
+def _separated(z, valid, x, y, step, span, radius):
+    """Preserve an isolated object even when one of its own flats looks like a support.
+
+    Two depth-edge scales must agree on the same compact component. A narrow
+    bridge into a second body or an image boundary does not provide this evidence.
+    """
+    region = _component(z, valid, x, y, 12.*step)
+    if (not _compact(region, z, x, y, step, span)
+            or region[[0, -1]].any() or region[:, [0, -1]].any()):
+        return None
+    wide = _component(z, valid, x, y, 16.*step)
+    if np.count_nonzero(wide & ~region) > .01*region.sum():
+        return None
+    body = _body(z, wide, region, x, y, radius, 16.*step)
+    if body is None or np.count_nonzero(region & ~body) >= .06*region.sum():
+        return None
+    return region
+
+
 def segment(sensor, xy, *, opening):
     if set(sensor) != CAMERA or not np.isfinite(opening) or not 0. < opening < 1.:
         raise ValueError("Expected camera arrays and the calibrated open span")
@@ -106,8 +125,11 @@ def segment(sensor, xy, *, opening):
         return plane
     valid = np.isfinite(z) & (z > 0.)
     z = np.where(valid, z, 0.).astype(float)
-    keep = _support_filter(z, valid, k, pose[2, :3], x, y, opening, step)
     radius = max(2., .10*opening/step)
+    separated = _separated(z, valid, x, y, step, opening, radius)
+    if separated is not None:
+        return separated
+    keep = _support_filter(z, valid, k, pose[2, :3], x, y, opening, step)
     limit = 24.*step
     wide = _component(z, keep, x, y, limit)
     # A broad outline can include contacts and thin appendages. Keep

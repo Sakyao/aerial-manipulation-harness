@@ -13,6 +13,55 @@ from . import horizontal_policy as h, insertion
 
 require=h.require
 AXIS=np.array([1.,0.,0.])
+
+
+def inspection_anchor(frame,pixel,axis,opening):
+    """Estimate the point to inspect from a coarse image location, never a grasp.
+
+    Keep a direct measurement on an irregular surface. On a broad flat patch
+    a small protrusion can be just beside the click. Accept a refinement only
+    for a unique, fully visible cap in a bounded cone around the original ray.
+    Both the optical window and the transverse displacement are limited.
+    """
+    point,_=h._sample(frame,pixel)
+    axis=h._point(axis)
+    if not np.isclose(axis@axis,1.) or not 0.<opening<np.inf:
+        raise ValueError("Invalid inspection axis or jaw opening")
+    xyz,valid=h.camera.project(frame)
+    x,y=pixel
+    depth=frame["depth"]
+    # The mapping is purely for rough inspection. At contact a new image
+    # has to support the grasp independently.
+    rel=xyz-point
+    rise=rel@axis
+    distance=np.linalg.norm(rel-rise[...,None]*axis,axis=2)
+    rows,cols=np.indices(valid.shape)
+    radius=min(.05*min(valid.shape),3*opening*min(frame["K"][0,0],frame["K"][1,1])/depth[y,x])
+    pixels=np.hypot(rows-y,cols-x)
+    near=valid & (pixels<=4.)
+    if np.count_nonzero(near & (np.abs(rise)<.1*opening))<.75*np.count_nonzero(pixels<=4.):
+        return point
+    zone=valid & (pixels<=radius) & (distance<=3*opening) & (depth>.20)
+    raised=zone & (rise>opening) & (rise<5*opening)
+    if not raised.any():
+        return point
+    groups,count=label(raised)
+    peaks=[]
+    for i in range(1,count+1):
+        component=groups==i
+        top=component & (rise>=rise[component].max()-.5*opening)
+        if top.sum()<8:
+            continue
+        cloud=xyz[top]
+        if (top[[0,-1]].any() or top[:,[0,-1]].any()
+                or pixels[top].max()>=radius-1. or distance[top].max()>=3*opening
+                or np.ptp(cloud,axis=0).max()>2.5*opening):
+            return point
+        peaks.append(np.median(cloud,axis=0))
+    require(len(peaks)<=1,"ambiguous_inspection_feature")
+    return peaks[0] if peaks else point
+
+
 MARGIN=h.grasp_safety.CLEARANCE
 
 

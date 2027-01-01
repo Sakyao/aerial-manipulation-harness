@@ -94,3 +94,29 @@ def test_not_a_retry_or_a_relabel(batch,change):
     with pytest.raises(ValueError):
         resume.main([*args,"--dry-run"])
     assert not new.exists()
+
+
+@pytest.mark.parametrize("tamper", [None, "cpu", "late", "log", "reset", "case", "decision.json",
+                                    "input_1.npz", "flight.csv", "result.json", "boundary_1.json", "frame.png"])
+def test_gpu_oom_only_before_initial_reset(tmp_path, tamper):
+    cell = ("expert", "K1", 42)
+    path = resume.parallel.folder(tmp_path, cell)
+    path.mkdir(parents=True)
+    write(tmp_path/"plan.json", dict(physics_device="cpu" if tamper == "cpu" else "cuda:0"))
+    sha = resume.digest(tmp_path/"plan.json")
+    write(path/"case.json", dict(job="K1", seed=43 if tamper == "case" else 42, scene="setup"))
+    log = ("X650 import model\nPxgCudaDeviceMemoryAllocator failed to allocate memory 268435456 bytes!\n"
+           "Unable to create scene. Not enough GPU memory available\n")
+    path.with_suffix(".log").write_text("" if tamper == "log" else log+("X650 1 carry" if tamper == "late" else ""))
+    (path/"failure.txt").write_text("plant = IsaacPlant(\nisaac_plant.py\nself.sim.reset()\n"
+                                    "Failed to create articulation" if tamper != "reset" else "failed after pick")
+    if tamper and "." in tamper:
+        (path/tamper).write_bytes(b"observed")
+    write(path/"exit.json", dict(returncode=1, plan_sha256=sha, files=resume.audit.evidence_files(path)))
+    if tamper is not None:
+        with pytest.raises(ValueError):
+            resume.fault(tmp_path, cell, sha)
+    else:
+        record = resume.fault(tmp_path, cell, sha)
+        assert record["reason"] == "gpu_scene_allocation"
+        assert record["failure_sha256"] == resume.digest(path/"failure.txt")

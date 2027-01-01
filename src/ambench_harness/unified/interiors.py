@@ -62,11 +62,16 @@ class Set:
         else:
             self.finish(geom, color, solid)
 
-    def rod(self, start, end, radius, color, solid=False):
+    def rod(self, start, end, radius, color, solid=False, *, rounded=False):
+        """Use the same tip-to-tip length for flat and hemispherical ends."""
         a, b = Gf.Vec3d(*start), Gf.Vec3d(*end)
-        geom = UsdGeom.Cylinder.Define(self.stage, self.path("Post"))
+        length = (b-a).GetLength() - (2*radius if rounded else 0.)
+        if length <= 0 or radius <= 0:
+            raise ValueError("Invalid rod dimensions")
+        shape = UsdGeom.Capsule if rounded else UsdGeom.Cylinder
+        geom = shape.Define(self.stage, self.path("Post"))
         geom.CreateRadiusAttr(radius)
-        geom.CreateHeightAttr((b-a).GetLength())
+        geom.CreateHeightAttr(length)
         geom.AddTranslateOp().Set((a+b)*.5)
         geom.AddOrientOp().Set(Gf.Quatf(Gf.Rotation(Gf.Vec3d(0, 0, 1), b-a).GetQuat()))
         self.finish(geom, color, solid)

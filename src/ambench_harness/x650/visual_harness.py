@@ -9,7 +9,7 @@ import math
 
 import numpy as np
 
-from . import coupling_policy, mission_policy, tabletop_policy as camera
+from . import coupling_policy, mission_policy, tabletop_policy as camera, visual_roles
 
 PROTOCOL = "x650-public-visual-harness"
 MAX_CALLS = 6
@@ -20,30 +20,32 @@ def prompt(instruction):
     if type(instruction) is not str or not 0 < len(instruction) <= 500:
         raise ValueError("Expected one public instruction")
     return (
-        "Select one robot skill family for the entire work order using the wrist image. "
-        "A = collect and transport one or more objects to an open container. "
-        "It can move a sliding panel first and can detach an item from its support. "
-        "B = manipulate a fitted connection, remove or insert a part along its axis. "
-        "It can also move parts to and from supporting rails. "
-        "X = decline if neither capability applies. "
-        "Work order: "+instruction+" Reply with just A, B, or X.")
+        "Work order: "+instruction+" Choose a capability for the entire order, including prerequisites. "
+        "B = disconnect, remove, install or replace a fitted part. Choose B whenever a fitted "
+        "connection is involved, even if the final step is carrying the part elsewhere. "
+        "A = ordinary pickup, harvesting or collection into an open container. This can include "
+        "opening a sliding panel first. X = neither. Output just one letter, B, A or X.")
 
 
 def inventory_prompt(order, *, after_slide=False):
     """Keep pickup verbs independent of the number of requested objects."""
-    heading = ("Wrist image. Work order: "+order+
-               " Ignore the red robot fingers. Use integer image coordinates x,y "
-               "from 0 to 1000, origin top left. ")
+    if type(order) is not str or not 0 < len(order) <= 500:
+        raise ValueError("Expected one public instruction")
+    heading = ("Robot wrist image. Work order: "+order+
+               " Ignore the red robot fingers. Use integer coordinates 0 to 1000 from the top left. ")
     if after_slide:
         heading += "A slide was already attempted. Only locate objects and their destination. "
     else:
-        heading += ('If a panel must slide first, reply only ["slide",handle_x,handle_y,direction] '
-                    'where direction is "left" or "right" towards open space. Point on its handle. ')
+        heading += ('First check for an access action in the work order. If it requires sliding a '
+                    'panel, locate its handle even when all contents are hidden. In that case reply '
+                    'only ["slide",handle_x,handle_y,direction] where direction is "left" or '
+                    '"right" towards open space. If the handle is absent, return []. ')
     return heading+(
-        'Otherwise return one flat JSON list. Start with one x,y pair per visible requested object '
-        '(one to three distinct objects), then one x,y pair inside the destination, then a verb. '
-        'The verb is "pull" to detach from the front or "lift" to lift from below. '
-        'If you cannot see any requested objects, return [].')
+        'For pickup, point at the center of each requested object exactly once. Check small objects '
+        'and match the requested color. Use ONE point for a singular item. Next point inside the '
+        'destination. Finish with "pull" for attached items or "lift" for items resting on a surface. '
+        'Reply only [item_x,item_y,dest_x,dest_y,"lift"] or use "pull" as appropriate. '
+        'For multiple requested items prepend their extra x,y pairs. If none are visible return [].')
 
 
 def posture(model, sensor):
@@ -84,8 +86,21 @@ def select(model, instruction, sensor, ask):
                 prompt_sha256=sha256(question.encode()).hexdigest())
 
 
-def front(model, instruction, sense, ask, act, decode, fingers, *, open_tool, guide_tool):
+def budget(grounding):
+    if grounding not in ("joint", "roles"):
+        raise ValueError("Unknown visual grounding method")
+    return MAX_CALLS if grounding == "joint" else visual_roles.MAX_CALLS
+
+
+def count_requests(events):
+    return 1+sum(len(e["resolution"]["calls"]) if "resolution" in e else int("raw" in e)
+                 for e in events)
+
+
+def front(model, instruction, sense, ask, act, decode, fingers, *, open_tool, guide_tool,
+          grounding="joint"):
     """One exposure, separate selection and localization calls, one skill budget."""
+    limit = budget(grounding)
     packet = sense("overview", 0)
     if set(packet) != camera.FIELDS | {"tcp"}:
         raise ValueError("Unexpected sensor channel")
@@ -107,8 +122,18 @@ def front(model, instruction, sense, ask, act, decode, fingers, *, open_tool, gu
     def no_segment(*args):
         raise ValueError("Unregistered segmentation call")
 
+    resolutions = {}
+    def point(label, text, rgb):
+        if grounding == "joint" or label.startswith("contact_"):
+            return ask(label, text, rgb)
+        if label in resolutions or label == "overhead":
+            raise ValueError("Unexpected grounding stage")
+        result = visual_roles.bind(instruction, label, rgb, ask)
+        resolutions[label] = result
+        return result["resolved"]
+
     if choice["skill"] == "guided_transfer":
-        events, ticks = coupling_policy.execute(model, "surface", instruction, capture, ask, no_segment,
+        events, ticks = coupling_policy.execute(model, "surface", instruction, capture, point, no_segment,
                                                 guide_tool, act, fingers=fingers)
         # Record the intended source before any later scoring association.
         plan = events[0]["action"].get("agenda", [])
@@ -118,11 +143,17 @@ def front(model, instruction, sense, ask, act, decode, fingers, *, open_tool, gu
                   for e in contacts]
     elif choice["skill"] == "front_transfer":
         events, ticks, starts = mission_policy.execute(
-            "surface", instruction, capture, ask, no_segment, open_tool, act,
+            "surface", instruction, capture, point, no_segment, open_tool, act,
             decode=decode, fingers=fingers, make_prompt=inventory_prompt)
     else:
         raise ValueError("Sensor adapter does not match measured posture")
-    if first or not events or 1+sum("raw" in e for e in events) > MAX_CALLS:
+    for event in events:
+        record = resolutions.pop(event["kind"], None)
+        if record is not None:
+            if event.pop("raw") != record["resolved"]:
+                raise ValueError("Different resolved coordinates")
+            event["resolution"] = record
+    if first or not events or resolutions or count_requests(events) > limit:
         raise ValueError("Unexpected selection or action budget")
     events[0]["selection"] = choice
     return events, ticks, starts

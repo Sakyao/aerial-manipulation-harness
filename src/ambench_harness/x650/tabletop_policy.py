@@ -74,14 +74,43 @@ def ground_prompt(instruction):
             "If either cannot be seen, return []. No prose.")
 
 
-def parse_points(text, shape):
-    require(isinstance(text, str) and len(text) <= 256, "invalid_model_reply")
-    reply = re.fullmatch(r"\s*(?:\x60\x60\x60(?:json)?\s*)?(\[[^]]*\])(?:\s*\x60\x60\x60)?\s*", text)
-    require(reply, "invalid_model_reply")
+def coordinate_list(text, reason):
+    """Parse an unambiguous list of integer points and symbolic actions.
+
+    A model may group x and y together. Only remove brackets around complete
+    pairs, without guessing missing values, reordering or interpreting prose.
+    The individual tools validate counts, verbs, ranges and spatial separation.
+    """
+    require(type(text) is str and 0 < len(text) <= 256, reason)
+    payload = text.strip()
+    if payload.startswith("```"):
+        fenced = re.fullmatch(r"\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60", payload, re.S)
+        require(fenced, reason)
+        payload = fenced[1]
     try:
-        points = json.loads(reply[1])
+        values = json.loads(payload)
     except ValueError:
-        raise Abstain("invalid_model_reply") from None
+        try:
+            # A comma-delimited sequence of complete pairs, with no outer list.
+            values = json.loads("["+payload+"]")
+        except ValueError:
+            raise Abstain(reason) from None
+        require(len(values) >= 2 and type(values[0]) is list, reason)
+    require(type(values) is list, reason)
+    if not any(type(v) is list for v in values):
+        return values
+    flat = []
+    for part in values:
+        if type(part) is str:
+            flat.append(part)
+        else:
+            require(type(part) is list and len(part) == 2 and all(type(n) is int for n in part), reason)
+            flat.extend(part)
+    return flat
+
+
+def parse_points(text, shape):
+    points = coordinate_list(text, "invalid_model_reply")
     require(points, "model_abstained")
     require(len(points) == 4 and all(type(n) is int and 0 <= n <= 1000 for n in points),
             "invalid_model_reply")

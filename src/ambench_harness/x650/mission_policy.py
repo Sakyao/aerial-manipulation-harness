@@ -6,7 +6,6 @@ automated repetition of a failed action. Contact is delegated to the same
 depth/segmentation and measured geometric skills as the single-order agent.
 """
 import json
-import re
 import sys
 from hashlib import sha256
 
@@ -40,13 +39,7 @@ def prompt(order,*,after_slide=False):
 
 
 def parse(raw,shape):
-    require(type(raw) is str and len(raw)<=256,"invalid_agenda")
-    match=re.fullmatch(r"\s*(?:\x60\x60\x60(?:json)?\s*)?(\[[^]]*\])(?:\s*\x60\x60\x60)?\s*",raw)
-    require(match,"invalid_agenda")
-    try:
-        v=json.loads(match[1])
-    except ValueError as exc:
-        raise h.camera.Abstain("invalid_agenda") from exc
+    v = h.camera.coordinate_list(raw, "invalid_agenda")
     require(type(v) is list and v,"empty_agenda")
     if v[0]=="slide":
         require(len(v)==4 and v[-1] in ("left","right") and

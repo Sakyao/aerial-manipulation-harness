@@ -7,7 +7,6 @@ before moving on. There is no retry, reward or hidden order input.
 """
 from hashlib import sha256
 import json
-import re
 import sys
 
 import numpy as np
@@ -32,25 +31,18 @@ def prompt(order,near=False):
         return (start+"The camera is now close above ONE item for pickup. "
                 "Point at the solid body to grip. It may be seen from a different angle. "
                 "Return only [x,y] or NOT_VISIBLE.")
-    return (start+"Locate each requested transfer in execution order. "
-            "Point on the source item, then on its destination. "
-            "For an occupied destination point to the part that must first be removed. "
-            "Use pull to extract from a front connection or lift to pick up from a support. "
-            "Use lower to place on supports or insert to plug in. "
-            'Return one flat JSON list. For each transfer append six fields in order '
-            '[source_x,source_y,destination_x,destination_y,"pickup_verb","delivery_verb"]. '
-            "If two transfers are needed, use 12 fields in the same list. Never repeat a source. "
-            "If uncertain, return [].")
+    return (start+"Look for small parts on upright surfaces as well as horizontal supports. "
+            "Locate the installed part or empty connector separately from the loose parts. "
+            "For each move point at the source part, then the destination. "
+            'To remove a fitted part onto a support use [part_x,part_y,support_x,support_y,"pull","lower"]. '
+            'To install from a support use [part_x,part_y,connection_x,connection_y,"lift","insert"]. '
+            'For replacement return both moves in order, first remove, then install in the vacated site. '
+            'Point at the currently installed part for the occupied site. '
+            'Return one flat JSON list of 6 or 12 fields. No other words. If nothing is visible return [].')
 
 
 def locations(frame,raw):
-    require(type(raw) is str and 0<len(raw)<=256,"invalid_work_order")
-    match=re.fullmatch(r"\s*(?:\x60\x60\x60(?:json)?\s*)?(\[[^]]*\])(?:\s*\x60\x60\x60)?\s*",raw)
-    require(match,"invalid_work_order")
-    try:
-        v=json.loads(match[1])
-    except ValueError as exc:
-        raise h.camera.Abstain("invalid_work_order") from exc
+    v = h.camera.coordinate_list(raw, "invalid_work_order")
     require(v,"no_visible_work")
     require(len(v) in (6,12),"invalid_work_order")
     pairs=[]
@@ -58,8 +50,12 @@ def locations(frame,raw):
         a=v[begin:begin+6]
         require(a[4] in ("lift","pull") and a[5] in ("lower","insert"),"unknown_verb")
         uv=h.camera.parse_points(json.dumps(a[:4]),frame["depth"].shape)
-        obj,_=h._sample(frame,uv[0])
+        obj=fit.inspection_anchor(frame,uv[0],h.MOTION[a[4]],2*motion.OPEN)
         dst,c=h._sample(frame,uv[1])
+        for prior in pairs:
+            # An explicitly shared ray denotes the same measured location.
+            if np.array_equal(uv[1],prior["pixels"][0]):
+                dst=h._point(prior["item"])
         require(np.linalg.norm(dst-obj)>.18,"overlapping_endpoints")
         for prior in pairs:
             require(np.linalg.norm(obj-h._point(prior["item"]))>.18,"duplicate_source")
@@ -136,13 +132,24 @@ def execute(model,mode,order,sense,ask,segment,invoke,act,*,fingers):
     contacts=[]
     tick=slot=0
     down=False
+    survey=None
+    expected=None
 
     def send(label,kind,allowed,**inputs):
-        nonlocal tick,down
+        nonlocal tick,down,survey,expected
         packet=sense(label,tick)
         rgb=packet["rgb"]
         event=dict(kind=label,slot=slot,tick=tick,rgb_sha256=sha256(rgb.tobytes()).hexdigest())
         events.append(event)
+        if kind=="survey":
+            survey=h.camera.public_frame({k:packet[k] for k in h.camera.FIELDS})
+        if expected is not None:
+            error=float(np.linalg.norm(h._point(packet["tcp"])-expected))
+            event["inspection_error_m"]=error
+            if error>h.camera.GOAL_TOLERANCE_M:
+                event["action"]=dict(skill="stop",reason="inspection_pose_missed")
+                return None
+            expected=None
         if kind in ("survey","contact"):
             raw=event["raw"]=inputs["raw"]=ask(label,prompt(order,kind=="contact"),rgb)
             if kind=="contact":
@@ -168,6 +175,14 @@ def execute(model,mode,order,sense,ask,segment,invoke,act,*,fingers):
         if tick+len(route)>MAX_S*motion.HZ:
             event["veto"]="elapsed_budget"
             return None
+        if skill=="inspect":
+            if kind!="survey":
+                try:
+                    event["survey_check"]=motion.check_survey(model,survey,route,arrays["arm"])
+                except h.grasp_safety.Refusal as exc:
+                    event["veto"]="survey_"+str(exc)
+                    return None
+            expected=route.tcp[-1].copy()
         if skill=="transfer":
             current=h._point(action["part"]["center"])
             if any(np.linalg.norm(current-p)<.12 for p in contacts):

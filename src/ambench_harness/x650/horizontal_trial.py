@@ -147,7 +147,7 @@ def _after_selection(case,scene,data,events,ticks,starts):
     else:
         verdict=mission_score.score(case,scene,data,events,ticks,starts,allow_pivot=guided)
     verdict.update(protocol=visual_harness.PROTOCOL,selection=events[0]["selection"],
-                   model_calls=verdict["model_calls"]+1)
+                   model_calls=visual_harness.count_requests(events))
     return verdict
 
 
@@ -163,7 +163,7 @@ def _roles(agenda,couplings,shared=False):
     return JOBS,score,3
 
 
-def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False,shared=False):
+def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False,shared=False,grounding="joint"):
     from PIL import Image
     _assert(case["job"] in _roles(agenda,couplings,shared)[0],"Expected a horizontal work order")
     if video:
@@ -207,7 +207,7 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
             _assert(mode=="surface","Expected the registered visual region tool")
             events,ticks,started=visual_harness.front(
                 model,_instruction(case),sense,ask,act,route,lambda tick:rec.selected[-1]["fingers"],
-                open_tool=mission_policy.request,guide_tool=coupling_policy.request)
+                open_tool=mission_policy.request,guide_tool=coupling_policy.request,grounding=grounding)
         elif couplings:
             events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[case["job"]],
                     sense,ask,cut,coupling_policy.request,act,fingers=lambda tick:rec.selected[-1]["fingers"])
@@ -229,7 +229,7 @@ def _name(stem,index,agenda,suffix):
     return stem+("_"+str(index+1) if agenda else "")+"."+suffix
 
 
-def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,device=DEFAULT_PHYSICS_DEVICE):
+def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,grounding="joint",device=DEFAULT_PHYSICS_DEVICE):
     _assert(job in _roles(agenda,couplings,shared)[0] and mode in skills.MODES,"Unexpected experiment cell")
     args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),"--device",device,
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
@@ -237,7 +237,7 @@ def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplin
         args.append("--video")
     with shelf.work_orders(), missions.mesh_receiver():
         return side_trial.main(args,trial=partial(_run,mode=mode,ground=ground,segment=segment,
-                                                          agenda=agenda,couplings=couplings,shared=shared),
+                                                          agenda=agenda,couplings=couplings,shared=shared,grounding=grounding),
                                station=survey.initial,sensor_setup=survey.camera_setup)
 
 
@@ -310,7 +310,7 @@ def verify(folder,mode,job,seed,plan):
                 and response["dtype"]=="bfloat16" and response["max_tokens"]==56
                 and response["checkpoint"]==Path(plan["model"]).name and response["inference_s"]>0
                 and response["config_sha256"]==plan["model_config_sha256"],"Different model or prompt")
-        if shared:
+        if shared or "calls_per_cell" in plan:
             _assert(response.get("rgb_sha256")==sha256(rgb.tobytes()).hexdigest(),
                     "Wrong model input pixels")
         replies.append(response["raw"])
@@ -347,7 +347,8 @@ def verify(folder,mode,job,seed,plan):
         events,ticks,started=visual_harness.front(
             model,_instruction(case),sense,answer,replay,route,
             lambda tick:observations[len(seen)-1]["fingers"],
-            open_tool=partial(mission_policy.evaluate,model),guide_tool=partial(coupling_policy.evaluate,model))
+            open_tool=partial(mission_policy.evaluate,model),guide_tool=partial(coupling_policy.evaluate,model),
+            grounding=plan.get("grounding","joint"))
     elif couplings:
         events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[job],
                 sense,answer,segment,partial(coupling_policy.evaluate,model),replay,

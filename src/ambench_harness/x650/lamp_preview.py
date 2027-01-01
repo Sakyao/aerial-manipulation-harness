@@ -183,7 +183,8 @@ def _cart(kit):
             b(name+"Rail", (tx-.018, ty+j*.089, .919), (.224, .006, .018), color)
             # Two low rails support only the holder. Both fingers can enter and
             # the larger diffuser hangs clear of the bottom of the tray.
-            rod((tx-.018, ty+j*.011, tz-.02135), (tx+.014, ty+j*.011, tz-.02135), .004, GRAPHITE)
+            rod((tx-.018, ty+j*.011, tz-.02135), (tx+.014, ty+j*.011, tz-.02135),
+                .004, GRAPHITE, rounded=True)
             b(name+"Nest", (tx-.002, ty+j*.011, .914), (.032, .008, .008), GRAPHITE)
         b(name+"Stop", (tx+.091, ty, .919), (.006, .173, .018), color)
 

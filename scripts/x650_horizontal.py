@@ -12,7 +12,7 @@ import time
 from ambench_harness.x650 import click_segment, horizontal_policy as skills
 from ambench_harness.x650 import horizontal_trial as trial, tabletop_wire as wire
 from ambench_harness.x650 import physics_device
-from scripts import x650_benchmark as batch, x650_parallel as parallel
+from scripts import x650_benchmark as batch, x650_parallel as parallel, x650_rgb_service as service
 from scripts.x650_tabletop import digest, _files, _assert, _load
 
 MODULE="scripts.x650_horizontal"
@@ -35,7 +35,9 @@ def sources():
         "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool",
         "coupling_policy","coupling_geometry","coupling_motion","coupling_score",
         "high_lamp","high_score","high_layout","lamp_preview","insertion","visual_harness")]
-    files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py")])
+    files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py"),
+                  base.parent/"unified"/"interiors.py",Path(parallel.__file__),
+                  Path(service.__file__),Path(service.process.__file__)])
     return {file.name:digest(file) for file in files}
 
 
@@ -44,20 +46,20 @@ def _command(action,root,cell,kit):
 
 
 def _infer(root,plan,kind,rgb,arg):
+    if kind=="ground":
+        return service.question(arg,rgb)
+    _assert(kind=="segment","Unexpected visual tool")
     with (root/".grounding.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         limit=time.monotonic()+240
         while True:
             ram,_,free,cards=parallel.resources(root)
             uuid,memory=cards[plan["model_gpu"]]
-            if memory>=19500 and ram>=20 and free>=plan["min_disk_gib"]:
+            if memory>=5400 and ram>=20 and free>=plan["min_disk_gib"]:
                 break
             if time.monotonic()>=limit:
                 raise RuntimeError("Inference card unavailable")
             time.sleep(4)
-        if kind=="ground":
-            return wire.batch_ground([(arg,rgb)],plan["model"],uuid)[0]
-        _assert(kind=="segment","Unexpected visual tool")
         meta,records=click_segment.batch([(rgb,arg)],plan["sam"],uuid)
         return meta,records[0]
 
@@ -103,6 +105,9 @@ def report(root):
     _assert(plan["protocol"] in (trial.PROTOCOL,trial.mission_policy.PROTOCOL,trial.coupling_policy.PROTOCOL) and plan["sources"]==sources() and cells==plan["cells"],
             "Unexpected schedule or source")
     rows=[inspect(root,cell) for cell in cells]
+    _assert(plan["calls_per_cell"]==6 and plan["model_budget"]==len(cells)*6, "Wrong model budget")
+    _assert(service.audit_calls(root,plan)==sum(row["model_calls"] for row in rows),
+            "Unaccounted model calls")
     counts={}
     for mode,job in product(plan["modes"],plan["jobs"]):
         group=[r for r in rows if r["mode"]==mode and r["job"]==job]
@@ -173,7 +178,10 @@ def main(argv=None):
             or args.model_gpu<0 or args.per_gpu<1 or not 0<args.min_disk_gib<float("inf")
             or len(set(kits))!=len(kits) or any(k.is_relative_to(root) or root.is_relative_to(k) for k in kits)):
         parser.error("Use independent simulations, caches, inference card and storage")
+    if len(cells)*6>service.MAX_BATCH:
+        parser.error("Split the registered work orders into smaller batches")
     plan=dict(protocol=protocol,cells=cells,jobs=args.jobs,modes=args.modes,seeds=args.seed,
+              calls_per_cell=6,model_budget=len(cells)*6,
               model=str(args.model.resolve()),model_config_sha256=digest(args.model/"config.json"),
               model_gpu=args.model_gpu,solver=str(args.arc_solver.resolve()),video=args.video,
               min_disk_gib=args.min_disk_gib,sources=sources(), **physics_device.options(args.physics_device))
@@ -190,8 +198,9 @@ def main(argv=None):
     batch._save(root/"plan.json",plan)
     for p in [*kits,*(root/m for m in args.modes)]:
         p.mkdir(exist_ok=True,parents=True)
-    status=parallel.schedule(args,cells,launch_command=lambda a,c,k:_command("_launch",root,c,k),
-                             inspect_result=inspect)
+    with service.session(root,plan):
+        status=parallel.schedule(args,cells,launch_command=lambda a,c,k:_command("_launch",root,c,k),
+                                 inspect_result=inspect)
     if status:
         return status
     data=report(root)

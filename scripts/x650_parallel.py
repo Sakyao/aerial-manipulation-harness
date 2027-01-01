@@ -1,6 +1,7 @@
 """Schedule independent X650 flights across explicitly selected GPUs on Linux."""
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence, physics_device
@@ -17,29 +19,84 @@ RUNNERS = {"full": benchmark, "aligned": benchmark_assembly,
            "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
 
 
+class Cards(dict):
+    """Keep the (UUID, free MiB) interface for all model and simulation callers."""
+
+    def __init__(self, output):
+        super().__init__()
+        self.capacity = {}
+        for line in output.splitlines():
+            index, uuid, free, total = map(str.strip, line.split(","))
+            self[int(index)] = uuid, int(free)
+            self.capacity[int(index)] = int(total)
+
+
 def resources(root):
     mem = Path("/proc/meminfo").read_text()
     ram = int(mem.split("MemAvailable:")[1].split()[0])/1048576
     pressure = float(Path("/proc/pressure/memory").read_text().split("full avg10=")[1].split()[0])
     free = shutil.disk_usage(root).free / 2**30
-    output = subprocess.check_output(["nvidia-smi", "--query-gpu=index,uuid,memory.free",
+    output = subprocess.check_output(["nvidia-smi", "--query-gpu=index,uuid,memory.free,memory.total",
                                       "--format=csv,noheader,nounits"], text=True, timeout=12)
-    cards = {int(i):(uuid.strip(), int(m)) for i,uuid,m in (s.split(",") for s in output.splitlines())}
-    return ram, pressure, free, cards
+    return ram, pressure, free, Cards(output)
 
 
-def choose(args, stats, active, now):
+@contextmanager
+def admission(directory=None):
+    """Share pending GPU starts between independent schedulers on this host.
+
+    A worker inherits its slot descriptor. The kernel releases the lock on
+    exit, including a crash. Only the short read/choose/launch is serialized.
+    """
+    if directory is None:
+        base = Path("/dev/shm") if sys.platform == "linux" else Path(tempfile.gettempdir())
+        directory = base/f"x650-workers-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Expected a private local GPU reservation directory")
+    with (directory/"admission.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        held = []
+        vacant = None
+        for path in directory.glob("worker-*.json"):
+            with path.open("r+") as lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(json.load(lease))
+                else:
+                    vacant = path
+        with (vacant or directory/f"worker-{len(held)}.json").open("w") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield held, lease
+
+
+def other_workers(cards, held):
+    indices = {uuid:index for index, (uuid, _) in cards.items()}
+    return [(indices.get(uuid), start) for parent, uuid, start in held if parent != os.getpid()]
+
+
+def choose(args, stats, active, now, others=()):
     """Avoid admitting a burst of workers before their CUDA contexts become visible."""
     ram, pressure, free, cards = stats
     busy = Counter(gpu for gpu,start in active)
-    pending = Counter(gpu for gpu,start in active if now-start < 25)
+    workers = [*active, *others]
+    total = Counter(gpu for gpu, _ in workers)
+    pending = Counter(gpu for gpu,start in workers if now-start < 30)
     if (free < args.min_disk_gib or ram < 18+6*sum(pending.values())
-            or (pressure > 30 and ram < 42) or (pressure > 12 and ram < 60 and len(active) >= 6)):
+            or (pressure > 30 and ram < 42) or (pressure > 12 and ram < 60 and len(workers) >= 6)):
         return None
     usable = []
     for gpu in args.gpu:
         uuid, memory = cards[gpu]
-        safe = memory-3400*pending[gpu]
+        if any(g == gpu and now-start < 9 for g, start in workers):
+            continue
+        # Count a 5 GiB peak for each existing PhysX+RTX worker, including
+        # starts that have not allocated their scene yet. External jobs are
+        # covered separately by the measured free-memory guard.
+        capacity = getattr(cards, "capacity", {}).get(gpu, float("inf"))
+        safe = min(memory-4608*pending[gpu], capacity-5120*total[gpu])
         if safe >= 7200 and busy[gpu] < args.per_gpu:
             usable.append((safe-1600*busy[gpu], gpu, uuid))
     return max(usable)[1:] if usable else None
@@ -51,7 +108,7 @@ def command(args, cell, kit):
     cmd = [sys.executable, "-uB", "-m", runner.MODULE, method, "run", "--jobs", job,
             "--seed", str(seed), "--video-all", "--kit-root", str(kit), "--arc-solver",
             str(args.arc_solver), "--output", str(folder(args.output, cell))]
-    device = getattr(args, "physics_device", "cpu")
+    device = getattr(args, "physics_device", physics_device.DEFAULT)
     cmd.extend(["--physics-device", device])
     return cmd
 
@@ -131,21 +188,25 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
             print("Resource monitor", exc, flush=True)
             time.sleep(15)
             continue
-        slot = choose(args, stats, [(g,t) for p,c,g,t in live.values()], now)
-        kit = available(args.kit_roots, live)
         if now-status >= 60:
             print(time.strftime("%F %T"), "verified", len(rows), "active", len(live), "waiting", len(queue),
                   "RAM GiB, pressure, disk GiB", *(round(x,1) for x in stats[:3]), flush=True)
             status = now
+        with admission() as (held, lease):
+            slot = choose(args, stats, [(g,t) for p,c,g,t in live.values()], now, other_workers(stats[3], held))
+            kit = available(args.kit_roots, live)
+            if slot and kit:
+                gpu, uuid = slot
+                cell = queue.pop(0)
+                env = dict(os.environ, CUDA_VISIBLE_DEVICES=uuid, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+                json.dump([os.getpid(), uuid, time.monotonic()], lease)
+                lease.flush()
+                with folder(root, cell).with_suffix(".log").open("x") as log:
+                    child = subprocess.Popen(launch_command(args, cell, kit), stdin=subprocess.DEVNULL, stdout=log,
+                                             stderr=subprocess.STDOUT, env=env, pass_fds=(lease.fileno(),))
         if not slot or not kit:
             time.sleep(5)
             continue
-        gpu, uuid = slot
-        cell = queue.pop(0)
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=uuid, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-        with folder(root, cell).with_suffix(".log").open("x") as log:
-            child = subprocess.Popen(launch_command(args, cell, kit), stdin=subprocess.DEVNULL, stdout=log,
-                                     stderr=subprocess.STDOUT, env=env)
         last = time.monotonic()
         live[kit] = child,cell,gpu,last
         print(time.strftime("%F %T"), "START", *cell, "GPU", gpu, "pid", child.pid, flush=True)
