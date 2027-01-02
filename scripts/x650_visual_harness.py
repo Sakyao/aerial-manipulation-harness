@@ -15,13 +15,14 @@ import sys
 from scripts import x650_rgb_service as service
 from scripts.x650_rgb_service import Handler, _image, question, model_records, audit_calls
 
+from ambench_harness.agent import harness
 from ambench_harness.x650 import (
-    check_l1, high_layout, horizontal_trial as front, tabletop_trial as overhead,
+    agent_tools, arc_planning, check_l1, high_layout, horizontal_trial as front, tabletop_trial as overhead,
     tabletop_wire as wire, visual_harness as agent, visual_roles, workcell,
 )
 from ambench_harness.x650.model import X650Model
 from scripts import x650_horizontal as side, x650_motion_model as process
-from ambench_harness.x650 import physics_device
+from ambench_harness.x650 import physics_device, ros_control
 from scripts import x650_parallel as parallel, x650_tabletop as surface
 from scripts.x650_tabletop import _assert, _files, digest
 
@@ -35,7 +36,11 @@ save = process.save
 
 def _sources():
     paths = [Path(p) for p in (__file__, process.__file__, service.__file__, parallel.__file__, agent.__file__,
-                               visual_roles.__file__, front.coupling_policy.__file__, check_l1.__file__)]
+                               visual_roles.__file__, front.coupling_policy.__file__, check_l1.__file__,
+                               agent_tools.__file__, harness.__file__)]
+    source = Path(agent.__file__).parent
+    paths.extend((source/"arc_planning.py", source/"view_tools.py", source.parent/"agent"/"observation.py", ros_control.INTEGRATION/"arc_x650"/"planning.py",
+                  ros_control.INTEGRATION.parent/"arc_x650_planning"/"src"/"arc_local.cpp"))
     return {**side.sources(), **surface._sources(), **{p.name:digest(p) for p in paths}}
 
 
@@ -47,12 +52,19 @@ def cells(jobs, seeds, grounding="joint"):
     return [[MODE, j, s] for s in seeds for j in jobs]
 
 
-def selection(folder, instruction, live, grounding="joint"):
+def planner_id(grounding, transport):
+    if grounding == "dynamic" and transport == "ros2" and arc_planning.configured():
+        return arc_planning.fingerprint()
+    return None
+
+
+def selection(folder, instruction, live, grounding="joint", *, arc=False):
     """Bind an overhead adapter to the same public request used by forward cameras."""
     model = X650Model("tilt")
     def ask(label, prompt, rgb):
-        _assert(label == "selection" or grounding == "roles" and
-                label in ("overhead_item", "overhead_landing"), "Unexpected selection call")
+        _assert(label == "selection" or grounding in ("roles", "dynamic") and
+                label in ("overhead_item", "overhead_landing") or
+                grounding == "dynamic" and label.startswith("tool_") and label[5:].isdigit(), "Unexpected selection call")
         path = folder/(label+"_reply.json")
         if live:
             item = question(prompt, rgb)
@@ -64,9 +76,28 @@ def selection(folder, instruction, live, grounding="joint"):
         return item["raw"]
     def decide(sensor):
         selected = agent.select(model, instruction, sensor, ask)
-        if grounding == "roles" and selected["skill"] == "overhead_transfer":
-            selected["resolution"] = visual_roles.bind(instruction, "overhead", sensor["rgb"], ask)
+        if selected["skill"] == "overhead_transfer":
+            def roles():
+                return visual_roles.bind(instruction, "overhead", sensor["rgb"], ask)
+            if grounding == "roles":
+                selected["resolution"] = roles()
+            elif grounding == "dynamic":
+                decide.router = agent_tools.Router(selected["skill"], instruction, ask, arc=arc)
+                selected["tools"] = decide.router.trace
         return selected
+
+    def locate(sensor, selected):
+        rgb = sensor["rgb"]
+        try:
+            result = decide.router.localize(rgb, lambda: None,
+                lambda: visual_roles.bind(instruction, "overhead", rgb, ask))
+        except agent_tools.Declined as exc:
+            selected.update(skill="stop", reason=str(exc))
+        else:
+            if result is not None:
+                selected["resolution"] = result
+
+    decide.locate, decide.model = locate, model
     return decide
 
 
@@ -81,11 +112,11 @@ def run_flight(folder, job, seed, kit, plan):
         order = workcell.make_case(seed, job)["instruction"]
         return overhead.run(job, seed, folder, list(TOP), kit, plan["solver"],
                             lambda rgb, text: question(overhead.skills.ground_prompt(text), rgb),
-                            plan["video"], select_skill=selection(folder, order, True, plan["grounding"]),
+                            plan["video"], select_skill=selection(folder, order, True, plan["grounding"], arc=bool(plan["arc_planner_sha256"])),
                             device=physics_device.planned(plan))
     return front.run(job, seed, folder, MODE, kit, plan["solver"], question, _unused,
                      plan["video"], shared=True, grounding=plan["grounding"], device=physics_device.planned(plan),
-                     industrial_layout=plan["industrial_layout"])
+                     industrial_layout=plan["industrial_layout"], arc=bool(plan["arc_planner_sha256"]))
 
 
 def _launch(action, root, cell, kit):
@@ -96,11 +127,13 @@ def worker(args):
     root = args.root
     plan = read(root/"plan.json")
     cell = [args.mode, args.job, args.seed]
-    _assert(plan["protocol"] == agent.PROTOCOL and cell in plan["cells"] and plan["sources"] == _sources(),
+    _assert(plan["protocol"] == agent.PROTOCOL and cell in plan["cells"] and plan["sources"] == _sources()
+            and plan["arc_planner_sha256"] == planner_id(plan["grounding"], plan["transport"]),
             "Unregistered cell or changed source")
     folder = parallel.folder(root, cell)
     if args.action == "_flight":
-        return run_flight(folder, args.job, args.seed, args.kit, plan)
+        with ros_control.session(plan["transport"], plan["solver"]):
+            return run_flight(folder, args.job, args.seed, args.kit, plan)
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fingerprint = digest(root/"plan.json")
@@ -116,9 +149,9 @@ def verify_flight(folder, job, seed, plan):
         order = workcell.make_case(seed, job)["instruction"]
         _assert(read(folder/"case.json")["instruction"] == order, "Wrong work order")
         result = overhead.verify(folder, list(TOP), job, seed, video=plan["video"],
-                                 select_skill=selection(folder, order, False, plan["grounding"]))
+                                 select_skill=selection(folder, order, False, plan["grounding"], arc=bool(plan["arc_planner_sha256"])))
         selected = read(folder/"events.json")[0]["selection"]
-        return dict(result, selection=selected, required=1, entered=int(result["observations"] == 2),
+        return dict(result, selection=selected, required=1, entered=int("inspect" in result["selected_actions"]),
                     attempts=result["manipulation_attempts"], held=int(result["stages"]["grasp"] is True),
                     placed=int(result["success"]), stop_reason=selected.get("reason") or result.get("detail"))
     result = front.verify(folder, MODE, job, seed, plan)
@@ -134,6 +167,7 @@ def inspect(root, cell, _track=None):
             and exit_record["files"] == _files(folder) and not (folder/"failure.txt").exists(),
             "Changed evidence or unscored flight")
     physics_device.verify(read(folder/"result.json"), physics_device.planned(plan))
+    ros_control.verify(folder, plan["transport"])
     result = verify_flight(folder, cell[1], cell[2], plan)
     calls = list(model_records(folder, plan))
     _assert(len(calls) == result["model_calls"], "Unaccounted model calls")
@@ -160,6 +194,7 @@ def report(root):
     expected = cells(plan["jobs"], plan["seeds"], plan["grounding"])
     limit = agent.budget(plan["grounding"])
     _assert(plan["protocol"] == agent.PROTOCOL and plan["sources"] == _sources()
+            and plan["arc_planner_sha256"] == planner_id(plan["grounding"], plan["transport"])
             and plan.get("industrial_layout") in high_layout.PROFILES
             and plan["cells"] == expected and plan["model_budget"] == len(expected)*limit
             and plan["calls_per_cell"] == limit,
@@ -191,8 +226,11 @@ def run(args):
             and all(not (root.is_relative_to(k) or k.is_relative_to(root))
                     for k in [*kits, args.arc_solver.resolve(), args.model.resolve()]),
             "Use independent storage, dedicated Kit paths, separate GPUs and a finite nonnegative wait")
-    plan = dict(protocol=agent.PROTOCOL, jobs=args.jobs, seeds=args.seed, cells=grid,
+    if args.transport == "ros2" and not args.dry_run:
+        ros_control.settings()
+    plan = dict(protocol=agent.PROTOCOL, transport=args.transport, jobs=args.jobs, seeds=args.seed, cells=grid,
                 industrial_layout=args.industrial_layout,
+                arc_planner_sha256=planner_id(args.grounding, args.transport),
                 model=str(args.model.resolve()), model_gpu=args.model_gpu,
                 requested_model_gpu=args.model_gpu, requested_simulation_gpus=list(args.gpu),
                 allow_model_swap=args.allow_model_swap, simulation_gpus=list(args.gpu),
@@ -243,10 +281,11 @@ def main(argv=None):
     launch.add_argument("--jobs", choices=JOBS, nargs="+", default=list(JOBS))
     launch.add_argument("--industrial-layout", choices=high_layout.PROFILES, default="fixed",
                         help="Register fixed fixtures or vary the trolley and mounting site by scene seed")
-    launch.add_argument("--grounding", choices=("joint", "roles"), default="joint",
-                        help="One joint reply or separate public action and role questions")
+    launch.add_argument("--grounding", choices=("joint", "roles", "dynamic"), default="joint",
+                        help="Fixed joint/role localization or decisions at each tool boundary")
     for option in ("arc-solver", "output", "model"):
         launch.add_argument("--"+option, type=Path, required=True)
+    launch.add_argument("--transport", choices=ros_control.MODES, default="direct")
     launch.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     launch.add_argument("--gpu", type=int, nargs="+", required=True)
     launch.add_argument("--kit-roots", type=Path, nargs="+", required=True)

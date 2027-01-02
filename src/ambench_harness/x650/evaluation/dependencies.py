@@ -1,6 +1,7 @@
 """Judge-side accounting. Never pass these records to a policy or trigger another action."""
 from collections import Counter, defaultdict
-from statistics import mean
+from statistics import mean, median
+from math import isfinite
 
 from .phases import PHASES
 from .plan import require
@@ -8,8 +9,10 @@ from .plan import require
 # A proxy is an observable transition in a live episode, never a stand-alone stage pass.
 METRICS = {
     "hit": ("perception", "近景指点命中"),
+    "estimated": ("perception", "可见表面有三维估计"),
     "iou50": ("perception", "近景分割 IoU ≥ 0.5"),
-    "motion": ("perception", "产生首个运动请求（交接指标）"),
+    "motion": ("perception", "定位后发出运动指令（交接指标）"),
+    "view_change": ("search", "实际执行换视动作（行为记录）"),
     "contact": ("navigation", "进入至少一次近场操作（交接指标）"),
     "hold": ("operation", "至少一个目标抓稳"),
     "grasp": ("operation", "逐目标抓稳"),
@@ -24,6 +27,8 @@ METRICS = {
     "lamp_retreat": ("navigation", "灯具撤离"),
     "replan": ("recovery", "发生重规划（动作记录）"),
     "order": ("judge", "整单完成"),
+    "view_coverage": ("search", "换视角后覆盖合格近景"),
+    "usable_handoff": ("navigation", "抵近稳定且可交接"),
 }
 
 
@@ -60,6 +65,12 @@ def transitions(pairs):
                    rate_after_fail=ratio(n["fail_pass"], n["fail_pass"]+n["fail_fail"]))
 
 
+def reached_approach(events):
+    """The disturbance can only happen when the first commanded approach actually runs."""
+    return any(e["action"]["skill"] == "approach" and "veto" not in e
+               and events[i+1]["tick"] > e["tick"] for i, e in enumerate(events[:-1]))
+
+
 def recovery_pairs(rows):
     """Pair within a seed, work order, input mode and intervention. Never credit natural recovery."""
     arms = defaultdict(dict)
@@ -74,9 +85,15 @@ def recovery_pairs(rows):
         require(set(pair) == {"single", "feedback"}, "缺少配对的单次或反馈实验")
         single, feedback = pair["single"], pair["feedback"]
         changed = feedback["replans"] > 0
+        # Compatibility with pre-event exports: an absent flag is "unknown".
+        reached = all(row.get("approach_executed") is True for row in (single, feedback))
+        known = all("approach_executed" in row for row in (single, feedback))
+        eligible = reached and condition == "interrupted" and not single["success"]
         yield dict(method=mode, job=job, seed=seed, condition=condition,
+                   both_reached=reached if known else None, eligible=eligible if known else None,
                    single=single["success"], feedback=feedback["success"], replans=feedback["replans"],
-                   rescued=condition == "interrupted" and changed and not single["success"] and feedback["success"],
+                   rescued=condition == "interrupted" and changed and (reached or not known)
+                           and not single["success"] and feedback["success"],
                    lost=single["success"] and not feedback["success"],
                    nominal_replan=condition == "nominal" and changed)
 
@@ -85,18 +102,23 @@ def summarize_recovery(rows):
     for keys, pairs in _groups(rows, ("method", "condition")):
         totals = {key:sum(r[key] for r in pairs)
                   for key in ("single", "feedback", "replans", "rescued", "lost", "nominal_replan")}
+        known = all(p["both_reached"] is not None for p in pairs)
+        eligible = sum(bool(p["eligible"]) for p in pairs) if known else None
         yield dict(**keys, pairs=len(pairs), **totals,
-                   rescue_rate=ratio(totals["rescued"], len(pairs)-totals["single"])
-                   if keys["condition"] == "interrupted" else None)
+                   both_reached=sum(p["both_reached"] for p in pairs) if known else None,
+                   eligible=eligible, rescue_rate=ratio(totals["rescued"], eligible)
+                   if keys["condition"] == "interrupted" and known else None)
 
 
 def live_metrics(record, events):
     """The first command and near-view entry are observable. Neither is localization accuracy."""
     require(events and isinstance(events[0]["action"]["skill"], str), "缺少首个决策")
-    first = events[0]
-    motion = first["action"]["skill"] != "stop" and "veto" not in first
+    shifted = events[0]["action"]["skill"] == "change_view"
+    first = events[int(shifted)] if len(events) > int(shifted) else None
+    motion = first is not None and first["action"]["skill"] != "stop" and "veto" not in first
     contact = record["entered"] > 0
-    return dict(motion=motion, contact=contact if motion else None,
+    return dict(view_change=shifted if "initial_view" in events[0].get("selection", {}) else None,
+                motion=motion, contact=contact if motion else None,
                 hold=record["held"] > 0 if contact else None, order=record["success"])
 
 
@@ -121,7 +143,28 @@ def physical_metrics(row, entered):
                     yield name, value
 
 
-def analyze(rows, probes):
+def surface_summary(measures, rows):
+    held = {(r["job"], r["seed"], r["index"], r["method"]): r["success"]
+            for r in rows if r["suite"] == "stage" and "surface_error_mm" in r}
+    samples = [m for m in measures if m["metric"] == "estimated"]
+    for group, values in _groups(samples, ("method",)):
+        errors, parts = [], {True:[], False:[]}
+        for item in values:
+            if not item["passed"]:
+                continue
+            error = item["value"]
+            errors.append(error)
+            key = tuple(item[k] for k in ("job", "seed", "index", "method"))
+            if key in held:
+                parts[held[key]].append(error)
+        yield dict(**group, planned=len(values), available=len(errors),
+                   mean_mm=mean(errors) if errors else None, median_mm=median(errors) if errors else None,
+                   held=len(parts[True]), failed=len(parts[False]),
+                   held_mean_mm=mean(parts[True]) if parts[True] else None,
+                   failed_mean_mm=mean(parts[False]) if parts[False] else None)
+
+
+def analyze(rows, probes, inspections=()):
     """Join by observed input identity. Missing upstream data is never converted into failure."""
     measures, pairs = [], []
 
@@ -132,9 +175,18 @@ def analyze(rows, probes):
     def edge(base, before, after, a, b):
         pairs.append(dict(**base, before=before, after=after, upstream=a, downstream=b))
 
+    for record in inspections:
+        base = {key:record[key] for key in ("suite","method","job","seed","index")}
+        metric = "view_coverage" if record["phase"] == "search" else "usable_handoff"
+        add(base, metric, record["success"])
     for (j, s, i), item in probes.items():
         base = dict(suite="stage", job=j, seed=s, index=i, method="vlm")
         add(base, "hit", item["hit"])
+        for method, result in item.get("localization", {}).items():
+            error = result["error_mm"]
+            require(method in ("pointed", "surface", "segmented") and (error is None or
+                    type(error) in (float,int) and isfinite(error) and error >= 0), "无效三维误差")
+            add(dict(base, method=method), "estimated", error is not None, error)
         if "iou" in item:
             add(dict(base, method="segmented"), "iou50", item["iou"] >= .5, item["iou"])
     for row in rows:
@@ -145,6 +197,10 @@ def analyze(rows, probes):
                 item = probes[row["job"], row["seed"], row["index"]]
                 require(item["source_sha256"] == row["source_sha256"], "感知与抓取不属于同一份观测")
                 edge(base, "hit", "grasp", item["hit"], row["success"])
+                if "surface_error_mm" in row:
+                    require(item["localization"][row["method"]]["error_mm"] == row["surface_error_mm"],
+                            "不同的三维估计")
+                    edge(base, "estimated", "grasp", row["surface_error_mm"] is not None, row["success"])
                 if row["method"] == "segmented":
                     edge(base, "iou50", "grasp", item["iou"] >= .5, row["success"])
             continue
@@ -152,8 +208,8 @@ def analyze(rows, probes):
             add(base, name, passed)
         if row.get("handoff"):
             data = row["handoff"]
-            for name in ("motion", "contact", "hold"):
-                if data[name] is not None:
+            for name in ("view_change", "motion", "contact", "hold"):
+                if data.get(name) is not None:
                     add(base, name, data[name])
             for a, b in (("motion", "contact"), ("contact", "hold"), ("hold", "order")):
                 edge(base, a, b, data[a], data[b])
@@ -189,5 +245,6 @@ def analyze(rows, probes):
                            mean_iou=mean(r["value"] for r in records) if keys["metric"] == "iou50" else None))
     recovery = list(recovery_pairs(rows))
     return dict(measurements=measures, metrics=totals, links=pairs, dependencies=list(transitions(pairs)),
+                localization=list(surface_summary(measures, rows)),
                 recovery_pairs=recovery, recovery=list(summarize_recovery(recovery)),
                 absent_phases=[name for name in PHASES if not any(t["phase"] == name for t in totals)])

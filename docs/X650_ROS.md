@@ -1,6 +1,64 @@
 # X650、MPC 与 ARC 的仿真接入
 
-本页记录三项基础验证，包括空载飞行、ROS 2 指令与状态回传、已知位置工件举升。完整工作台上的视觉抓取、连续交付、基准 阶段判分和 ROS 同步执行另见 [X650 工业 I1](X650_DIAGNOSTICS.md)。
+## 统一评测的控制回路
+
+[统一入口](X650_EVALUATION.md)的飞行步骤默认使用 `--transport ros2`。每次飞行使用一个单独的本机 ROS 命名空间。Isaac 先提供本体测量和参考，收到对应步的执行量才推进一帧。通信失败会中止该试次，按基础设施异常记录。直接控制对照显式使用 `--transport direct`。
+
+~~~text
+Isaac Lab 进程 ↔ 进程间套接字 ↔ ROS 2 bridge 节点
+                                     ↕ ROS 2 话题
+    X650 acados ↔ 进程间套接字 ↔ ROS 2 control 节点
+~~~
+
+这两个套接字仅用于同一台机器上不同 Python 环境之间传输定长数值包。控制请求和执行结果必须经过 ROS 2 话题。Isaac、rclpy 和求解器可以分别使用兼容的解释器和动态库。模型调用及技能编排仍在 Python 层。
+
+| 命名空间内的话题 | 消息 | 用途 |
+|---|---|---|
+| `clock` | `rosgraph_msgs/Clock` | 仿真时间，每秒 120 个物理步 |
+| `odom`、`joint_states` | `nav_msgs/Odometry`、`sensor_msgs/JointState` | 飞行器位姿、速度、机械臂、夹指和倾转状态 |
+| `position_cmd`、`joint_targets` | `arcmsgs/PositionCommand`、`sensor_msgs/JointState` | 位置、速度、偏航和关节目标 |
+| `actuation` | `std_msgs/Float64MultiArray` | 带步号的求解状态、推力、倾角、关节、偏置和控制分配记录 |
+
+[消息交换](../integrations/arc_x650/arc_x650/lockstep.py)检查时间戳、请求编号及结束确认。[仿真接口](../src/ambench_harness/x650/ros_control.py)检查执行量和求解状态，并保存 `ros_control.npz`。复核检查连续步号、求解次数、控制分配和实际运动记录。120 Hz 是仿真步频，墙钟速度随硬件、模型、渲染和通信变化。
+
+## 准备 ROS 2
+
+使用独立的 ROS 2 Humble 构建环境，需有 rclpy、rclcpp、rosidl、标准消息、colcon 和 CMake。局部规划还需要 C++17、Eigen3、PCL 和 NLopt C++ 头文件与库。使用外部 [ARC 源码](https://github.com/bayes1900/arc/tree/0851112bc62adcad6a5444eb3a22e504a44668d7)，本项目没有打包上游源码或二进制。构建前确认源码与上游依赖的许可。
+
+~~~bash
+# 在仓库根目录保存路径，ARC_ROOT 指向单独的 ARC 检出目录
+export HARNESS_ROOT="$PWD"
+export ARC_ROOT="$(realpath "$ARC_ROOT")"
+git -C "$ARC_ROOT" rev-parse HEAD
+test -f "$ARC_ROOT/arc/include/fastplanner/fastplanner.h"
+source /opt/ros/humble/setup.bash
+mkdir -p "$ROS_WORK"
+cd "$ROS_WORK"
+colcon build --merge-install --base-paths "$ARC_ROOT/msgs" \
+  "$HARNESS_ROOT/integrations/arc_x650_planning" \
+  --packages-select arcmsgs arc_x650_planning
+~~~
+
+`ROS_WORK` 由使用者设为可写的独立工作区。只需要控制回路时，可只构建 `$ARC_ROOT/msgs` 中的 `arcmsgs`。回到 Isaac 终端单独设置以下路径，避免把 ROS 的 Python 库混入 Kit。ROS 控制端的 `arc_x650` 由运行器从本仓库加载。非系统安装的 Humble 请把前缀和解释器都改为对应路径。
+
+~~~bash
+export X650_ROS_PREFIX=/opt/ros/humble
+export X650_ROS_OVERLAY="$ROS_WORK/install"
+export X650_ROS_PYTHON=/usr/bin/python3
+export X650_ARC_PLANNER="$X650_ROS_OVERLAY/lib/arc_x650_planning/arc_local"
+# 只构建控制消息时改用 unset X650_ARC_PLANNER
+PYTHONPATH="$PWD/src:$PWD:$PYTHONPATH" python -c 'from ambench_harness.x650 import ros_control as r; print(r.settings())'
+~~~
+
+## 局部规划和上游 ARC 的边界
+
+[规划客户端](../integrations/arc_x650/arc_x650/planning.py)发布 `depth`、`camera_info` 和 `query`，输入只有深度、标定、相机位姿和规划起终点。[C++ 节点](../integrations/arc_x650_planning/src/arc_local.cpp)直接使用 ARC 的 SdfMap、FrontierDetector、Astar 与 FastPlanner，输出 `path`、`frontiers` 和 `map_counts`。请求的算法若拒绝规划，保留拒绝结果。中间件故障单列并停止。
+
+每次规划由单帧深度构造局部地图。跨帧表面体素计数单独服务于覆盖评测。局部图允许探索未知区域，腕部扫掠检查只能覆盖观测到的障碍。持续维护的全局地图、语义探索、负载和全机避碰、上游整套实机飞控及 PX4 联调仍需验证。X650 非线性 MPC 的移植边界见 [ARC 控制](X650_ARC_PORT.md)。
+
+## 早期独立硬件接口与飞行诊断
+
+下文保留空载飞行、原有参考桥及已知位置工件举升的诊断方法。旧的 `SimEndpoint` 是单独的接口，运行它不会自动产生上述 ROS 2 逐步控制证据。
 
 ## 机体与控制
 

@@ -206,7 +206,7 @@ def run(plant, model, case, solver, out, video, selector="stable", fast_control=
                 video_fps=FPS if video else None, nmpc=info)
 
 
-def main(argv=None, *, trial=None, station=None, sensor_setup=None):
+def main(argv=None, *, trial=None, station=None, sensor_setup=None, case_factory=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", choices=plan.JOBS, required=True)
     parser.add_argument("--seed", type=int, default=101)
@@ -226,7 +226,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
         parser.error("--fast-control requires --arc-native")
     if args.station_jitter and not args.job.startswith("I"):
         parser.error("--station-jitter is for lamp trials")
-    case = make_case(args.job, args.seed, industrial_layout=args.industrial_layout)
+    case = (case_factory or make_case)(args.job, args.seed, industrial_layout=args.industrial_layout)
     if args.station_jitter:
         case["station_jitter"] = True
     out = args.output.resolve()

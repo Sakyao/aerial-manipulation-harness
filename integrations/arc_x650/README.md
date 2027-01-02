@@ -1,6 +1,10 @@
 # X650 仿真与 ROS 2 Humble
 
-本包在两个进程之间传递状态和参考轨迹。ROS 端使用 Humble 的 Python 环境。仿真端通过 `SimEndpoint` 通信，可单独使用 MuJoCo 或 Isaac Lab 的 Python 环境。飞行控制、机械臂控制和推力分配由本仓库的 X650 模块执行。
+统一评测默认使用 [lockstep.py](arc_x650/lockstep.py) 传递控制请求和执行量。[planning.py](arc_x650/planning.py) 连接 [ARC 局部规划节点](../arc_x650_planning)。话题、构建命令、环境隔离和证据格式见[控制回路说明](../../docs/X650_ROS.md)。
+
+## 独立参考桥
+
+下文的参考桥用于两个进程之间传递状态和参考轨迹。ROS 端使用 Humble 的 Python 环境。仿真端通过 `SimEndpoint` 通信，可单独使用 MuJoCo 或 Isaac Lab 的 Python 环境。飞行控制、机械臂控制和推力分配由本仓库的 X650 模块执行。
 
 ## 与 ARC 的兼容范围
 

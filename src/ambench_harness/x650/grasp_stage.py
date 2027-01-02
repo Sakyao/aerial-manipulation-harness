@@ -128,7 +128,7 @@ def check_packet(model, packet, case, report, name, arm, view):
     return qa.inspect(model, packet, arm, expected_base=base)
 
 
-def observe(plant, model, target, arm, view, tick, *, case):
+def capture_packet(plant, model, target, view, tick, *, case):
     """Measure one physical state and one render. Keep oracle fields separate."""
     state = plant.state()
     frame = rgbd.snapshot(plant.sim, plant.scene, model, state, target=target, record_instance=True)
@@ -143,7 +143,12 @@ def observe(plant, model, target, arm, view, tick, *, case):
     landmark = (workcell.measured_center(report, target, pose) if "anchors" in report else pose[:3])
     packet = dict(frame, **dict(zip(qa.STATE, state, strict=True)), tick=tick, view=view,
                   landmark=landmark, actors=actors)
-    return packet, check_packet(model, packet, case, report, target, arm, view)
+    return packet
+
+
+def observe(plant, model, target, arm, view, tick, *, case):
+    packet = capture_packet(plant, model, target, view, tick, case=case)
+    return packet, check_packet(model, packet, case, plant.report, target, arm, view)
 
 
 def isolated_route(case, index, view, receipt):
@@ -402,14 +407,16 @@ class Flight:
 
 
 def fly(job, seed, folder, kit, solver, *, method=None, target=None, source=None, hashes=None,
-        expert_route=EXPERT_ROUTE, assignment=None, answer=None, device=DEFAULT_PHYSICS_DEVICE):
+        expert_route=EXPERT_ROUTE, assignment=None, answer=None, device=DEFAULT_PHYSICS_DEVICE,
+        transport="direct"):
     """Use the existing X650 scene, asset validation, Kit and controller setup."""
     trial = Flight(method, target, source, hashes, expert_route=expert_route, assignment=assignment, answer=answer)
     args = ["--job", job, "--seed", str(seed), "--kit-root", str(kit), "--output", str(folder),
             "--device", device, "--arc-solver", str(solver), "--arc-native", "--fast-control", "--video"]
     if job.startswith("A"):
         high.assets._assets()
-    with missions.mesh_receiver(), high.scene(job, "geometry"):
+    from . import ros_control
+    with missions.mesh_receiver(), high.scene(job, "geometry"), ros_control.session(transport, solver):
         if job in TOP:
             return l1.main(args+["--no-active-view", "--slew-reference"],
                            trial=trial.overhead, station=qa.overhead_home)

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import cloud_grasp, delivery, grasp_safety, side_plan
+from . import cloud_grasp, delivery, grasp_safety, side_motion
 
 PERCEPTION = "masked_wrist_depth_calibration_only"
 MOTION = "posture_pickup_v1"
@@ -30,7 +30,7 @@ class Pickup:
         fingers = np.asarray(grip[:n])
         changes = np.flatnonzero(np.diff(fingers) < 0)
         if (not len(changes) or np.any(np.diff(fingers) > 0) or
-                not np.allclose(fingers[[0, -1]], [side_plan.OPEN, side_plan.CLOSE])):
+                not np.allclose(fingers[[0, -1]], [side_motion.OPEN, side_motion.CLOSE])):
             raise ValueError("Expected one full closure")
         r = Rotation.from_euler("z", heading[:n, None]).as_matrix() @ orientation
         return cls(positions[:n], r, int(changes[0]))
@@ -108,11 +108,11 @@ def side_pickup(view, grasp, direction):
         "approach_world", [np.cos(yaw), np.sin(yaw), 0.]), float)
     if forward.shape != (3,) or not np.isclose(np.linalg.norm(forward), 1.):
         raise ValueError("Expected a unit approach direction")
-    path = side_plan.Route(view)
+    path = side_motion.Route(view)
     path.turn("pick", "align_yaw", yaw)
     path.move("pick", "align", point-.14*forward, .10)
     path.move("pick", "enter", point, .065, hold=.55)
-    path.wait("pick", "close", 1.8, side_plan.CLOSE)
+    path.wait("pick", "close", 1.8, side_motion.CLOSE)
     path.move("pick", "extract", point+.14*direction, .085, hold=1.25)
     return path
 
@@ -120,7 +120,7 @@ def side_pickup(view, grasp, direction):
 def side(model, frame, method, view, direction, *, arm=None):
     """Check the motion without requesting a delivery plan or scene information."""
     if arm is None:
-        _, arm = side_plan.posture(model)
+        _, arm = side_motion.posture(model)
     frame_rotation = model.fk(arm=arm)["gripper_tcp_link"][:3, :3]
 
     def reference(grasp):
@@ -134,6 +134,7 @@ def side(model, frame, method, view, direction, *, arm=None):
 
 def cycle(model, case, report, index, method, move, observe, replay_command):
     """Expert task runner, outside the observation-only proposal interface."""
+    from . import side_plan
     view = side_plan.station(case, report, index)
     prefix = side_plan.observation_prefix(case, view)
     if prefix is not None:
@@ -147,6 +148,7 @@ def cycle(model, case, report, index, method, move, observe, replay_command):
 def after_observation(model, case, report, index, method, move, view, frame, receipt,
                       before, replay_command=None, *, align=False):
     """Shared execution after a single exposure, including time already spent."""
+    from . import side_plan
     direction = side_plan.withdrawal_direction(case, index)
     decision, refusal = side(model, frame, method, view, direction)
     if decision is not None:

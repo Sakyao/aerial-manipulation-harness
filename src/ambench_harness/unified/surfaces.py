@@ -1,9 +1,9 @@
 """Static visual surfaces. The existing cube colliders retain their metric dimensions."""
 
-from pathlib import Path
-
 import numpy as np
 from pxr import Gf, Sdf, UsdGeom, UsdShade
+
+from .texture_assets import texture_path
 
 # Source, repeat distance in metres, linear colour multiplier, roughness, metallic.
 FINISHES = {
@@ -37,7 +37,7 @@ def material(kit, finish):
     uv = reader.CreateOutput("result", TYPES.Float2)
 
     def connect(slot, suffix, dtype, scale, bias=(0., 0., 0.)):
-        source = Path(__file__).parent / "textures" / f"{asset}_{suffix}_1k.jpg"
+        source = texture_path(f"{asset}_{suffix}_1k.jpg")
         tex = UsdShade.Shader.Define(kit.stage, path + "/" + slot)
         tex.CreateIdAttr("UsdUVTexture")
         tex.CreateInput("file", TYPES.Asset).Set(Sdf.AssetPath(kit.register(source)))

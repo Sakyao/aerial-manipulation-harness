@@ -163,7 +163,7 @@ def _roles(agenda,couplings,shared=False):
     return JOBS,score,3
 
 
-def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False,shared=False,grounding="joint"):
+def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,segment,agenda=False,couplings=False,shared=False,grounding="joint",arc=False):
     from PIL import Image
     _assert(case["job"] in _roles(agenda,couplings,shared)[0],"Expected a horizontal work order")
     if video:
@@ -207,7 +207,7 @@ def _run(plant,model,case,solver,out,video,selector,fast_control,*,mode,ground,s
             _assert(mode=="surface","Expected the registered visual region tool")
             events,ticks,started=visual_harness.front(
                 model,_instruction(case),sense,ask,act,route,lambda tick:rec.selected[-1]["fingers"],
-                open_tool=mission_policy.request,guide_tool=coupling_policy.request,grounding=grounding)
+                open_tool=mission_policy.request,guide_tool=coupling_policy.request,grounding=grounding,arc=arc)
         elif couplings:
             events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[case["job"]],
                     sense,ask,cut,coupling_policy.request,act,fingers=lambda tick:rec.selected[-1]["fingers"])
@@ -230,7 +230,7 @@ def _name(stem,index,agenda,suffix):
 
 
 def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,
-        grounding="joint",device=DEFAULT_PHYSICS_DEVICE,industrial_layout="fixed"):
+        grounding="joint",device=DEFAULT_PHYSICS_DEVICE,industrial_layout="fixed",arc=False):
     _assert(job in _roles(agenda,couplings,shared)[0] and mode in skills.MODES,"Unexpected experiment cell")
     args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),"--device",device,
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
@@ -240,7 +240,7 @@ def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplin
         args.append("--video")
     with shelf.work_orders(), missions.mesh_receiver():
         return side_trial.main(args,trial=partial(_run,mode=mode,ground=ground,segment=segment,
-                                                          agenda=agenda,couplings=couplings,shared=shared,grounding=grounding),
+                                                          agenda=agenda,couplings=couplings,shared=shared,grounding=grounding,arc=arc),
                                station=survey.initial,sensor_setup=survey.camera_setup)
 
 
@@ -352,7 +352,7 @@ def verify(folder,mode,job,seed,plan):
             model,_instruction(case),sense,answer,replay,route,
             lambda tick:observations[len(seen)-1]["fingers"],
             open_tool=partial(mission_policy.evaluate,model),guide_tool=partial(coupling_policy.evaluate,model),
-            grounding=plan.get("grounding","joint"))
+            grounding=plan.get("grounding","joint"),arc=bool(plan.get("arc_planner_sha256")))
     elif couplings:
         events,ticks=coupling_policy.execute(model,mode,coupling_score.INSTRUCTIONS[job],
                 sense,answer,segment,partial(coupling_policy.evaluate,model),replay,
@@ -367,7 +367,8 @@ def verify(folder,mode,job,seed,plan):
                                      partial(skills.evaluate,model),replay)
     check_l1._match("events",_read(folder,"events.json"),events)
     _assert(n==ticks and len(seen)==len(observations),"Unaccounted motion or view")
-    _assert({p.stem for p in folder.glob("*.npz")}=={"states",*seen}
+    control_files = {"ros_control"} if plan.get("transport") == "ros2" else set()
+    _assert({p.stem for p in folder.glob("*.npz")}=={"states",*seen,*control_files}
             and {p.name for p in folder.glob("*_reply.json")}==queries
             and {p.name for p in folder.glob("segmentation*.json")}==segments
             and {p.name for p in folder.glob("predicted_region*.npy")}==masks,

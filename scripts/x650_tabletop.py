@@ -12,7 +12,8 @@ import sys
 from scripts import x650_rgb_service as service
 
 from ambench_harness.x650 import tabletop_policy as skills, tabletop_trial as trial, tabletop_wire as wire
-from ambench_harness.x650 import physics_device
+from ambench_harness.x650 import physics_device, ros_control, workcell
+from ambench_harness.x650.evaluation.plan import RECOVERY_BUDGETS
 from scripts import x650_benchmark as batch, x650_parallel as parallel
 from ambench_harness.x650 import tabletop_choice as choice
 
@@ -34,7 +35,7 @@ def _assert(test, reason):
 
 
 def _axes(modes, responses, conditions, jobs, seeds):
-    for selected, allowed in ((modes, skills.MODES), (responses, skills.RESPONSES),
+    for selected, allowed in ((modes, RECOVERY_BUDGETS), (responses, skills.RESPONSES),
                               (conditions, trial.CONDITIONS), (jobs, trial.JOBS)):
         _assert(selected and set(selected) <= set(allowed) and len(selected) == len(set(selected)), "Bad run axes")
     _assert(seeds and len(seeds) == len(set(seeds)) and
@@ -43,14 +44,48 @@ def _axes(modes, responses, conditions, jobs, seeds):
             for seed, condition, mode, response, job in product(seeds, conditions, modes, responses, jobs)]
 
 
+def stage_sources():
+    """Keep stage modules distinct from older files with the same basename."""
+    from ambench_harness.x650 import stages
+    folder = Path(stages.__file__).parent
+    return {"stages/"+name+".py": digest(folder/(name+".py")) for name in ("__init__", *stages.STAGES)}
+
+
 def _sources():
     folder = Path(trial.__file__).parent
     paths = [folder/(s+".py") for s in (
         "physics_device", "isaac_plant", "tabletop_policy", "tabletop_trial", "tabletop_choice", "tabletop_wire", "rgbd", "l1", "cloud_grasp",
-        "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight")]
+        "cloud_execution", "cloud_strips", "grasp_safety", "point_region", "workcell", "flight", "wrist_geometry")]
     paths.extend([folder.parent/"unified"/"interiors.py", folder.parent/"unified"/"missions.py",
                   Path(parallel.__file__), Path(__file__), Path(service.__file__), Path(service.process.__file__)])
-    return {f.name:digest(f) for f in paths}
+    paths.extend(folder/(s+".py") for s in ("ros_control", "ros_wire", "ros_solver", "mpc", "arc_nmpc",
+                 "arc_native", "arc_ocp", "fast_control", "model", "allocation", "agent_tools", "side_motion"))
+    paths.extend([folder.parent/"agent"/"harness.py", folder/"arc_native.c",
+                  ros_control.INTEGRATION/"arc_x650"/"lockstep.py", ros_control.INTEGRATION/"arc_x650"/"endpoint.py"])
+    return {f.name:digest(f) for f in paths} | stage_sources()
+
+
+def _runtime(modes, transport):
+    if "dynamic" in modes:
+        from scripts import x650_visual_harness as visual
+        return visual._sources(), visual.planner_id("dynamic", transport)
+    return _sources(), None
+
+
+def _budget(cells):
+    counts = [RECOVERY_BUDGETS[arm.split("-")[0]] for arm, _, _ in cells]
+    return max(counts), sum(counts)
+
+
+def _selector(plan, folder, cell, live):
+    arm, job, seed = cell
+    if not arm.startswith("dynamic-"):
+        return None
+    from scripts import x650_visual_harness as visual
+    instruction = workcell.make_case(seed, job)["instruction"]
+    if not live:
+        _assert(_load(folder/"case.json")["instruction"] == instruction, "Wrong public order")
+    return visual.selection(folder, instruction, live, "dynamic", arc=bool(plan["arc_planner_sha256"]))
 
 
 def _files(folder):
@@ -65,12 +100,15 @@ def _command(mode, root, cell, kit):
 def _worker(args):
     root, cell = args.root, [args.arm, args.job, args.seed]
     plan = _load(root/"plan.json")
-    _assert(cell in plan["cells"] and _sources() == plan["sources"], "Unexpected worker or source change")
+    _assert(cell in plan["cells"] and _runtime(plan["modes"], plan["transport"])
+            == (plan["sources"], plan["arc_planner_sha256"]), "Unexpected worker or source change")
     out = parallel.folder(root, cell)
     if args.cmd == "_flight":
-        return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
-                         lambda rgb, instruction:service.question(skills.ground_prompt(instruction), rgb), plan["video"],
-                         paired_language=plan["protocol"] == choice.PROTOCOL, device=physics_device.planned(plan))
+        with ros_control.session(plan["transport"], plan["solver"]):
+            return trial.run(args.job, args.seed, out, args.arm.split("-"), args.kit, plan["solver"],
+                             lambda rgb, instruction:service.question(skills.ground_prompt(instruction), rgb), plan["video"],
+                             paired_language=plan["protocol"] == choice.PROTOCOL, device=physics_device.planned(plan),
+                             select_skill=_selector(plan, out, cell, True))
     with (args.kit/".x650-benchmark.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         receipt = digest(root/"plan.json")
@@ -88,6 +126,7 @@ def inspect(root, cell, track=None):
             and not (folder/"failure.txt").exists(), "Changed flight files or abnormal worker exit")
     plan = _load(root/"plan.json")
     physics_device.verify(_load(folder/"result.json"), physics_device.planned(plan))
+    ros_control.verify(folder, plan["transport"])
     arm, job, seed = cell
     if arm.startswith("vlm-"):
         meta = _load(folder/"grounding.json")
@@ -95,19 +134,26 @@ def inspect(root, cell, track=None):
                 meta["checkpoint"] == Path(plan["model"]).name and meta["dtype"] == "bfloat16",
                 "Different model checkpoint")
     row = trial.verify(folder, arm.split("-"), job, seed, video=plan["video"],
-                       paired_language=plan["protocol"] == choice.PROTOCOL, require_rgb_hash="calls_per_cell" in plan)
+                       paired_language=plan["protocol"] == choice.PROTOCOL, require_rgb_hash="calls_per_cell" in plan,
+                       select_skill=_selector(plan, folder, cell, False))
+    if arm.startswith("depth-"):
+        count = len(list(folder.glob("*_reply.json"))) + int((folder/"grounding.json").is_file())
+    else:
+        count = len(list(service.model_records(folder, plan)))
+    _assert(count == row["model_calls"] and count <= RECOVERY_BUDGETS[arm.split("-")[0]], "Invalid model calls")
     return dict(json.loads(wire._json(row)), method=arm)
 
 
 def report(root):
     plan = _load(root/"plan.json")
     expected = _axes(*(plan[k] for k in ("modes", "responses", "conditions", "jobs", "seeds")))
-    _assert(expected == plan["cells"] and plan["sources"] == _sources()
+    _assert(expected == plan["cells"] and _runtime(plan["modes"], plan["transport"])
+            == (plan["sources"], plan["arc_planner_sha256"])
             and plan["protocol"] in (trial.PROTOCOL, choice.PROTOCOL), "Mismatched protocol or schedule")
     rows = [inspect(root, c) for c in expected]
-    if "vlm" in plan["modes"]:
-        _assert(plan["calls_per_cell"] == 1 and plan["model_budget"] == sum(
-            arm.split("-")[0] == "vlm" for arm, _, _ in expected), "Wrong model budget")
+    limit, budget = _budget(expected)
+    if budget:
+        _assert(plan["calls_per_cell"] == limit and plan["model_budget"] == budget, "Wrong model budget")
         _assert(service.audit_calls(root, plan) == sum(row["model_calls"] for row in rows),
                 "Unaccounted model calls")
     summary = {}
@@ -168,9 +214,10 @@ def main(argv=None):
     run.add_argument("--output", required=True, type=Path)
     run.add_argument("--jobs", choices=trial.JOBS, nargs="+", default=list(trial.JOBS))
     run.add_argument("--seed", type=int, nargs="+", required=True)
-    run.add_argument("--modes", choices=skills.MODES, nargs="+", default=["depth"])
+    run.add_argument("--modes", choices=RECOVERY_BUDGETS, nargs="+", default=["depth"])
     run.add_argument("--responses", choices=skills.RESPONSES, nargs="+", default=["feedback"])
     run.add_argument("--conditions", choices=trial.CONDITIONS, nargs="+", default=["nominal"])
+    run.add_argument("--transport", choices=ros_control.MODES, default="direct")
     run.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     run.add_argument("--gpu", type=int, nargs="+", required=True)
     run.add_argument("--min-disk-gib", type=float, default=8.)
@@ -201,20 +248,24 @@ def main(argv=None):
         cli.error("Use distinct GPU IDs and independent Kit caches")
     if args.paired_language and set(args.jobs) != set(trial.JOBS):
         cli.error("Paired language experiments require both instructions for every layout")
+    if args.paired_language and "dynamic" in args.modes:
+        cli.error("Dynamic recovery requires a single public order")
     protocol = choice.PROTOCOL if args.paired_language else trial.PROTOCOL
-    plan = dict(protocol=protocol, cells=cells, jobs=args.jobs, seeds=args.seed,
+    sources, planner = _runtime(args.modes, args.transport)
+    plan = dict(protocol=protocol, transport=args.transport, cells=cells, jobs=args.jobs, seeds=args.seed,
                 modes=args.modes, responses=args.responses, conditions=args.conditions,
                 video=args.video, solver=str(args.arc_solver.resolve()),
-                min_disk_gib=args.min_disk_gib, sources=_sources(), **physics_device.options(args.physics_device))
-    if "vlm" in args.modes:
+                min_disk_gib=args.min_disk_gib, sources=sources, arc_planner_sha256=planner,
+                **physics_device.options(args.physics_device))
+    limit, budget = _budget(cells)
+    if budget:
         if (args.model is None or args.model_gpu is None or args.model_gpu in args.gpu
                 or args.model_gpu < 0):
             cli.error("VLM requires a local checkpoint and a separate GPU")
-        budget = sum(arm.split("-")[0] == "vlm" for arm, _, _ in cells)
         if budget > service.MAX_BATCH:
             cli.error("Split VLM studies into at most 512 model requests")
         plan.update(model=str(args.model.resolve()), model_gpu=args.model_gpu,
-                    calls_per_cell=1, model_budget=budget,
+                    calls_per_cell=limit, model_budget=budget,
                     model_config_sha256=digest(args.model/"config.json"))
     if args.dry_run:
         print(json.dumps(plan))

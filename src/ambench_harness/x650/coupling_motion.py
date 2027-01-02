@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import cloud_execution, cloud_grasp, coupling_geometry as fit
-from . import delivery, grasp_safety, horizontal_policy as h, side_plan as path
+from . import delivery, grasp_safety, horizontal_policy as h, side_motion as path
 
 HZ=path.HZ
 OPEN=path.OPEN
@@ -70,40 +70,37 @@ def incline(model,frame,tcp):
             grip=np.full(n,OPEN),phases=np.repeat("orient",n),segments=np.repeat("pivot",n))
 
 
-def inspect(model,frame,tcp,goal,forward):
+def inspect(model,frame,tcp,goal,forward,*,transit="nominal"):
     """One open-hand transit to inspect one hypothesized site."""
-    route=path.Route(tcp)
-    # On a vertical change clear a surface before translating across it.
-    if abs(tcp[2]-goal[2])>.45 and not forward:
-        if goal[2]>tcp[2]:
-            route.move("approach","rise",tcp+[0.,0.,.20],.14)
-        elif goal[0]<tcp[0]:
-            route.move("approach","separate",tcp-[.20,0.,0.],.14)
-    route.move("approach","inspect",h._point(goal),.16,hold=1.)
-    ref=route.finish()
+    arc = None
+    if transit in h.agent_tools.SPEED_FACTORS:
+        speed = h.agent_tools.SPEED_FACTORS[transit]
+        route=path.Route(tcp)
+        # On a vertical change clear a surface before translating across it.
+        if abs(tcp[2]-goal[2])>.45 and not forward:
+            if goal[2]>tcp[2]:
+                route.move("approach","rise",tcp+[0.,0.,.20],.14*speed)
+            elif goal[0]<tcp[0]:
+                route.move("approach","separate",tcp-[.20,0.,0.],.14*speed)
+        route.move("approach","inspect",h._point(goal),.16*speed,hold=1.)
+        ref=route.finish()
+    else:
+        from . import arc_planning
+        ref, arc = arc_planning.tcp_path(frame,tcp,goal,transit,.16,INSPECT_S,1.)
     require(len(ref)<=HZ*INSPECT_S,"navigation_budget")
     arm=path.posture(model)[1] if forward else DOWN
     rotation=model.fk(arm=arm)["gripper_tcp_link"][:3,:3]
     proof=grasp_safety.validate_motion(_open_scene(model,frame),ref.tcp,
                                        np.broadcast_to(rotation,(len(ref),3,3)),len(ref))
+    if arc:
+        proof = dict(proof, arc=arc)
     return dict(skill="inspect",goal=goal.tolist(),proof=proof),fixed(model,ref,arm)
 
 
-def acquire(model,frame,tcp,location,raw,mode,segmentation):
-    if mode not in h.MODES:
-        raise ValueError("Unexpected region tool")
-    status,pixel=h.point_object.parse(raw,*frame["depth"].shape[::-1])
-    if mode=="sam":
-        mask=h.click_segment.region(frame["rgb"],pixel,segmentation)
-    else:
-        if segmentation is not None:
-            raise ValueError("Unexpected segmentation")
-        from . import surface_region
-        extractor=surface_region if mode=="surface" else h.point_object
-        marked,_=extractor.predict(frame,raw,2*OPEN)
-        mask=marked["mask"]
-    if mode!="surface":
-        mask=h.supported_region(frame,mask,pixel)
+def acquire(model,frame,tcp,location,raw,mode,segmentation,*,method="stable"):
+    marked,receipt=h.patch(frame,raw,mode,segmentation)
+    mask=marked["mask"]
+    status,pixel=receipt["status"],receipt["pixel"]
     xyz,valid=h.camera.project(frame)
     p=xyz[mask&valid]
     require(len(p)>=cloud_grasp.MIN_POINTS,"insufficient_surface")
@@ -111,7 +108,7 @@ def acquire(model,frame,tcp,location,raw,mode,segmentation):
             and max(np.ptp(p,axis=0))<.25,"source_mismatch")
     marked=dict(frame,mask=mask)
     axis=np.asarray(h.MOTION[location["motion"]])
-    grasp,err=cloud_execution.side(model,marked,"stable",tcp,axis,arm=DOWN)
+    grasp,err=cloud_execution.side(model,marked,method,tcp,axis,arm=DOWN)
     require(grasp is not None,err or "no_safe_grasp")
     scene=cloud_grasp.measure(model,cloud_grasp.Observation.capture(marked))
     part=fit.part(scene,grasp)
@@ -142,8 +139,8 @@ def transfer(route,part,receiver):
     return ref,goal
 
 
-def deliver(model,frame,tcp,loc,receiver,raw,mode,segmentation):
-    route,mask,evidence=acquire(model,frame,tcp,loc,raw,mode,segmentation)
+def deliver(model,frame,tcp,loc,receiver,raw,mode,segmentation,*,method="stable"):
+    route,mask,evidence=acquire(model,frame,tcp,loc,raw,mode,segmentation,method=method)
     ref,goal=transfer(route,evidence["part"],receiver)
     return dict(skill="transfer",goal=goal.tolist(),**evidence),dict(fixed(model,ref,DOWN),mask=mask)
 

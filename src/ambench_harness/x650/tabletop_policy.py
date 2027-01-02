@@ -257,14 +257,35 @@ def _blend(t, begin, end):
     return u**3 * (10. - 15.*u + 6.*u*u)
 
 
-def navigate(start, goal):
+def navigate(start, goal, *, speed_factor=1.):
+    if not 0 < speed_factor <= 1:
+        raise ValueError("Invalid approach speed")
     delta = np.subtract(goal, start)
-    duration = max(2., 1.875*np.linalg.norm(delta)/(SPEED*.98))
+    duration = max(2., 1.875*np.linalg.norm(delta)/(SPEED*.98*speed_factor))
     ticks = int(np.ceil((duration+.75)*HZ))
     require(ticks/HZ <= MAX_NAVIGATION_S, "approach_budget")
     t = np.arange(ticks)/HZ
     p = start + _blend(t, 0., duration)[:, None] * delta
     return np.column_stack((p, np.gradient(p, 1./HZ, axis=0), np.zeros(ticks), np.full(ticks, OPEN)))
+
+
+def check_approach(model, frame, base, commands):
+    """Apply the wrist gate to every open transit, including a decision to replan."""
+    from . import cloud_grasp
+    packet = public_frame(frame)
+    z = packet["depth"]
+    mask = np.isfinite(z) & (z > .30) & (z < 5.)
+    require(mask.sum() >= 100, "insufficient_navigation_depth")
+    if (commands.ndim != 2 or commands.shape[1] != 8 or len(commands) < 2
+            or not np.isfinite(commands).all() or not np.all(commands[:,7] == OPEN)
+            or np.any(commands[:,6]) or not np.allclose(commands[0,:3], base, rtol=0., atol=1.e-6)
+            or np.linalg.norm(np.diff(commands[:,:3],axis=0),axis=1).max()*HZ > SPEED
+            or np.linalg.norm(commands[:,3:6],axis=1).max() > SPEED):
+        raise ValueError("Invalid open navigation request")
+    scene = cloud_grasp.measure(model, cloud_grasp.Observation.capture(dict(packet, mask=mask)))
+    pose = model.fk(arm=ARM)["gripper_tcp_link"]
+    tcp = commands[:,:3]+pose[:3,3]
+    return grasp_safety.validate_motion(scene, tcp, np.broadcast_to(pose[:3,:3], (len(tcp),3,3)), len(tcp))
 
 
 def decide(response, base, goal, issued, time_left):
@@ -338,7 +359,7 @@ def transfer(model, base, grasp, localization, support_z):
     return q, commands
 
 
-def acquire(model, frame, base, localization):
+def acquire(model, frame, base, localization, *, method="stable"):
     sensed, support = track(frame, localization)
     T = model.fk(arm=ARM)["gripper_tcp_link"]
 
@@ -348,7 +369,7 @@ def acquire(model, frame, base, localization):
         tcp = commands[:, :3]+Rotation.from_euler("z", yaw[:, None]).apply(T[:3, 3])
         return cloud_execution.Pickup.from_reference(tcp, T[:3, :3], yaw, commands[:, 7], phase == 0)
 
-    grasp, reason = cloud_execution._select(model, sensed, "stable", reference)
+    grasp, reason = cloud_execution._select(model, sensed, method, reference)
     require(grasp is not None, reason)
     phase, commands = transfer(model, base, grasp, localization, support)
     return (dict(grasp=grasp, measured_support_m=support, pixels=int(sensed["mask"].sum())),

@@ -15,7 +15,8 @@ import numpy as np
 
 from ambench_harness.unified.stages import digest
 from ambench_harness.x650 import grasp_stage as stage, grasp_stage_audit as audit
-from ambench_harness.x650 import point_object, side_plan, tabletop_wire as wire
+from ambench_harness.x650 import point_object, side_plan, surface_region, tabletop_wire as wire
+from ambench_harness.x650.evaluation import localization
 from scripts import x650_grasp_stage as entry, x650_parallel as parallel, x650_pointing as questions
 
 
@@ -61,7 +62,7 @@ def _source(root, plan, slot):
 
 def _sources():
     paths = [Path(f) for f in (__file__, questions.__file__, point_object.__file__,
-             point_object.point_region.__file__, wire.__file__)]
+             point_object.point_region.__file__, wire.__file__, surface_region.__file__, localization.__file__)]
     return {p.name:digest(p) for p in paths}
 
 
@@ -158,7 +159,12 @@ def _measure(frame, truth, raw):
     predicted = sensor["mask"]
     size = np.count_nonzero(predicted | truth)
     require(size > 0 and truth.any(), "Missing judge mask")
-    return dict(**receipt, hit=bool(xy is not None and truth[xy[1],xy[0]]),
+    surface, _ = surface_region.predict(frame, raw, 2*side_plan.OPEN)
+    # Both region tools consume exactly the frozen public answer. The judge
+    # mask enters only after both predictions have been computed.
+    errors = {method: localization.surface_error(frame["depth"], frame["K"], mask, truth)
+              for method, mask in (("pointed", predicted), ("surface", surface["mask"]))}
+    return dict(**receipt, localization=errors, hit=bool(xy is not None and truth[xy[1],xy[0]]),
                 iou=float(np.count_nonzero(predicted & truth)/size))
 
 

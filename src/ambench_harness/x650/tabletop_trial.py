@@ -45,9 +45,13 @@ def apply_disturbance(start, goal, condition):
     return np.asarray(start) + INTERRUPT_FRACTION*np.subtract(goal, start)
 
 
-def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
+def _protocol(item, sensor, state, act, invoke, reply, *, selector=None, model=None):
     """Harness. Blind decisions are made via invoke. This layer enforces a command budget."""
     mode, response, condition = item
+    if mode == "dynamic":
+        if selector is None:
+            raise ValueError("Missing dynamic policy")
+        mode = "vlm"
     if mode not in skills.MODES or response not in skills.RESPONSES or condition not in CONDITIONS:
         raise ValueError("Unknown experimental cell")
     events, tick = [], 0
@@ -60,6 +64,25 @@ def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
             return [dict(tick=tick, action=stop, selection=choice)], None, None
         if choice["skill"] != "overhead_transfer":
             raise ValueError("Sensor adapter does not match measured posture")
+        if "tools" in choice:
+            from . import view_tools
+            initial, path = view_tools.survey(selector.model, selector.router, packet, arm=skills.ARM, base=start)
+            choice["initial_view"] = initial
+            if initial["skill"] == "stop":
+                choice.update(skill="stop", reason=initial["reason"])
+                return [dict(tick=tick, action=initial, selection=choice)], None, None
+            if path is not None:
+                act(path, np.full(len(path), -1, dtype=int))
+                events.append(dict(tick=0, action=initial, stop_tick=len(path)))
+                tick += len(path)
+                packet = sensor("search", tick)
+                start = np.asarray(state(), float)
+            selector.locate(packet, choice)
+            if choice["skill"] == "stop":
+                events.append(dict(tick=tick, action=dict(skill="stop", reason=choice["reason"])))
+                events[0]["selection"] = choice
+                return events, None, None
+            invoke = partial(selector.router.invoke, invoke)
     resolution = choice.get("resolution") if selector is not None else None
     if resolution is not None and mode != "vlm":
         raise ValueError("Unexpected role-based decision")
@@ -76,10 +99,26 @@ def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
     goal, loc = action["goal"], action["localization"]
     motion = data["commands"]
     if condition != "nominal":
-        motion = skills.navigate(start, apply_disturbance(start, goal, condition))
+        if selector is not None:
+            # Interrupt the selected route itself without substituting another planner.
+            cut = max(1, int(len(motion)*INTERRUPT_FRACTION))
+            hold = np.repeat(motion[cut-1:cut], HZ, axis=0)
+            hold[:,3:6] = 0.
+            motion = np.concatenate((motion[:cut], hold))
+        else:
+            motion = skills.navigate(start, apply_disturbance(start, goal, condition))
     for issued in range(1, skills.MAX_COMMANDS+1):
         if tick+len(motion) > HZ*skills.MAX_NAVIGATION_S:
-            raise ValueError("Motion exceeds shared navigation budget")
+            if selector is None:
+                raise ValueError("Motion exceeds shared navigation budget")
+            events[-1].update(veto="navigation_budget")
+            return events, None, None
+        if model is not None:
+            try:
+                events[-1]["path_check"] = skills.check_approach(model, packet, state(), motion)
+            except (skills.Abstain, skills.grasp_safety.Refusal) as exc:
+                events[-1].update(veto=str(exc))
+                return events, None, None
         act(motion, np.full(len(motion), -1, dtype=int))
         tick += len(motion)
         query = dict(kind="feedback", goal=goal, issued=issued, response=response,
@@ -108,7 +147,7 @@ def _protocol(item, sensor, state, act, invoke, reply, *, selector=None):
 
 def _score(case, report, rows, events, transfer_at):
     if transfer_at is None:
-        return delivery.no_grasp(events[-1]["action"]["reason"])
+        return delivery.no_grasp(events[-1].get("veto") or events[-1]["action"]["reason"])
     trace = rows["measured"][transfer_at:].copy()
     trace[:, 0] = np.arange(len(trace))/HZ
     names = [PHASES[i] for i in rows["phase"][transfer_at:]]
@@ -193,7 +232,7 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
             initial = plant.state()
             start = np.r_[initial[0], Rotation.from_matrix(initial[1]).as_quat(), initial[4]]
             events, transfer_at, mask = _protocol(cell, sensor, lambda: np.array(plant.state()[0], copy=True),
-                                                  act, decide, ask, selector=select_skill)
+                                                  act, decide, ask, selector=select_skill, model=model)
             if articles is not None:
                 articles.append(tabletop_choice.record(plant))
             final = plant.state()
@@ -219,8 +258,9 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
                 engine="isaac_lab_physx", job=case["job"], seed=case["seed"], ticks=ticks,
                 transfer_at=transfer_at, navigation_s=(ticks if transfer_at is None else transfer_at)/HZ,
                 seconds=ticks/HZ, video_frames=len(frames), nmpc=info, policy_seconds=calls,
-                observations=1+int((out/"close.npz").exists()), model_calls=len(answers)+int(select_skill is not None)
-                +len(events[0].get("selection", {}).get("resolution", {}).get("calls", [])),
+                observations=1+int((out/"close.npz").exists())+int((out/"search.npz").exists()), model_calls=len(answers)+int(select_skill is not None)
+                +len(events[0].get("selection", {}).get("resolution", {}).get("calls", []))
+                +len(events[0].get("selection", {}).get("tools", [])),
                 replans=sum(e["action"]["skill"] == "replan" for e in events),
                 manipulation_attempts=int(transfer_at is not None))
 
@@ -228,7 +268,7 @@ def _run(plant, model, case, home, out, video, *, cell, ground, arc_solver, fast
 def run(job, seed, out, cell, kit, solver, ground, video, *, paired_language=False, select_skill=None, device=DEFAULT_PHYSICS_DEVICE):
     if job not in JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Unsupported tabletop scene")
-    if select_skill is not None and (paired_language or cell[0] != "vlm"):
+    if select_skill is not None and (paired_language or cell[0] not in ("vlm", "dynamic")):
         raise ValueError("Visual selection requires a single public order")
     args = ["--job", job, "--seed", str(seed), "--output", str(out), "--arc-native", "--fast-control",
             "--arc-solver", str(solver), "--kit-root", str(kit), "--device", device, "--no-active-view"]
@@ -296,7 +336,7 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
 
     with missions.mesh_receiver():
         events, start, mask = _protocol(cell, camera, lambda: state()[:3], replay,
-                                        partial(wire.evaluate, model), answer, selector=select_skill)
+                                        partial(wire.evaluate, model), answer, selector=select_skill, model=model)
         verdict = _score(case, report, data, events, start)
     protocol = PROTOCOL
     if paired_language:
@@ -308,7 +348,7 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
         raise ValueError("Unexpected change to the single-article protocol")
     selection = events[0].get("selection", {})
     split_calls = selection.get("resolution", {}).get("calls", [])
-    asked = cell[0] == "vlm" and selection.get("skill") != "stop" and not split_calls
+    asked = cell[0] in ("vlm", "dynamic") and selection.get("skill") != "stop" and not split_calls
     if ticks != n or asked != (folder/"grounding.json").is_file():
         raise ValueError("Unaccounted actions or inference")
     if (mask is not None) != (folder/"predicted_region.npy").exists():
@@ -320,12 +360,14 @@ def verify(folder, cell, job, seed, *, video, paired_language=False, select_skil
     expected = dict(verdict, protocol=protocol, cell=list(cell), controller=REFERENCE, hz=HZ,
                     engine="isaac_lab_physx", job=job, seed=seed, ticks=n,
                     seconds=n/HZ, transfer_at=start, navigation_s=(n if start is None else start)/HZ,
-                    video_frames=count, model_calls=int(asked)+int(select_skill is not None)+len(split_calls),
-                    observations=1+int(any(e["action"]["skill"] == "inspect" for e in events)),
+                    video_frames=count, model_calls=int(asked)+int(select_skill is not None)+len(split_calls)
+                    +len(selection.get("tools", [])),
+                    observations=1+sum(e["action"]["skill"] in ("inspect","change_view") for e in events),
                     replans=sum(e["action"]["skill"] == "replan" for e in events),
                     manipulation_attempts=int(start is not None))
     check_l1._match("result", result, json.loads(wire._json(expected)))
-    if (folder/"close.npz").exists() != (expected["observations"] == 2):
+    if any((folder/(file+".npz")).exists() != any(e["action"]["skill"] == name for e in events)
+           for file, name in (("close","inspect"), ("search","change_view"))):
         raise ValueError("Inconsistent number of exposures")
     if result["nmpc"]["interface"] != "native":
         raise ValueError("Missing native solver")

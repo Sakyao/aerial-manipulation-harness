@@ -3,28 +3,19 @@
 The expert takes an explicit pick location. A visual selector may supply that
 point instead. After the pick all destinations are public fixtures.
 """
-from dataclasses import dataclass
 import random
 
 import numpy as np
 
 from ..unified import missions
 from .flight import HZ
-from .side_reach import _dock, solve
+from .side_motion import CLOSE, OPEN, Route, Schedule, posture
 
 JOBS = ("K2", "K3", "A2", "A3", "I1", "I2", "I3")
-OPEN = .031
-CLOSE = 0.
 VERSION = "expert-approach"
 # Grasp above the can centre to seat its base while the wrist clears the rim.
 # A 9.3 mm half-pad still fits below the 32 mm half-height with 2.7 mm spare.
 CAN_RAISE = .020
-
-
-def posture(model):
-    """One level, horizontal arm for side entry, for shelves and fruit."""
-    offset = _dock(model) + [.015, 0., 0.]
-    return offset, solve(model, offset)
 
 
 def targets(case):
@@ -74,100 +65,6 @@ def nominal_pick(case, report, index):
     if case["job"].startswith("K"):
         center[2] += CAN_RAISE - .002  # remove the spawn gap
     return center
-
-
-@dataclass(frozen=True)
-class Schedule:
-    tcp: np.ndarray
-    grip: np.ndarray
-    phases: np.ndarray
-    segments: np.ndarray
-    heading: np.ndarray
-
-    def __len__(self):
-        return len(self.tcp)
-
-    @property
-    def velocity(self):
-        return np.gradient(self.tcp, axis=0) * HZ
-
-    def base(self, offset):
-        # Turning around the pads requires translating the vehicle.
-        if np.ndim(offset)==2:
-            # The TCP moves during a posture change even with the aircraft
-            # motionless. Differentiate the base path after subtracting FK.
-            if np.shape(offset)!=self.tcp.shape or not np.isfinite(offset).all():
-                raise ValueError("One finite arm offset per tick is required")
-            c,s=np.cos(self.heading),np.sin(self.heading)
-            x,y,z=np.asarray(offset).T
-            p=self.tcp-np.column_stack((c*x-s*y,s*x+c*y,z))
-            return p,np.gradient(p,axis=0)*HZ
-        if not np.any(self.heading):
-            return self.tcp-offset, self.velocity
-        x, y, z = offset
-        c, s = np.cos(self.heading), np.sin(self.heading)
-        pos = self.tcp - np.column_stack((c*x-s*y, s*x+c*y, np.full(len(c), z)))
-        return pos, np.gradient(pos, axis=0)*HZ
-
-
-class Route:
-    """120 Hz translation with half-cosine velocity ramps, zero end speeds."""
-    def __init__(self, point, grip=OPEN, yaw=0.):
-        self.point = np.array(point, float)
-        self.grip = grip
-        self.yaw = float(yaw)
-        self.parts = []
-
-    def move(self, phase, label, dest, speed=.10, *, hold=.25, ramp=1.):
-        dest = np.array(dest, float)
-        delta = dest - self.point
-        distance = np.linalg.norm(delta)
-        if dest.shape != (3,) or not np.isfinite(distance) or min(speed, ramp) <= 0:
-            raise ValueError("Invalid motion")
-        if distance > 1e-9:
-            r = min(ramp, max(.45, distance/speed))
-            n = int(np.ceil(HZ * max(2*r, distance/speed+r)))
-            duration = n/HZ
-            t = np.arange(n)/HZ
-            def tail(u):
-                return .5 * (u - r/np.pi*np.sin(np.pi*u/r))
-            path = np.where(t < r, tail(t), np.where(t > duration-r,
-                duration-r-tail(duration-t), t-r/2)) / (duration-r)
-            self._part(phase, label, self.point + path[:, None]*delta, np.full(n, self.grip))
-            self.point = dest
-        self.wait(phase, label, hold)
-
-    def wait(self, phase, label, seconds, grip=None):
-        n = round(seconds*HZ)
-        if not n:
-            return
-        value = self.grip if grip is None else grip
-        u = np.clip(np.arange(n)/(.50*HZ), 0., 1.)
-        fingers = self.grip + (value-self.grip)*u**3*(10+u*(-15.+6.*u))
-        self._part(phase, label, np.tile(self.point, (n, 1)), fingers)
-        self.grip = value
-
-    def _part(self, phase, label, points, fingers):
-        self.parts.append((points, fingers, np.repeat(phase, len(points)), np.repeat(label, len(points)),
-                           np.full(len(points), self.yaw)))
-
-    def turn(self, phase, label, yaw, *, hold=.5):
-        delta = yaw-self.yaw
-        if abs(delta) < 1.e-9:
-            return
-        n = int(np.ceil(HZ*max(.6, abs(delta)*1.875/.55)))
-        self.wait(phase, label, n/HZ)
-        x = np.arange(n)/n
-        self.parts[-1][-1][:] += delta*x**3*(10+x*(-15+6*x))
-        self.yaw = yaw
-        self.wait(phase, label, hold)
-
-    def finish(self):
-        path = Schedule(*(np.concatenate(items) for items in zip(*self.parts)))
-        if (not np.isfinite(path.heading).all() or np.max(abs(path.heading)) > np.deg2rad(40)+1.e-8
-                or np.max(abs(np.diff(path.heading)))*HZ > .60+1.e-8):
-            raise ValueError("Invalid side motion heading")
-        return path
 
 
 def access(case, report, index, previous):

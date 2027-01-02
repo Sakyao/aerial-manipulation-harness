@@ -5,11 +5,13 @@ import csv
 import fcntl
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 from ambench_harness.unified.stages import digest
-from ambench_harness.x650 import benchmark as high, entry_bank, expert_view as qa, physics_device
+from ambench_harness.unified.texture_assets import check_texture_references
+from ambench_harness.x650 import benchmark as high, entry_bank, expert_view as qa, physics_device, ros_control
 from ambench_harness.x650 import grasp_stage as stage, grasp_stage_audit as audit
 from scripts import x650_benchmark as batch, x650_parallel as parallel
 
@@ -18,7 +20,7 @@ MODULE = "scripts.x650_grasp_stage"
 
 
 def prepare_plan(jobs, seeds, solver, *, expert_route=stage.EXPERT_ROUTE, reuse=None,
-                 calibration=None, replica=0, device="cpu"):
+                 calibration=None, replica=0, device="cpu", transport="direct"):
     batch._validate(jobs, seeds)
     if expert_route not in (None, stage.EXPERT_ROUTE):
         raise ValueError("Unknown expert prefix")
@@ -27,6 +29,10 @@ def prepare_plan(jobs, seeds, solver, *, expert_route=stage.EXPERT_ROUTE, reuse=
     plan = dict(mode="prepare", rule=qa.RULE, scene=high.VERSIONS["geometry"],
                 jobs=list(jobs), seeds=list(seeds), solver=str(solver), cells=cells,
                 targets=entries, planned=sum(map(len, entries.values())), **physics_device.options(device))
+    if transport not in ros_control.MODES:
+        raise ValueError("Unknown control transport")
+    if transport != "direct":
+        plan["transport"] = transport
     if replica and calibration is None:
         raise ValueError("A replica requires a wall calibration")
     original = dict(plan)
@@ -100,7 +106,7 @@ def _expected_preparation(plan):
     return prepare_plan(plan["jobs"], plan["seeds"], plan["solver"],
                         expert_route=plan.get("expert_route"), reuse=plan.get("reuse", {}).get("root"),
                         calibration=bank.get("path"), replica=bank.get("replica", 0),
-                        device=physics_device.planned(plan))
+                        device=physics_device.planned(plan), transport=plan.get("transport", "direct"))
 
 
 def run_plan(root, methods, solver, *, pointing=None, segmentation=None):
@@ -211,6 +217,51 @@ def verify(root):
     return summarize(plan, flights, issues)
 
 
+def frozen_plan(source, expected):
+    """A complete physical preparation can be rescored, never repaired by extra flights."""
+    original = audit.read(source/"plan.json")
+    comparison = dict(expected)
+    if "calibration" in expected and "calibration" in original:
+        # Identical bundled calibration can be installed at another absolute path.
+        comparison["calibration"] = dict(expected["calibration"], path=original["calibration"]["path"])
+    if original != comparison or "reuse" in original or original["mode"] != "prepare":
+        raise ValueError("Frozen input plan, calibration, solver or control conditions differ")
+    progress = audit.read(source/"progress.json")
+    if progress["running"] or progress["planned"] != len(original["cells"]):
+        raise ValueError("Original preparation still running or incomplete")
+    for cell in original["cells"]:
+        folder = parallel.folder(source, cell)
+        if (folder.resolve() != folder or not (folder/"exit.json").is_file()
+                or any(p.is_symlink() for p in folder.rglob("*"))):
+            raise ValueError("Missing or linked frozen flight evidence")
+        for layer in folder.glob("*.usda"):
+            check_texture_references(layer)
+    admitted = verify(source)
+    if not admitted["ready"] or admitted["issues"]:
+        raise ValueError("Original physical observations did not pass fresh verification")
+    return original
+
+
+def copy_prepared(source, root, plan):
+    """Copy the original receipts and physical records. This branch cannot invoke Kit."""
+    shutil.copyfile(source/"plan.json", root/"plan.json")
+    if audit.read(root/"plan.json") != plan:
+        raise ValueError("Original plan changed during revalidation")
+    rows, receipts = [], []
+    for cell in plan["cells"]:
+        before, after = parallel.folder(source, cell), parallel.folder(root, cell)
+        shutil.copytree(before, after, symlinks=True)
+        receipt = digest(before/"exit.json")
+        if (receipt != digest(after/"exit.json") or any(p.is_symlink() for p in after.rglob("*"))):
+            raise ValueError("Stored record changed or contains linked evidence")
+        rows.append(audit.inspect_flight(root, cell, plan))
+        receipts.append(dict(cell=cell, exit_sha256=receipt))
+    batch._save(root/"prepared_source.json", dict(source=str(source), receipts=receipts,
+                                                 plan_sha256=digest(root/"plan.json")))
+    batch._save(root/"progress.json", dict(planned=len(rows), checked=len(rows),
+                                          rows=rows, running=[], issues=[]))
+
+
 def _worker(mode, root, group, job, number, kit):
     root, kit, cell = Path(root), Path(kit), (group, job, int(number))
     plan = audit.read(root/"plan.json")
@@ -223,7 +274,7 @@ def _worker(mode, root, group, job, number, kit):
     if mode == "_worker":
         return stage.fly(job, cell[2], out, kit, plan["solver"], method=method,
                          target=target, source=source, hashes=hashes, expert_route=plan.get("expert_route"),
-                         device=physics_device.planned(plan),
+                         device=physics_device.planned(plan), transport=plan.get("transport", "direct"),
                          assignment=audit.assignment_for(plan, cell, target), answer=audit.answer_for(plan, cell, target))
     # Kit may terminate the interpreter during app.close(). Only the parent
     # can attest to a clean exit and bind the last files actually on disk.
@@ -260,6 +311,7 @@ def main(argv=None):
     collect = sub.add_parser("prepare")
     collect.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT,
                          help="All subsequent runs inherit the prepared physics device")
+    collect.add_argument("--prepared-inputs", type=Path, help="Verify and copy all frozen observations without flight")
     collect.add_argument("--fruit-calibration", type=Path,
                          help="Reset each fruit wall target independently using the frozen sample bank")
     collect.add_argument("--replica", type=int, default=0, help="Predeclared start replicate")
@@ -280,6 +332,7 @@ def main(argv=None):
         parser.add_argument("--kit-roots", type=Path, nargs="+", required=True)
         parser.add_argument("--min-disk-gib", type=float, default=8.)
         parser.add_argument("--arc-solver", type=Path, required=True)
+        parser.add_argument("--transport", choices=ros_control.MODES)
         parser.add_argument("--output", type=Path, required=True)
         parser.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
@@ -303,6 +356,7 @@ def main(argv=None):
             or min(args.gpu) < 0 or args.per_gpu < 1 or not 0 < args.min_disk_gib < float("inf")
             or any(k.is_relative_to(root) or root.is_relative_to(k) for k in args.kit_roots)):
         cli.error("Use distinct GPUs and dedicated Kit paths separate from output")
+    frozen = None
     if args.action == "prepare":
         source = args.reuse_unaffected.resolve() if args.reuse_unaffected else None
         if source and any(p.is_relative_to(source) or source.is_relative_to(p) for p in [root, *args.kit_roots]):
@@ -312,8 +366,15 @@ def main(argv=None):
             high.calibration()
             calibration = high.BANK
         plan = prepare_plan(args.jobs, args.seed, solver, reuse=source,
-                            calibration=calibration, replica=args.replica, device=args.physics_device)
+                            calibration=calibration, replica=args.replica, device=args.physics_device,
+                            transport=args.transport or "direct")
         _confirm_calibration(plan)
+        if args.prepared_inputs:
+            frozen = args.prepared_inputs.resolve()
+            if (source or args.prepared_inputs.is_symlink() or
+                    any(p.is_relative_to(frozen) or frozen.is_relative_to(p) for p in [root, *args.kit_roots])):
+                cli.error("Frozen observations, output and Kit paths must be separate")
+            plan = frozen_plan(frozen, plan)
     else:
         source = args.input.resolve()
         if any(p.is_relative_to(source) or source.is_relative_to(p) for p in [root, *args.kit_roots]):
@@ -321,21 +382,28 @@ def main(argv=None):
         if args.physics_device and args.physics_device != physics_device.planned(audit.read(source/"plan.json")):
             cli.error("Physics device must match the original preparation")
         plan = run_plan(source, args.methods, solver, pointing=args.pointing, segmentation=args.segmentation)
+    if args.transport and args.transport != plan.get("transport", "direct"):
+        cli.error("Control transport must match the original preparation")
     if args.dry_run:
         print(json.dumps(plan, indent=2))
         return 0
+    if plan.get("transport") == "ros2":
+        ros_control.settings()
     if not solver.is_dir() or not set(args.gpu) <= parallel.resources(root.parent)[3].keys():
         cli.error("Missing solver directory or GPU")
     root.mkdir(exist_ok=False)
-    batch._save(root/"plan.json", plan)
-    for kit in args.kit_roots:
-        kit.mkdir(parents=True, exist_ok=True)
-    for group in {cell[0] for cell in plan["cells"]}:
-        (root/group).mkdir()
-    parallel.schedule(args, plan["cells"],
-        launch_command=lambda args,cell,kit: _command("_launch", root, cell, kit),
-        inherited=lambda c: c[0] == "expert" and f"{c[1]}-{c[2]}" in plan.get("reuse", {}).get("receipts", {}),
-        inspect_result=lambda root,cell,track: audit.inspect_flight(root, cell, plan))
+    if frozen is not None:
+        copy_prepared(frozen, root, plan)
+    else:
+        batch._save(root/"plan.json", plan)
+        for kit in args.kit_roots:
+            kit.mkdir(parents=True, exist_ok=True)
+        for group in {cell[0] for cell in plan["cells"]}:
+            (root/group).mkdir()
+        parallel.schedule(args, plan["cells"],
+            launch_command=lambda args,cell,kit: _command("_launch", root, cell, kit),
+            inherited=lambda c: c[0] == "expert" and f"{c[1]}-{c[2]}" in plan.get("reuse", {}).get("receipts", {}),
+            inspect_result=lambda root,cell,track: audit.inspect_flight(root, cell, plan))
     report = verify(root)
     batch._save(root/"report.json", report)
     with (root/"slots.tsv").open("x", newline="") as stream:

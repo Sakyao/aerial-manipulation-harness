@@ -12,7 +12,10 @@
 | [scripts/diagnostics](../scripts/diagnostics) | 源码审计、离线轨迹、专项物理探针、配对与统计分析。详见[诊断索引](X650_DIAGNOSTICS.md) |
 | [src/ambench_harness/x650](../src/ambench_harness/x650) | 场景、传感器、腕部视觉、技能、运动、安全检查、ARC 控制和物理裁判 |
 | [platforms/x650](../platforms/x650) | 倾转与普通构型的模型和几何资产 |
-| [integrations/arc_x650](../integrations/arc_x650) | 可选 ROS 2 Humble 参考与状态桥。主评测无需 ROS 节点 |
+| [x650/stages](../src/ambench_harness/x650/stages) | 搜索、感知、导航、操作、恢复各一个模块。每个模块声明输入、输出及允许的工具，操作阶段复用已经实现的抓姿算法 |
+| [agent](../src/ambench_harness/agent) 与 [agent_tools.py](../src/ambench_harness/x650/agent_tools.py) | 与场景无关的技能及工具注册、按观测筛选、预算、停止和决策记录 |
+| [integrations/arc_x650](../integrations/arc_x650) | ROS 2 Humble 逐步控制与规划客户端。另保留早期状态桥供专项诊断 |
+| [integrations/arc_x650_planning](../integrations/arc_x650_planning) | C++ 局部建图、前沿检测和轨迹规划，编译时引用外部 ARC 头文件 |
 | [tests](../tests) | 五阶段边界、计分、调度、输入和证据复核等测试 |
 
 ## FA-Hexa 历史实验
@@ -36,7 +39,7 @@ scripts/evaluate.sh
 
 定位工具读取图像，当前配置用 Grounding DINO 生成检测框、用 SAM2 获得目标掩码，再结合深度计算三维位置。抓取工具可以按配置调用 GPD 生成抓姿。抓取、按压、放置等操作更新末端目标。VLM 选择 Skill 并给出目标物、目的地等语言参数。工作流规定工具调用顺序，实验配置选定工具后端。
 
-## Harness 的五个主阶段
+## 原生 AM-Bench 与 AIR-VLA 的五个主阶段
 
 五个主阶段按**每一步向下游交付什么**来划分。VLM 先选择 Skill 并填写目标等参数，Skill 再按 `workflow.yaml` 调度工具。一次回合可以回到某个阶段，也可以重复执行同一个工具。
 

@@ -75,6 +75,7 @@ def check_location(loc):
 
 
 def evaluate(model,q,packet):
+    q,transit,method=h.agent_tools.unpack(q,transit={"survey","position","supports"},contact={"contact"})
     kind=q["kind"]
     fields={"survey":{"raw"},"socket":{"location"},"position":{"location","fingers","memory"},
             "supports":{"location"},"contact":{"raw","location","site","mode","segmentation"}}
@@ -89,7 +90,7 @@ def evaluate(model,q,packet):
             first=agenda[0]
             if first["delivery"]=="insert":
                 goal=h._point(first["receiver"])+[-.34,0.,.105]
-                action,arrays=motion.inspect(model,frame,tcp,goal,True)
+                action,arrays=motion.inspect(model,frame,tcp,goal,True,transit=transit)
             else:
                 action,arrays=motion.incline(model,frame,tcp)
             return dict(action,agenda=agenda),arrays
@@ -106,16 +107,16 @@ def evaluate(model,q,packet):
             require(fingers.shape==(2,) and np.isfinite(fingers).all() and
                     fingers.min()>=.90*motion.OPEN,"unreleased_payload")
             if loc["delivery"]=="lower":
-                return motion.inspect(model,frame,tcp,dest+[.145,0.,.38],False)
+                return motion.inspect(model,frame,tcp,dest+[.145,0.,.38],False,transit=transit)
             options=[p for p in q["memory"] if np.linalg.norm(dest-h._point(p["center"]))<.18]
             require(len(options)==1,"uninspected_destination")
-            action,arrays=motion.inspect(model,frame,tcp,above,False)
+            action,arrays=motion.inspect(model,frame,tcp,above,False,transit=transit)
             return dict(action,site=options[0]),arrays
         if kind=="supports":
             site=fit.rails(frame,loc)
-            action,arrays=motion.inspect(model,frame,tcp,above,False)
+            action,arrays=motion.inspect(model,frame,tcp,above,False,transit=transit)
             return dict(action,site=site),arrays
-        return motion.deliver(model,frame,tcp,loc,q["site"],q["raw"],q["mode"],q["segmentation"])
+        return motion.deliver(model,frame,tcp,loc,q["site"],q["raw"],q["mode"],q["segmentation"],method=method)
     except (h.camera.Abstain,h.grasp_safety.Refusal) as exc:
         return dict(skill="stop",reason=str(exc)),{}
 
@@ -125,13 +126,13 @@ def request(meta,arrays):
     return wire._unpack(wire._invoke(wire._pack(meta,arrays),cmd))
 
 
-def execute(model,mode,order,sense,ask,segment,invoke,act,*,fingers):
+def execute(model,mode,order,sense,ask,segment,invoke,act,*,fingers,initial_tick=0):
     if mode not in h.MODES:
         raise ValueError("Unknown visual tool")
     events=[]
     memory=[]
     contacts=[]
-    tick=slot=0
+    tick,slot=initial_tick,0
     down=False
     survey=None
     expected=None

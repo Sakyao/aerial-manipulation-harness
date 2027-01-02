@@ -20,6 +20,25 @@ def scene(tint=1):
     return dict(rgb=rgb, depth=z, K=k, camera_to_world=np.eye(4))
 
 
+def test_visible_centroid_uses_axial_depth_and_does_not_recover_missing_predictions():
+    depth = np.full((3,4), 2., dtype=float)
+    K = np.array([[100.,0.,2.],[0.,200.,1.],[0.,0.,1.]])
+    selected = np.zeros_like(depth, bool)
+    truth = selected.copy()
+    truth[1,2], selected[1,3] = True, True
+    error = points.localization.surface_error(depth, K, selected, truth)
+    assert error["error_mm"] == pytest.approx(20.) and error["points"] == 1
+    assert error["reference_m"] == pytest.approx([0.,0.,2.])
+    assert error["estimate_m"] == pytest.approx([.02,0.,2.])
+    depth[1,3] = np.nan
+    error = points.localization.surface_error(depth, K, selected, truth)
+    assert error["estimate_m"] is None and error["error_mm"] is None and not error["points"]
+    with pytest.raises(ValueError):
+        points.localization.surface_error(depth, K, truth, selected)
+    with pytest.raises(ValueError):
+        points.localization.surface_error(depth, K, truth, selected.astype(np.uint8))
+
+
 def test_compact_depth_segment_and_no_exposed_mask(monkeypatch):
     frame = scene()
     correct = frame["depth"] < .58
@@ -165,6 +184,9 @@ def test_frozen_responses_join_by_exposure(prepared):
     vlm, center = rows["totals"][-2:]
     assert vlm["hit"] == vlm["iou50"] == 1 and center["hit"] == center["iou50"] == 2
     assert vlm["observed"] == 2 and rows["rows"][1]["vlm"]["status"] == "not_visible"
+    for method in ("pointed","surface"):
+        assert rows["rows"][0]["vlm"]["localization"][method]["error_mm"] is not None
+        assert rows["rows"][1]["vlm"]["localization"][method]["error_mm"] is None
     responses = out/"responses.json"
     test = entry.run_plan(root, ["pointed"], "solver", pointing=responses)
     assert audit.answer_for(test, ("pointed-1","A3",17), 1)["raw"] == "NOT_VISIBLE"

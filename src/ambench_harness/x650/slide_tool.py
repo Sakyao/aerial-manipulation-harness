@@ -8,7 +8,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from . import cloud_grasp, grasp_safety as safety, horizontal_policy as visual
-from . import side_plan as motion
+from . import side_motion as motion
 
 require=visual.require
 LIMIT=28.

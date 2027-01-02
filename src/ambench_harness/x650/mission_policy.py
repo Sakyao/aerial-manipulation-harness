@@ -52,7 +52,7 @@ def parse(raw,shape):
     return dict(kind="items",sources=[v[i:i+2]+v[-3:] for i in range(0,len(v)-3,2)])
 
 
-def inventory(model,frame,tcp,raw,allow_slide):
+def inventory(model,frame,tcp,raw,allow_slide,*,transit="nominal"):
     decision=parse(raw,frame["depth"].shape)
     if decision["kind"]=="slide":
         require(allow_slide,"access_budget_spent")
@@ -63,7 +63,7 @@ def inventory(model,frame,tcp,raw,allow_slide):
         for b in locs[:i]:
             require(np.linalg.norm(np.subtract(b["item"],a["item"]))>.11,"duplicate_source")
     goal=h._point(locs[0]["receiver"])+[-.65,0.,.27]
-    path,proof=h.navigation(model,frame,tcp,goal)
+    path,proof=h.navigation(model,frame,tcp,goal,transit=transit)
     return dict(skill="inspect_receiver",locations=locs,goal=goal,proof=proof),vars(path)
 
 
@@ -71,20 +71,21 @@ def evaluate(model,request,packet):
     kind=request.get("kind")
     if kind in ("landing","contact"):
         return h.evaluate(model,request,packet)
+    request,transit,_=h.agent_tools.unpack(request,transit={"inventory","remaining"})
     if set(packet)!=h.camera.FIELDS|{"tcp"}:
         raise ValueError("Unexpected decision inputs")
     frame=h.camera.public_frame({k:v for k,v in packet.items() if k!="tcp"})
     tcp=h._point(packet["tcp"])
     try:
         if kind=="inventory" and set(request)=={"kind","raw","allow_slide"} and type(request["allow_slide"]) is bool:
-            return inventory(model,frame,tcp,request["raw"],request["allow_slide"])
+            return inventory(model,frame,tcp,request["raw"],request["allow_slide"],transit=transit)
         if kind=="remaining" and set(request)=={"kind","location","fingers"}:
             loc=request["location"]
             h._check_location(loc)
             q=np.asarray(request["fingers"],float)
             require(q.shape==(2,) and np.isfinite(q).all() and np.min(q)>=.90*h.motion.OPEN,"unreleased_payload")
             goal=h._point(loc["item"])+[-.41,0.,.09]
-            path,proof=h.navigation(model,frame,tcp,goal)
+            path,proof=h.navigation(model,frame,tcp,goal,transit=transit)
             return dict(skill="inspect_source",goal=goal,proof=proof,reason="unvisited_item_open_gripper"),vars(path)
         raise ValueError("Unexpected decision inputs")
     except (h.camera.Abstain,h.grasp_safety.Refusal) as exc:
@@ -113,11 +114,11 @@ def _slide(arrays,tcp):
     return path
 
 
-def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers,make_prompt=prompt):
+def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers,make_prompt=prompt,initial_tick=0):
     """Bounded dispatch of decisions. No simulator, scene report or judge arguments."""
     if mode not in h.MODES:
         raise ValueError("Unknown tool")
-    tick=0
+    tick=initial_tick
     events=[]
     starts=[]
     previous_contacts=[]
@@ -175,7 +176,7 @@ def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers,make_prompt
         if action["skill"]=="inspect_receiver":
             locations=action["locations"]
             break
-        nav0=tick
+        nav0=tick-initial_tick
     if not 1<=len(locations)<=MAX_ITEMS:
         raise ValueError("Unexpected number of items")
     for index,loc in enumerate(locations):
@@ -202,6 +203,8 @@ def execute(mode,order,sense,ask,segment,invoke,act,*,decode,fingers,make_prompt
         req=dict(kind="contact",raw=raw,mode=mode,location=loc,receiver=receiver,segmentation=cut)
         run=send(e,packet,req,{"pick_deliver"})
         starts.append(dict(slot=index,input=loc["item"],start=e["tick"],stop=tick,issued=bool(run)))
+        if e["action"].get("reason") in ("tool_declined", "invalid_tool_choice", "tool_budget", "missing_tool_inputs"):
+            break
         # A refusal is terminal for this item. Later items come only from the
         # distinct public list, with a new check of the gripper at that time.
     return events,tick,starts

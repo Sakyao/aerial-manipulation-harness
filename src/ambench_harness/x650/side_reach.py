@@ -19,6 +19,7 @@ import numpy as np
 from ..unified import missions
 from .delivery import HZ, _blend
 from .model import ARM_JOINTS, X650Model, _origin
+from .side_motion import _dock, solve
 from .targets import finger_travel
 
 
@@ -26,35 +27,6 @@ from .targets import finger_travel
 # Its 100 mm scoring gate concerns measured object travel, not a TCP command.
 EXTRACTION = .140
 JOBS = ("lamp", "K2", "K3", "A2", "A3")
-
-
-def solve(model, tcp):
-    """Positive-elbow IK for horizontal +X, in the level base frame, metres."""
-    tcp = np.asarray(tcp, float)
-    if (tcp.ndim not in (1, 2) or tcp.shape[-1] != 3 or not tcp.size
-            or not np.isfinite(tcp).all() or np.any(np.abs(tcp[..., 1]) > 1.e-9)):
-        raise ValueError("Expected finite TCP points in the base XZ plane")
-    neutral = model.fk(arm=np.zeros(3))
-    shoulder, elbow, wrist, pad = (neutral[k][:3, 3] for k in
-        ("arm_link1", "arm_link2", "arm_wrist_link", "gripper_tcp_link"))
-    a, b = elbow[0] - shoulder[0], wrist[0] - elbow[0]
-    x, _, z = np.moveaxis(tcp - shoulder - (pad - wrist), -1, 0)
-    cosine = (x*x + z*z - a*a - b*b) / (2*a*b)
-    if np.any(np.abs(cosine) > 1. + 1.e-12):
-        raise ValueError("Outside two-link radial reach at horizontal pitch")
-    q2 = np.arccos(np.clip(cosine, -1., 1.))
-    q1 = np.arctan2(z, x) - np.arctan2(b * np.sin(q2), a + b * np.cos(q2))
-    q = np.stack([q1, q2, -q1 - q2], axis=-1)
-    for name, angle in zip(ARM_JOINTS, np.moveaxis(q, -1, 0)):
-        stop = model.limits[name]
-        if np.any((angle < stop.lower - 1.e-12) | (angle > stop.upper + 1.e-12)):
-            raise ValueError(f"Positive-elbow solution exceeds {name} limits")
-    return q
-
-
-def _dock(model):
-    # Same level TCP offset at seated lamp, can centre and each fruit centre.
-    return model.fk(arm=np.deg2rad([-50., 70., -20.]))["gripper_tcp_link"][:3, 3] + [.05, 0., 0.]
 
 
 def _segment(model, start, end, base, seconds, *, fly=False, grip=.031):

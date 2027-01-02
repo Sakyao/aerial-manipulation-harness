@@ -13,7 +13,7 @@ from ambench_harness.x650 import click_segment, horizontal_policy as skills
 from ambench_harness.x650 import horizontal_trial as trial, tabletop_wire as wire
 from ambench_harness.x650 import physics_device
 from scripts import x650_benchmark as batch, x650_parallel as parallel, x650_rgb_service as service
-from scripts.x650_tabletop import digest, _files, _assert, _load
+from scripts.x650_tabletop import digest, _files, _assert, _load, stage_sources
 
 MODULE="scripts.x650_horizontal"
 
@@ -30,15 +30,16 @@ def sources():
     base=Path(trial.__file__).parent
     files=[base/(name+".py") for name in (
         "physics_device","isaac_plant","horizontal_policy","horizontal_trial","side_survey","point_object","surface_region","click_segment",
-        "side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
+        "side_motion","side_plan","side_trial","side_score","cloud_execution","cloud_grasp","grasp_safety",
         "cloud_strips","tabletop_wire","tabletop_policy","point_region","workcell","shelf",
         "rgbd","flight","check_l1","mission_policy","mission_score","slide_tool",
         "coupling_policy","coupling_geometry","coupling_motion","coupling_score",
         "high_lamp","high_score","high_layout","lamp_preview","insertion","visual_harness")]
     files.extend([base.parent/"unified"/"missions.py", Path(__file__),Path(__file__).with_name("x650_tabletop.py"),
-                  base.parent/"unified"/"interiors.py",Path(parallel.__file__),
+                  base.parent/"unified"/"interiors.py",base.parent/"unified"/"texture_assets.py",
+                  base.parent/"unified"/"surfaces.py",Path(parallel.__file__),
                   Path(service.__file__),Path(service.process.__file__)])
-    return {file.name:digest(file) for file in files}
+    return {file.name:digest(file) for file in files} | stage_sources()
 
 
 def _command(action,root,cell,kit):

@@ -1,6 +1,6 @@
 # X650 安装、解包与只读自检
 
-请从含 `src/`、`scripts/`、`benchmarks/`、`platforms/` 的项目根目录开始。复核包另有 `REVIEW.md`、`REVIEW.json` 与 `SHA256SUMS`。现行任务和物理运行命令见[九任务入口](X650_DIAGNOSTICS.md)。下文区分离线重算与首次启动仿真。
+请从含 `src/`、`scripts/`、`benchmarks/`、`platforms/` 的项目根目录开始。复核包另有 `REVIEW.md`、`REVIEW.json` 与 `SHA256SUMS`。现行任务和物理运行命令见[统一评测入口](X650_EVALUATION.md)。下文区分离线重算与首次启动仿真。
 
 ## Mac 或 Linux 离线复核
 
@@ -20,6 +20,8 @@ python -B -m pytest -p no:cacheprovider -q -rs tests/test_x650*.py
 需要原始轨迹的报告参见[批量复核](X650_PARALLEL.md)。仅复制表格无法复核。压缩包可用 `python scripts/package_review.py --verify "$ZIP"` 检查。解包后在源码根目录重新设置模块路径。
 
 ## Linux 仿真与控制
+
+统一入口默认使用 ROS 2 Humble 逐步控制。请先按[ROS 2 配置](X650_ROS.md)设置 `X650_ROS_PREFIX`、`X650_ROS_OVERLAY` 和 `X650_ROS_PYTHON`。要启用局部规划，再设置 `X650_ARC_PLANNER`。进程内控制对照请加 `--transport direct`。
 
 使用课题组为 Isaac Lab 3.0、Isaac Sim 6.1、PhysX 和相机渲染准备的 Linux 环境。切换到该环境的 Python 后重新执行上文的 `export PYTHONPATH`，也要保留第一个 `$PWD`，以便导入本项目的 `scripts.x650_benchmark`。自检会报告缺失或被同名包遮蔽的入口。确认该环境具备离线复核所需的库和 FFmpeg，勿直接覆盖配套的 PyTorch、CUDA、NumPy 或 USD。Isaac Lab、`isaaclab_physx`、PyTorch、Warp、Kit 与 USD 须能在各自的加载时机使用。物理使用 CPU 时，相机渲染仍需 GPU。自检不会启动 Kit 或检查图形设备、许可、渲染与运行时插件。
 
@@ -87,7 +89,7 @@ python -B scripts/x650_doctor.py --profile sim
 | 自检模式 | 还需单独准备 |
 | --- | --- |
 | `--profile clearance` | 在离线环境安装 `mujoco>=3.2` 与提供 `pxr` 的 `usd-core`。只做[侧向净距诊断](X650_SIDE_CLEARANCE.md)，不替代碰撞力实测。勿在 Kit 环境混装独立 USD |
-| `--profile ros` | 先加载 ROS 2 和已编译的 ARC 消息工作区，包含 `rclpy`、标准消息、`arcmsgs` 及源码内的 `arc_x650`。发布时钟另需 `rosgraph_msgs`。按[ROS 接口](X650_ROS.md)单独联调，主实验不依赖 ROS |
+| `--profile ros` | 先加载 ROS 2 和已编译的 ARC 消息工作区，包含 `rclpy`、标准消息、`arcmsgs` 及源码内的 `arc_x650`。发布时钟另需 `rosgraph_msgs`。该自检检查当前解释器，统一入口在独立的 ROS 环境运行控制节点，详见[ROS 接口](X650_ROS.md) |
 | `--profile vlm` | 在模型进程所用的 Python 中准备 PyTorch、支持 Qwen3-VL 的 Transformers、Pillow 与本地完整权重，`X650_VLM_MODEL` 指向模型目录。自检只看配置、分词文件和权重文件是否存在，不校验每个分片。详见[恢复实验](X650_RECOVERY_VLM.md) |
 
 ## 在仿真器中核对物体质量与惯量

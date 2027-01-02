@@ -29,7 +29,8 @@ def fingerprint(model):
 
 
 def sources():
-    return {p.name:digest(p) for p in map(Path,(__file__,clicks.__file__,clicks.wire.__file__,point_object.__file__))}
+    return {p.name:digest(p) for p in map(Path,(__file__,clicks.__file__,clicks.wire.__file__,point_object.__file__,
+                                               points.localization.__file__))}
 
 
 def inputs(root,plan,slots,pointing):
@@ -98,13 +99,15 @@ def score(path,root,plan,slots,pointing):
     bound=validate(path,root,plan,slots,pointing)
     rows=[]
     for slot,(key,file,rgb,pixels) in zip(slots,inputs(root,plan,slots,pointing),strict=True):
-        truth=stage.load_packet(file,slot["sha256"])["mask"].astype(bool)
+        packet=stage.load_packet(file,slot["sha256"])
+        truth=packet["mask"].astype(bool)
         require(truth.any() and truth.shape==rgb.shape[:2],"Missing judge mask")
         row=dict(key=key,job=slot["job"],seed=slot["seed"],index=slot["index"],source_sha256=slot["sha256"])
         for arm in ARMS:
             xy=pixels[arm]
             region=clicks.region(rgb,xy,bound[key][arm])
             row[arm]=dict(pixel=xy,called=xy is not None,hit=xy is not None and bool(truth[xy[1],xy[0]]),
+                localization={"segmented":points.localization.surface_error(packet["depth"],packet["K"],region,truth)},
                 pixels=int(region.sum()),missed=int((truth&~region).sum()),extra=int((~truth&region).sum()),
                 iou=float((truth&region).sum()/(truth|region).sum()),region_sha256=sha256(region.tobytes()).hexdigest())
         rows.append(row)

@@ -12,13 +12,17 @@ import sys
 import tempfile
 import time
 
-from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence, physics_device
+from ambench_harness.x650 import benchmark, benchmark_assembly, benchmark_insert_probe, benchmark_sequence, physics_device, ros_control
 from scripts import x650_benchmark as batch
 
 RUNNERS = {"full": benchmark, "aligned": benchmark_assembly,
            "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
 
 MODEL_PREFIX = "model:"
+# Kit can allocate the PhysX scene well after the first CUDA context appears.
+SCENE_START_S = 60
+WORKER_PEAK_MIB = 6 * 1024
+START_FREE_MIB = WORKER_PEAK_MIB + 1536
 
 
 class Cards(dict):
@@ -130,7 +134,7 @@ def choose(args, stats, active, now, others=(), model_devices=()):
     busy = Counter(gpu for gpu,start in active)
     workers = [*active, *others]
     total = Counter(gpu for gpu, _ in workers)
-    pending = Counter(gpu for gpu,start in workers if now-start < 30)
+    pending = Counter(gpu for gpu,start in workers if now-start < SCENE_START_S)
     if (free < args.min_disk_gib or ram < 18+6*sum(pending.values())
             or (pressure > 30 and ram < 42) or (pressure > 12 and ram < 60 and len(workers) >= 6)):
         return None
@@ -141,12 +145,12 @@ def choose(args, stats, active, now, others=(), model_devices=()):
             continue
         if any(g == gpu and now-start < 9 for g, start in workers):
             continue
-        # Count a 5 GiB peak for each existing PhysX+RTX worker, including
-        # starts that have not allocated their scene yet. External jobs are
-        # covered separately by the measured free-memory guard.
+        # Account for pending starts even when nvidia-smi still reports free
+        # memory, and bound all queues together at peak scene occupancy.
         capacity = getattr(cards, "capacity", {}).get(gpu, float("inf"))
-        safe = min(memory-4608*pending[gpu], capacity-5120*total[gpu])
-        if safe >= 7200 and busy[gpu] < args.per_gpu:
+        safe = min(memory - WORKER_PEAK_MIB * pending[gpu],
+                   capacity - WORKER_PEAK_MIB * total[gpu])
+        if safe >= START_FREE_MIB and busy[gpu] < args.per_gpu:
             usable.append((safe-1600*busy[gpu], gpu, uuid))
     return max(usable)[1:] if usable else None
 
@@ -159,6 +163,8 @@ def command(args, cell, kit):
             str(args.arc_solver), "--output", str(folder(args.output, cell))]
     device = getattr(args, "physics_device", physics_device.DEFAULT)
     cmd.extend(["--physics-device", device])
+    if getattr(args, "transport", "direct") == "ros2":
+        cmd.extend(["--transport", "ros2"])
     return cmd
 
 
@@ -173,6 +179,8 @@ def result(root, cell, track="full"):
     audit = json.loads((path/"audit.json").read_text())
     row, = audit["jobs"][job]
     plan = json.loads((root/"plan.json").read_text())
+    if plan.get("transport", "direct") != json.loads((path/"manifest.json").read_text()).get("transport", "direct"):
+        raise ValueError("Worker control transport disagrees with the batch")
     if physics_device.planned(plan) != physics_device.planned(audit):
         raise ValueError("Worker physics device disagrees with the batch")
     exit_record = json.loads((path/"logs"/f"{job}-{seed}.exit.json").read_text())
@@ -272,6 +280,7 @@ def main(argv=None):
     cli.add_argument("--kit-roots", type=Path, nargs="+", required=True)
     cli.add_argument("--min-disk-gib", type=float, default=6.)
     cli.add_argument("--arc-solver", type=Path, required=True)
+    cli.add_argument("--transport", choices=ros_control.MODES, default="direct")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--jobs", choices=batch.JOBS, nargs="+", default=batch.JOBS)
     cli.add_argument("--seed", nargs="+", type=int, required=True)
@@ -298,9 +307,15 @@ def main(argv=None):
     cells = [(m,j,s) for m in args.methods for s in args.seed for j in jobs]
     plan = dict(versions=RUNNERS[args.track].VERSIONS, solver=str(args.arc_solver),
                 cells=[list(c) for c in cells], **physics_device.options(args.physics_device))
+    if args.transport == "ros2":
+        if args.track not in ("full", "aligned"):
+            cli.error("ROS 2 requires a supported complete flight")
+        plan["transport"] = args.transport
     if args.dry_run:
         print(json.dumps(plan))
         return 0
+    if args.transport == "ros2":
+        ros_control.settings()
     if not args.arc_solver.is_dir() or not set(args.gpu) <= resources(root.parent)[3].keys():
         cli.error("Missing solver directory or GPU")
     root.mkdir(exist_ok=args.resume)

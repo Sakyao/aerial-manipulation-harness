@@ -96,6 +96,10 @@ def _labels(method):
 
 
 def _worker(method, argv):
+    from . import ros_control
+    transport = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    transport.add_argument("--transport", choices=ros_control.MODES, default="direct")
+    opts, argv = transport.parse_known_args(argv)
     job = argv[argv.index("--job")+1]
     if method not in SELECTORS or job not in JOBS:
         raise ValueError("Unknown method or job")
@@ -122,7 +126,9 @@ def _worker(method, argv):
             record = evidence(out, job, case["seed"], method, live=True)
             return dict(result, **_labels(method), edition_evidence=record)
 
-        with patch.object(mod, "run", observed), patch.object(sys, "argv", [sys.argv[0], *argv]):
+        solver = argv[argv.index("--arc-solver")+1] if opts.transport == "ros2" else None
+        with (patch.object(mod, "run", observed), patch.object(sys, "argv", [sys.argv[0], *argv]),
+              ros_control.session(opts.transport, solver)):
             return mod.main()
 
 

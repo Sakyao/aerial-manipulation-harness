@@ -21,6 +21,59 @@ def model():
     return X650Model("tilt")
 
 
+def test_frozen_texture_root_requires_original_path_and_contents(tmp_path, monkeypatch):
+    from ambench_harness.unified import texture_assets as assets
+
+    monkeypatch.delenv("AMBENCH_TEXTURES", raising=False)
+    name = "plastered_wall_02_diff_1k.jpg"
+    bundled = assets.texture_path(name)
+    other = tmp_path / name
+    other.write_bytes(bundled.read_bytes())
+    layer = tmp_path / "scene.usda"
+    layer.write_text(f"asset inputs:file = @{other.resolve()}@")
+    with pytest.raises(ValueError, match="different texture path"):
+        assets.check_texture_references(layer)
+    monkeypatch.setenv("AMBENCH_TEXTURES", str(tmp_path))
+    assets.check_texture_references(layer)
+    assert assets.texture_path(name) == other.resolve()
+    other.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="texture mismatch"):
+        assets.check_texture_references(layer)
+    monkeypatch.setenv("AMBENCH_TEXTURES", ".")
+    with pytest.raises(ValueError, match="absolute path"):
+        assets.texture_path(name)
+    with pytest.raises(ValueError, match="basename"):
+        assets.texture_path("../" + name)
+
+
+def test_reuse_complete_inputs_never_calls_flight(tmp_path, monkeypatch):
+    original, root = tmp_path/"original", tmp_path/"copy"
+    root.mkdir()
+    expected = cli.prepare_plan(["K1"], [7], tmp_path/"solver", transport="ros2")
+    folder = parallel.folder(original, expected["cells"][0])
+    folder.mkdir(parents=True)
+    (folder/"exit.json").write_text('{"returncode":0}')
+    (original/"plan.json").write_text(json.dumps(expected))
+    (original/"progress.json").write_text(json.dumps(dict(planned=1, running=[])))
+    monkeypatch.setattr(cli, "verify", lambda _:dict(ready=True, issues=[]))
+    monkeypatch.setattr(audit, "inspect_flight", lambda *a: dict(outcome="prepared"))
+    monkeypatch.setattr(parallel,"schedule",pytest.fail)
+    monkeypatch.setattr(stage,"fly",pytest.fail)
+    with pytest.raises(ValueError):
+        cli.frozen_plan(original, dict(expected, transport="direct"))
+    with pytest.raises(ValueError):
+        cli.frozen_plan(original, dict(expected, seeds=[8]))
+    assert cli.frozen_plan(original, expected) == expected
+    cli.copy_prepared(original, root, expected)
+    assert digest(root/"plan.json") == digest(original/"plan.json")
+    assert audit.read(root/"prepared_source.json")["source"] == str(original)
+    assert audit.read(root/"progress.json")["checked"] == 1
+    (folder/"exit.json").rename(folder/"other.json")
+    with pytest.raises(ValueError):
+        cli.frozen_plan(original, expected)
+    assert (root/"expert/K1-7/exit.json").is_file()
+
+
 def test_nine_orders_keep_all_positions_and_high_industry(tmp_path, capsys):
     args = ["prepare", "--seed", *map(str, range(1501,1511)), "--gpu", "0",
             "--kit-roots", str(tmp_path/"kit"), "--arc-solver", str(tmp_path/"build"),

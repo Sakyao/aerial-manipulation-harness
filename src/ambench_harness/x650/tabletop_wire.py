@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import tabletop_policy as skills
+from . import agent_tools, tabletop_policy as skills
 from .model import X650Model
 
 MAX_BYTES = 8_000_000
@@ -61,6 +61,7 @@ def _check(header, arrays):
 
 
 def evaluate(model, header, arrays):
+    header, transit, method = agent_tools.unpack(header, transit={"survey"}, contact={"acquire"})
     kind = _check(header, arrays)
     base = arrays["base"]
     sensors = {k: v for k, v in arrays.items() if k != "base"}
@@ -68,8 +69,13 @@ def evaluate(model, header, arrays):
         if kind == "survey":
             obs = skills.locate(sensors, header["mode"], header["reply"])
             goal = skills.approach(model, obs)
-            return dict(skill="approach", localization=obs, goal=goal.tolist()), {
-                "commands": skills.navigate(base, goal)}
+            action = dict(skill="approach", localization=obs, goal=goal.tolist())
+            if transit in agent_tools.SPEED_FACTORS:
+                commands = skills.navigate(base, goal, speed_factor=agent_tools.SPEED_FACTORS[transit])
+            else:
+                from . import arc_planning
+                commands, action["arc"] = arc_planning.commands(sensors, base, goal, transit, skills.MAX_NAVIGATION_S)
+            return action, {"commands": commands}
         if kind == "feedback":
             action = skills.decide(header["response"], base, header["goal"],
                                    header["issued"], header["remaining"])
@@ -78,7 +84,7 @@ def evaluate(model, header, arrays):
             motion = skills.navigate(base, header["goal"])
             skills.require(len(motion)/skills.HZ <= header["remaining"], "navigation_budget")
             return action, {"commands": motion}
-        evidence, phase, motion, mask = skills.acquire(model, sensors, base, header["localization"])
+        evidence, phase, motion, mask = skills.acquire(model, sensors, base, header["localization"], method=method)
         return dict(skill="pick_place", **evidence), dict(phase=phase, commands=motion, mask=mask)
     except skills.Abstain as exc:
         return dict(skill="stop", reason=str(exc)), {}
@@ -87,6 +93,8 @@ def evaluate(model, header, arrays):
 def _invoke(message, command, *, timeout=120, gpu=""):
     # Do not propagate trial arguments, experiment paths, model answers or solver config.
     keep = {"PATH", "HOME", "PYTHONPATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL"}
+    if not gpu:
+        keep.update({"X650_ARC_PLANNER", "X650_ROS_PREFIX", "X650_ROS_OVERLAY", "X650_ROS_PYTHON"})
     env = {k:v for k, v in os.environ.items() if k in keep}
     env.update(CUDA_VISIBLE_DEVICES=gpu, PYTHONDONTWRITEBYTECODE="1", OPENBLAS_NUM_THREADS="1",
                OMP_NUM_THREADS="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
@@ -97,7 +105,8 @@ def _invoke(message, command, *, timeout=120, gpu=""):
 
 
 def request(header, arrays):
-    _check(header, arrays)
+    clean, _, _ = agent_tools.unpack(header, transit={"survey"}, contact={"acquire"})
+    _check(clean, arrays)
     answer = _invoke(_pack(header, arrays),
                      [sys.executable, "-B", "-m", "ambench_harness.x650.tabletop_wire"])
     return _unpack(answer)

@@ -16,10 +16,10 @@ SERVICE = ("Classify the written work order. D = remove a fitted part and put it
            "another. X = none. Reply only D, I, R or X.")
 ROLES = {
     "item": "the object to pick up or remove first. If several are requested, include each one",
-    "targets": "all the requested items to pick. Match their color. Mark each one only once",
-    "handle": "the handle on the sliding door",
-    "spare": "the center of the loose replacement part itself, not an empty holder",
-    "attached": "the attached part to be removed",
+    "targets": "the centers of ALL requested items to pick. Match their color and number. Return one [x,y] per item",
+    "handle": "the grip of the panel to slide, before accessing the contents",
+    "spare": "the small free part sitting on its support. Mark its body, not the center of the entire support",
+    "attached": "the small part mounted in the connector, at the center of its visible body",
 }
 STAGES = ("overhead", "inventory", "after_slide", "overview_wrist")
 MAX_CALLS = 10  # selection, intent + handle + direction, new intent + two roles, three contacts

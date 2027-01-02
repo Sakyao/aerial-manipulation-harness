@@ -166,6 +166,12 @@ def make_control(plant, model, compensation=None, *, slew_reference=False, arc_s
     """Use the original controller unless the caller explicitly selects native acceleration."""
     if type(fast_control) is not bool:
         raise ValueError("fast_control must be Boolean")
+    from .ros_control import ACTIVE
+    link = ACTIVE.get()
+    if link is not None:
+        if not fast_control or not callable(getattr(arc_solver, "solve_native", None)):
+            raise ValueError("The ROS 2 controller requires the native X650 solver")
+        return link.bind(plant, model, compensation, slew_reference)
     cls = FlightControl
     if fast_control:
         if not callable(getattr(arc_solver, "solve_native", None)):

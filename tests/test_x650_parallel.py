@@ -51,6 +51,7 @@ def test_reuse_ordinary_failure_but_never_incomplete_evidence(tmp_path,monkeypat
         (out/"logs").mkdir(parents=True)
         job,seed = out.name.split("-")
         data = dict(success=False,outcome="no_grasp",job=job,seed=int(seed),verified=True)
+        p.batch._save(out/"manifest.json", {})
         p.batch._save(out/"logs"/(out.name+".exit.json"),dict(returncode=0))
         p.batch._save(out/"audit.json",dict(inputs=[str(out)],planned=1,checked=1,verified=True,
                        protocol=dict(version=p.benchmark.VERSIONS[out.parent.name]),jobs={job:[data]}))
@@ -74,10 +75,23 @@ def test_multi_queue_startup_and_peak_reservations():
     assert p.other_workers(cards, held) == [(0, 55), (1, 12)]
     assert p.choose(a, stats, [], 60, p.other_workers(cards, held)) is None
     assert p.choose(a, stats, [], 68, [(0, 55), (0, 45)]) is None
-    assert p.choose(a, stats, [(0, 0)]*2, 68, [(0, 0)]) == (0, "GPU-A")
+    assert p.choose(a, stats, [(0, 0)]*2, 68) == (0, "GPU-A")
+    assert p.choose(a, stats, [(0, 0)]*2, 68, [(0, 0)]) is None
     assert p.choose(a, stats, [(0, 0)]*2, 68, [(0, 0)]*2) is None
     a.gpu = [1]
     assert p.choose(a, stats, [(1, 0)]*4, 68) == (1, "GPU-B")
+
+
+def test_delayed_physx_reservation_is_shared_across_launchers():
+    a = SimpleNamespace(per_gpu=5, gpu=[0], min_disk_gib=6)
+    cards = p.Cards("0, GPU-A, 11101, 24564")
+    sample = (65, 0, 24, cards)
+    # One busy card still has room for a second process, but another queue
+    # has an unobserved initial allocation more than 30 seconds after launch.
+    assert p.choose(a, sample, [(0, 0)], 120, [(0, 85)]) is None
+    assert p.choose(a, sample, [(0, 0)], 150, [(0, 85)]) == (0, "GPU-A")
+    cards[0] = ("GPU-A", p.START_FREE_MIB - 1)
+    assert p.choose(a, sample, [], 160) is None
 
 
 def test_start_slot_held_until_child_exit(tmp_path):

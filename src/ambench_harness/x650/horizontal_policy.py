@@ -10,8 +10,8 @@ import sys
 import numpy as np
 from scipy.ndimage import label
 
-from . import click_segment, cloud_execution, cloud_grasp, grasp_safety
-from . import point_object, side_plan as motion
+from . import agent_tools, click_segment, cloud_execution, cloud_grasp, grasp_safety
+from . import point_object, side_motion as motion
 from . import tabletop_policy as camera, tabletop_wire as wire
 from .model import X650Model
 
@@ -131,13 +131,18 @@ def _point(a):
     return point
 
 
-def navigation(model,frame,tcp,goal):
+def navigation(model,frame,tcp,goal,*,transit="nominal"):
     """One continuous, open-gripper move, with no intentional contact."""
-    route=motion.Route(_point(tcp))
-    route.move("approach","inspect",_point(goal),SPEED,hold=.85,ramp=1.)
-    if not route.parts:
-        route.wait("approach","inspect",.85)
-    path=route.finish()
+    arc = None
+    if transit in agent_tools.SPEED_FACTORS:
+        route=motion.Route(_point(tcp))
+        route.move("approach","inspect",_point(goal),SPEED*agent_tools.SPEED_FACTORS[transit],hold=.85,ramp=1.)
+        if not route.parts:
+            route.wait("approach","inspect",.85)
+        path=route.finish()
+    else:
+        from . import arc_planning
+        path, arc = arc_planning.tcp_path(frame,tcp,goal,transit,SPEED,NAV_S,.85)
     require(len(path)<=NAV_S*HZ,"navigation_budget")
     z=frame["depth"]
     visible=np.isfinite(z)&(z>.30)&(z<5.)
@@ -147,7 +152,7 @@ def navigation(model,frame,tcp,goal):
     scene=cloud_grasp.measure(model,cloud_grasp.Observation.capture(dict(frame,mask=visible)))
     rotations=np.repeat(np.eye(3)[None],len(path),axis=0)
     proof=grasp_safety.validate_motion(scene,path.tcp,rotations,len(path.tcp))
-    return path,proof
+    return path, dict(proof, arc=arc) if arc else proof
 
 
 def supported_region(frame,mask,pixel):
@@ -186,11 +191,11 @@ def supported_region(frame,mask,pixel):
     return selected
 
 
-def deliver(model,frame,tcp,loc,receiver,point,mode,segmentation):
-    """Use the same grip, lift/pull and transfer construction in all environments."""
+def patch(frame,point,mode,segmentation=None):
+    """A measured region for any fixed or hinged wrist posture."""
     frame=camera.public_frame(frame)
-    if mode not in MODES or set(receiver)!=REGION:
-        raise ValueError("Unexpected manipulation request")
+    if mode not in MODES:
+        raise ValueError("Unexpected segmentation tool")
     if mode in ("depth","surface"):
         from . import surface_region
         if segmentation is not None:
@@ -205,6 +210,16 @@ def deliver(model,frame,tcp,loc,receiver,point,mode,segmentation):
     mask=(marked["mask"] if mode=="surface" else supported_region(frame,marked["mask"],receipt["pixel"]))
     marked=dict(frame,mask=mask)
     receipt.update(supported_pixels=int(mask.sum()),supported_sha256=sha256(mask.tobytes()).hexdigest())
+    return marked,receipt
+
+
+def deliver(model,frame,tcp,loc,receiver,point,mode,segmentation,*,method="stable"):
+    """Use the same grip, lift/pull and transfer construction in all environments."""
+    frame=camera.public_frame(frame)
+    if set(receiver)!=REGION:
+        raise ValueError("Unexpected manipulation request")
+    marked,receipt=patch(frame,point,mode,segmentation)
+    mask=marked["mask"]
     xyz,valid=camera.project(frame)
     points=xyz[mask&valid]
     require(len(points)>=cloud_grasp.MIN_POINTS,"insufficient_range_on_patch")
@@ -214,7 +229,7 @@ def deliver(model,frame,tcp,loc,receiver,point,mode,segmentation):
     require(np.linalg.norm(center-_point(loc["item"]))<.12 and max(extent)<.25,"changed_or_oversized_surface")
     require(min(receiver["extent"])>max(extent[:2])+.055,"insufficient_receiver_room")
     direction=np.array(MOTION[loc["motion"]])
-    grasp,why=cloud_execution.side(model,marked,"stable",_point(tcp),direction)
+    grasp,why=cloud_execution.side(model,marked,method,_point(tcp),direction)
     require(grasp is not None,why or "no_safe_grasp")
     route=cloud_execution.side_pickup(_point(tcp),grasp,direction)
     # Common retreat plane, clear both the source and the receptacle before crossing.
@@ -248,6 +263,7 @@ def _check_location(loc):
 
 def evaluate(model,request,packet):
     """One public packet at a time. Never add a missing model response."""
+    request,transit,method=agent_tools.unpack(request,transit={"landing"},contact={"contact"})
     fields={"survey":{"kind","raw"}, "landing":{"kind","location"},
             "contact":{"kind","location","receiver","raw","mode","segmentation"}}
     kind=request.get("kind")
@@ -267,11 +283,11 @@ def evaluate(model,request,packet):
             if kind=="landing":
                 receiver=landing(frame,loc)
                 goal=_point(loc["item"])+[-.41,0.,.09]
-                path,proof=navigation(model,frame,tcp,goal)
+                path,proof=navigation(model,frame,tcp,goal,transit=transit)
                 action=dict(skill="inspect_source",receiver=receiver,goal=goal,proof=proof)
             else:
                 path,details,mask=deliver(model,frame,tcp,loc,request["receiver"],request["raw"],
-                                          request["mode"],request["segmentation"])
+                                          request["mode"],request["segmentation"],method=method)
                 return dict(skill="pick_deliver",**details),dict(vars(path),mask=mask)
         return action,vars(path)
     except (camera.Abstain,grasp_safety.Refusal) as exc:

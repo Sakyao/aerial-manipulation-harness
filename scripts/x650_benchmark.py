@@ -18,7 +18,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, mkdtemp
 
-from ambench_harness.x650 import benchmark, check_l1, check_side, physics_device
+from ambench_harness.x650 import benchmark, check_l1, check_side, physics_device, ros_control
 from ambench_harness.x650.recover_vlm_worker import WorkerUnavailable
 
 
@@ -45,6 +45,8 @@ def _manifest(root):
     data = json.loads((root / "manifest.json").read_text())
     _validate(data["jobs"], data["seeds"])
     physics_device.planned(data)
+    if data.get("transport", "direct") not in ros_control.MODES:
+        raise ValueError("Unknown control transport")
     if data["protocol"] != PROTOCOL or data["video"] not in ("first", "all"):
         raise ValueError(f"{root}: incompatible benchmark protocol")
     return data
@@ -64,6 +66,8 @@ def _command(plan, out, job, seed):
            "--job", job, "--seed", str(seed), "--output", str(out), "--kit-root", plan["kit_root"],
            "--arc-solver", plan["arc_solver"], "--arc-native", "--fast-control"]
     cmd.extend(["--device", physics_device.planned(plan)])
+    if plan.get("transport") == "ros2":
+        cmd.extend(["--transport", "ros2"])
     if top_entry(job):
         cmd.extend(["--observation-policy", PROTOCOL["selector"], "--no-active-view", "--slew-reference",
                     "--compensation-limit-n", "6", "--carry-offset-m", "0"])
@@ -140,6 +144,7 @@ def _inspect(root, plan, job, seed):
         if (out / "failure.txt").exists() or not (out / "result.json").is_file():
             return dict(row, status="infrastructure_failure", error="Simulator failed or did not finish")
         physics_device.verify(json.loads((out/"result.json").read_text()), physics_device.planned(plan))
+        ros_control.verify(out, plan.get("transport", "direct"))
         replay = _replay(out, job, seed, row["video_requested"])
         json.dumps(replay, allow_nan=False)
         return dict(row, **replay, verified=True, status="verified")
@@ -214,6 +219,9 @@ def run(args, *, invoke=None, before_launch=None):
     plan = dict(protocol=PROTOCOL, jobs=args.jobs, seeds=args.seed, video=args.video,
                 kit_root=str(kit), arc_solver=str(args.arc_solver.resolve()),
                 **physics_device.options(getattr(args, "physics_device", "cpu")))
+    if getattr(args, "transport", "direct") == "ros2":
+        ros_control.settings()
+        plan["transport"] = "ros2"
     if args.resume:
         if _manifest(root) != plan:
             raise ValueError("Resume requires the original jobs, seed order, video mode, solver and cache")
@@ -273,6 +281,7 @@ def main(argv=None):
         sub.add_argument("--output", type=Path, required=sub is launch, help="New output directory")
     launch.add_argument("--kit-root", type=Path, required=True, help="Dedicated serial Kit cache per worker")
     launch.add_argument("--arc-solver", type=Path, required=True)
+    launch.add_argument("--transport", choices=ros_control.MODES, default="direct")
     launch.add_argument("--resume", action="store_true")
     launch.add_argument("--physics-device", choices=physics_device.WORKER_DEVICES, default=physics_device.DEFAULT)
     video = launch.add_mutually_exclusive_group()

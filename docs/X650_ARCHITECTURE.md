@@ -2,7 +2,7 @@
 
 ## 从工单到判分
 
-[统一评测](X650_EVALUATION.md)把调度与被测决策分开。普通 Python 进程运行 Isaac Lab，ARC 的 acados 求解器在本机直接调用。可选 [ROS 2 Humble 桥](../integrations/arc_x650)收发参考与状态，视觉、技能与裁判仍在 Python 链路内。
+[统一评测](X650_EVALUATION.md)把调度与被测决策分开。Python 运行调度器、视觉决策、技能和裁判。物理运行默认在 [ROS 2 Humble](X650_ROS.md) 上逐步交换本体状态、参考和执行量。独立进程调用适配 X650 的 acados 求解器。局部规划可选 ARC 的 C++ 实现。
 
 ~~~text
 任务、种子、方法 → 评测编排 → 资源调度 → 独立的 Isaac Lab 场景
@@ -13,12 +13,54 @@
                        ↑         核验与恢复         ↑
                        └────── 决策层按观测选择 ───┘
                                        ↓
-                 几何工具 → 安全筛选 → ARC 控制 → 物理执行
+             选定工具 → 轨迹检查 → ROS 2 与 X650 MPC → 物理执行
                                        ↓
                         终止后裁判 → 阶段证据、依赖表、整单成绩
 ~~~
 
-图中给出能力划分。独立搜索和独立导航接口保留，当前九任务自主协议从规定视点开始，不能据此声称已完成通用建图或任意位置导航。专家起点与判分真值在评测侧。被测策略只接收协议规定的公开字段。反馈策略可以在预算内申请动作，评测侧不追加恢复。
+五类能力按需重复使用。独立搜索和抵近有各自的物理起点与事后判据。自主整单从工作区域附近开始。专家起点、任务身份与判分真值留在评测侧。反馈策略可以在预算内申请动作，评测侧不追加恢复。
+
+## 在代码里怎样区分五个阶段
+
+[X650 的阶段目录](../src/ambench_harness/x650/stages)按能力划分模块。每个模块公开一个 `STAGE`，声明输入、交给下游的结果和工具。每个阶段可以单独替换工具实现。一次任务可以跳过某个阶段，也可以重新使用它。阶段编号不规定飞行顺序。
+
+| 阶段 | 公开输入 | 交给下游的结果 | 入口 |
+|---|---|---|---|
+| ① 建图与搜索 | 工单、当前图像与深度 | 保留当前视图或申请换视 | [search.py](../src/ambench_harness/x650/stages/search.py) |
+| ② 识别、分割与三维定位 | 图像、公开描述、标定和深度 | 物体与目的地位置、候选区域及其摘要 | [perception.py](../src/ambench_harness/x650/stages/perception.py) |
+| ③ 导航、抵近与对齐 | 估计目标和本体状态 | 接近方法与通过检查的轨迹 | [navigation.py](../src/ambench_harness/x650/stages/navigation.py) |
+| ④ 抓取或接触操作 | 近景可见区域和允许方向 | 抓姿方法、接触动作或拒绝原因 | [operation.py](../src/ambench_harness/x650/stages/operation.py) |
+| ⑤ 核验与恢复 | 实测位置偏差、已发动作与预算 | 继续观察、显式重规划或停止 | [recovery.py](../src/ambench_harness/x650/stages/recovery.py) |
+
+用开架取放说明分工。VLM 根据工单和画面选择取放技能。技能规定先确认物体和接收盘，再抵近、抓取、运输、释放并撤离。Harness 根据技能和当前可用信息列出合法选项，记录选择并限制次数。若模型在靠近之前选择停止，机器人不会继续执行抓取。控制器只负责跟踪已经通过检查的动作。物理裁判在任务结束后独立判断罐子是否放稳、机器人是否撤离。
+
+- [技能与调用路由](../src/ambench_harness/x650/agent_tools.py)连接五个阶段。切换规划器时保留感知结果和物理判据，切换抓姿工具时保留目标区域。数值执行端再次核对选项和区域摘要。
+- [阶段评测](../src/ambench_harness/x650/evaluation/phases.py)读取同一份输入输出定义，另行登记指标、已有证据和未实现能力。阶段划分不要求同时开发五套算法，也不要求一次全测。当前重点是抓取与接触。其余模块可使用现有基础方法。
+- 运行 `python scripts/x650_eval.py list` 可看接口与能力范围。仅测给定轮廓的独立抓取时选择 `--suite stage --stages operation --stage-methods stable`，准备合格近景后直接测抓取，不加载视觉模型。
+
+## 模型如何选工具
+
+1. 公开指令和腕部首帧送给[选择器](../src/ambench_harness/x650/visual_harness.py)。模型判断是普通取放、带连接约束的转移，还是停止。实测腕姿决定普通取放采用向下还是向前的动作。选择不兼容会停止。
+2. 每个 Skill 指定可以调用的工具，步骤顺序由相应的技能代码约束。模型按当前步骤选择算法。[Harness](../src/ambench_harness/agent/harness.py)检查输入、候选和次数。它只接受一个合法字母或停止。模型不能自己构造控制命令或读取评测对象。
+3. [X650 工具绑定](../src/ambench_harness/x650/agent_tools.py)把选择交给传感器工具。数值进程校验请求。生成候选、筛选和物理执行分别留痕。记录了某次选择只说明模型选过该方法，必须有动作和物理记录才能算执行。
+4. [视点工具](../src/ambench_harness/x650/view_tools.py)用标定和深度估计横移可能丢失的视野。主动换视最多一次，移动后的图像交给定位。独立搜索另有双向扫描协议。两种测试的起点和问题不同。
+5. [独立裁判](../src/ambench_harness/x650/evaluation/results.py)在终止后核对工单、观测、飞行与判分证据。回放重新计算相同输入下的选择和轨迹，不会向模型索取新的答案。
+
+| 能力 | 工具 | 按条件可选的实现 |
+|---|---|---|
+| 搜索 | `next_view` | 自主任务保留当前图、左移、右移或 ARC 前沿方向。独立测试选固定扫描、深度边缘或 ARC 前沿 |
+| 感知 | `localize`、`segment` | 联合或分步定位。前向接触可按深度或颜色与深度提取区域。台面使用可见平面和近景跟踪 |
+| 抵近 | `approach` | 标准、减速、ARC A*、ARC FastPlanner。只在支持的空夹爪转移中提供，路径独立检查 |
+| 操作 | `grasp_pose` | Geometry Search、点云范围法、中点法共用接触和安全约束。推门、装配和运输仍由各技能的数值原语执行 |
+| 恢复 | `verify_arrival` | 台面抵近后用里程计核验，原地观察、显式重规划或停止。仅在偏差超限且仍有预算的反馈组提供重规划 |
+
+同一目标也可以用固定工具链作比较。固定组和动态组保留各自的调用预算、输入与停止记录。若要分析某一种选择的净贡献，还需控制前序动作、输入、预算和其余工具。
+
+## 决策代码能读到什么
+
+[水平运动原语](../src/ambench_harness/x650/side_motion.py)只根据机体运动学、夹指状态、方向和轨迹采样参数生成参考。专家站位和取放顺序在 [专家脚本](../src/ambench_harness/x650/side_plan.py)中，两者共用运动学。自主决策代码不导入该专家脚本。场景初始化器、受控观测生成器与判分端能读任务、种子和物体状态。
+
+[边界测试](../tests/test_x650_decision_boundary.py)检查公共模块、ROS 2 适配器及几何候选路径是否引入任务标识或专家符号。[工具测试](../tests/test_x650_dynamic_tools.py)覆盖预算、非法选择以及观测和落地执行的对应关系。静态扫描不能排除所有隐藏先验。无噪本体测量、起始视场、已知运动方向、菜单内容和动作模板均应在实验中披露。
 
 ## 专家辅助整单
 
@@ -42,7 +84,7 @@
 | [入口](../src/ambench_harness/x650/benchmark.py)和[运行器](../scripts/x650_benchmark.py) | 注册统一场景、两组方法、源证据和零重试规则。工作进程退出码和复核状态与物理结果分别记录。 |
 | [厨房](../src/ambench_harness/x650/shelf.py)、[果墙](../src/ambench_harness/x650/entry_bank.py)、[工业](../src/ambench_harness/x650/high_lamp.py) | 按任务和种子配置几何、目标、观测站位和工单判据。这些信息属于场景或专家。 |
 | [专家站位](../src/ambench_harness/x650/expert_view.py)和[交付](../src/ambench_harness/x650/side_plan.py) | 可读场景坐标和目标顺序，指定视点、推门、抽出方向、送达与回撤。其先验必须随成绩披露。 |
-| [视觉抓取](../src/ambench_harness/x650/cloud_grasp.py)、[候选](../src/ambench_harness/x650/cloud_strips.py) | 处理目标掩码、深度、相机内参和位姿以及夹爪标定。主线的掩码来自实例标注，RGB 另存。 |
+| [视觉抓取](../src/ambench_harness/x650/cloud_grasp.py)、[候选](../src/ambench_harness/x650/cloud_strips.py) | 处理目标掩码、深度、相机内参和位姿以及夹爪标定。辅助整单的掩码来自实例标注。自主整单根据图像与深度估计区域。 |
 | [执行](../src/ambench_harness/x650/cloud_execution.py)与[安全](../src/ambench_harness/x650/grasp_safety.py) | 使用公开的进入及撤出方向，检查可见点与夹爪扫掠路径。在闭合前筛选多个候选只算一次物理尝试。侧抓的流程适配函数同时调用专家，不能把整份文件称作纯感知算法。 |
 | [控制](../src/ambench_harness/x650/flight.py)与[ARC](../src/ambench_harness/x650/arc_nmpc.py) | 从飞行器和机械臂状态跟踪运动参考。硬件本体状态用于控制。场景内的目标物姿态不是本体状态。 |
 | [顶部复核](../src/ambench_harness/x650/check_l1.py)、[侧面复核](../src/ambench_harness/x650/check_side.py)和[工业判分](../src/ambench_harness/x650/high_score.py) | 用封存的状态、图层、观测和命令判断成功，重新生成候选和控制参考。复核可使用真值。 |

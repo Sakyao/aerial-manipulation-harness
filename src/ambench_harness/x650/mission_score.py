@@ -45,10 +45,15 @@ def score(case,report,data,events,ticks,starts,*,allow_pivot=False):
     first=None
     access={}
     prefix=0
-    if events[0]["action"]["skill"]=="slide":
-        prefix=events[0]["stop_tick"]
-        if (not prefix or prefix>mission_policy.slide_tool.LIMIT*HZ
-                or not np.all(data["phase"][:prefix]=="access")):
+    index = int(events[0]["action"]["skill"] == "change_view")
+    search = events[0]["stop_tick"] if index else 0
+    if index and (not 0 < search <= 5*HZ or search > ticks or len(events) < 2
+                  or events[1]["tick"] != search or not np.all(data["phase"][:search] == "approach")):
+        raise ValueError("Invalid initial search")
+    if events[index]["action"]["skill"]=="slide":
+        prefix=events[index]["stop_tick"]
+        if (not 0 < prefix-search <= mission_policy.slide_tool.LIMIT*HZ
+                or not np.all(data["phase"][search:prefix]=="access")):
             raise ValueError("Invalid access trace")
     if case["job"]=="K3":
         if not prefix:
@@ -57,7 +62,7 @@ def score(case,report,data,events,ticks,starts,*,allow_pivot=False):
             travel=data["SlidingDoor"][:,1]-missions.DOOR_ORIGIN[1]
             if abs(travel[0]-case["initial_open_m"])>.005:
                 raise ValueError("Unexpected door reset")
-            access.update(start_m=travel[0],opening_m=travel[prefix-1],peak_m=travel.max(),ticks=prefix)
+            access.update(start_m=travel[0],opening_m=travel[prefix-1],peak_m=travel.max(),ticks=prefix-search)
             if travel[prefix-1]<missions.MIN_OPEN:
                 first="door_not_open"
     if ticks and np.any(data["phase"][prefix:]=="access"):
