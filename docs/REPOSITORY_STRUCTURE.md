@@ -2,7 +2,18 @@
 
 ## X650 统一空中操作
 
-[九任务协议](X650_BENCHMARK.md)和[模块权限](X650_ARCHITECTURE.md)给出当前 X650 完整任务、独立抓取和恢复实验的分工。单任务从[专家入口](../scripts/experts/x650)启动，批量从[调度器](../scripts/x650_parallel.py)启动。下文中的通用原生基准和 FA-Hexa 使用单独的执行链。
+日常从 [scripts/x650_eval.py](../scripts/x650_eval.py) 运行。先看[五阶段评测手册](X650_EVALUATION.md)，再看[系统与权限](X650_ARCHITECTURE.md)。原生 AM-Bench、AIR-VLA 和 FA-Hexa 使用各自的任务与裁判，成绩分开。
+
+| 位置 | 职责 |
+|---|---|
+| [scripts/x650_eval.py](../scripts/x650_eval.py) | 用户入口。列出能力、预览、执行、查询、复核、报告和跨目录配对 |
+| [x650/evaluation](../src/ambench_harness/x650/evaluation) | `phases.py` 对齐原 Harness 五阶段，`plan.py` 编排矩阵，`results.py` 校验和出表，`dependencies.py` 配对阶段交接和救回结果 |
+| [scripts/x650_parallel.py](../scripts/x650_parallel.py) | Linux 资源检查、并行进程、Kit 缓存和模型卡预约。各协议运行器保留原始判分入口 |
+| [scripts/diagnostics](../scripts/diagnostics) | 源码审计、离线轨迹、专项物理探针、配对与统计分析。详见[诊断索引](X650_DIAGNOSTICS.md) |
+| [src/ambench_harness/x650](../src/ambench_harness/x650) | 场景、传感器、腕部视觉、技能、运动、安全检查、ARC 控制和物理裁判 |
+| [platforms/x650](../platforms/x650) | 倾转与普通构型的模型和几何资产 |
+| [integrations/arc_x650](../integrations/arc_x650) | 可选 ROS 2 Humble 参考与状态桥。主评测无需 ROS 节点 |
+| [tests](../tests) | 五阶段边界、计分、调度、输入和证据复核等测试 |
 
 ## FA-Hexa 历史实验
 

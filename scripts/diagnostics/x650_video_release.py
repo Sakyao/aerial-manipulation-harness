@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if not __package__:
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
 from scripts import export_x650_benchmark as export
@@ -214,7 +214,7 @@ def _plan(inputs,pairs):
 
 def _readme(clips):
     seeds = f"{export.SEEDS[0]} 至 {export.SEEDS[-1]}"
-    command = 'python -m scripts.x650_video_release verify'
+    command = 'python -m scripts.diagnostics.x650_video_release verify'
     lines = ["# X650 九项连续任务成功原片", "",
              f"九个 MP4 可直接播放。每项固定取主组 {seeds} 中完整任务成功的最小种子。"
              "原始 overview.mp4 仅改文件名，逐字节复制，不拼接、不转码、不补帧。精选成功示例不能代表成功率。", "",

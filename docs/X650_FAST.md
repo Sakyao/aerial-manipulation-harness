@@ -66,7 +66,7 @@ python -m ambench_harness.x650.fast_replay "$EPISODE" --arc-solver "$BUILD" \
 
 ## 可选执行入口
 
-[飞行](../src/ambench_harness/x650/flight.py)、[L1 单项](../src/ambench_harness/x650/l1.py)和[三项串行批测](../scripts/x650_l1_calibration.py)仅在 `--arc-solver "$BUILD" --arc-native` 与 `--fast-control` 同时指定时启用批量计算。省略 `--fast-control` 保留原控制路径。批测的 `--observation-policy surface` 仍为默认值，`反馈策略` 是独立视觉实验。比较速度时应固定观测策略。
+[飞行](../src/ambench_harness/x650/flight.py)、[L1 单项](../src/ambench_harness/x650/l1.py)和[三项串行批测](../scripts/diagnostics/x650_l1_calibration.py)仅在 `--arc-solver "$BUILD" --arc-native` 与 `--fast-control` 同时指定时启用批量计算。省略 `--fast-control` 保留原控制路径。批测的 `--observation-policy surface` 仍为默认值，`反馈策略` 是独立视觉实验。比较速度时应固定观测策略。
 
 ```bash
 python -m ambench_harness.x650.flight --engine mujoco --variant tilt --seconds 6 \
@@ -83,7 +83,7 @@ Mac MuJoCo 无物体闭环测试的两份 720 步轨迹逐字节一致，末端�
 ```bash
 python -m ambench_harness.x650.l1 --job K1 --seed 106 --timing --observation-policy surface \
   --arc-solver "$BUILD" --arc-native --fast-control --output "$OUT/k1-fast"
-python scripts/x650_l1_calibration.py --seed 201 202 203 --observation-policy surface \
+python scripts/diagnostics/x650_l1_calibration.py --seed 201 202 203 --observation-policy surface \
   --arc-solver "$BUILD" --arc-native --fast-control --video-first --output "$OUT/l1-fast"
 ```
 

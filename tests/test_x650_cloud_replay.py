@@ -5,7 +5,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from scripts import x650_benchmark as batch, x650_cloud_replay as replay
+from scripts import x650_benchmark as batch
+from scripts.diagnostics import x650_cloud_replay as replay
 
 
 def test_incomplete_copy_needs_evidence_and_cannot_be_replaced_by_another_view(tmp_path):

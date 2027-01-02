@@ -1,6 +1,6 @@
 """Read-only 120 Hz adjacent-pose diagnostics for verified X650 geometry or mask shards.
 
-python scripts/x650_continuity.py --input K A A3 I --output NEW
+python scripts/diagnostics/x650_continuity.py --input K A A3 I --output NEW
 Requires Python and NumPy. No simulator or project imports. Never rescales or changes scores.
 """
 import argparse

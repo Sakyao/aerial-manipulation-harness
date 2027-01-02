@@ -13,10 +13,11 @@ from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650 import workcell
 
-if __package__:
-    from . import x650_pointing as point
-else:
-    import x650_pointing as point
+if not __package__:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts import x650_pointing as point
 
 
 benchmark = point.benchmark

@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pytest
 
-from scripts import x650_video_release as release
+from scripts.diagnostics import x650_video_release as release
 from test_x650_report import archive
 
 

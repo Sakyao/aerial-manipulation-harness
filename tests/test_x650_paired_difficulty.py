@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import pytest
 
-from scripts import x650_paired_difficulty as d
+from scripts.diagnostics import x650_paired_difficulty as d
 from test_x650_difficulty import trial
 from test_x650_report import archive
 

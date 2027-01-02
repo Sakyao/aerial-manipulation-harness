@@ -95,10 +95,10 @@ python -B -m scripts.x650_stage_resume verify --input "$NEW"
 
 ## 离线决策与物理抓取分开记录
 
-[离线命令核对](../scripts/x650_stage_gate.py)读取已验收的准备批次、原始回答和离线指点评分。比较精确掩码下的几何搜索与中点，以及模型指点与固定图像中心各自经过同一深度区域提取和几何搜索的结果。每个计划目标均保留。即使产生了位姿，只要生成动作之前因拒绝或超时结束，就不能计为发出命令。模型与中心对照组另记点错仍发令的次数。精确掩码可以在这两个组事后评分，不得给生成动作的模块。
+[离线命令核对](../scripts/diagnostics/x650_stage_gate.py)读取已验收的准备批次、原始回答和离线指点评分。比较精确掩码下的几何搜索与中点，以及模型指点与固定图像中心各自经过同一深度区域提取和几何搜索的结果。每个计划目标均保留。即使产生了位姿，只要生成动作之前因拒绝或超时结束，就不能计为发出命令。模型与中心对照组另记点错仍发令的次数。精确掩码可以在这两个组事后评分，不得给生成动作的模块。
 
 ~~~bash
-python -B -m scripts.x650_stage_gate --input "$src" --grounding "$dst" --output "$ROOT/decisions"
+python -B -m scripts.diagnostics.x650_stage_gate --input "$src" --grounding "$dst" --output "$ROOT/decisions"
 ~~~
 
 保存 `decisions.tsv` 与 `decisions.json`，并核对输入、标定、原答及输出区域的摘要。离线过程不调用仿真、夹持裁判或模型。不得将可发令数当作安全飞行数或抓稳数。
@@ -112,7 +112,7 @@ python -B -m scripts.x650_stage_masks run --input "$src" --pointing "$dst/respon
   --model "$LOCAL_SAM" --model-gpu 3 --output "$ROOT/regions"
 python -B -m scripts.x650_stage_masks verify --input "$src" --pointing "$dst/responses.json" \
   --output "$ROOT/regions"
-python -B -m scripts.x650_stage_gate --input "$src" --grounding "$dst" \
+python -B -m scripts.diagnostics.x650_stage_gate --input "$src" --grounding "$dst" \
   --segmentation "$ROOT/regions" --output "$ROOT/region-commands"
 python -B -m scripts.x650_grasp_stage run "${args[@]}" --input "$src" --methods segmented \
   --pointing "$dst/responses.json" --segmentation "$ROOT/regions/predictions.json" --output "$ROOT/segmented"

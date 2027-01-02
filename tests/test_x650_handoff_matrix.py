@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import x650_handoff_matrix as m
+from scripts.diagnostics import x650_handoff_matrix as m
 
 
 def segment(eligible=True, grasp=True, full=False):

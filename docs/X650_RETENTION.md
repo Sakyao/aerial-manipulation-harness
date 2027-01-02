@@ -2,7 +2,7 @@
 
 [冻结判据](../src/ambench_harness/x650/high_score.py)检查物体中心与夹爪的相对位置、朝向、开口、持续夹持及取出。沿工具局部 Z 轴的允许偏差是 11 毫米。对向下姿态，这个分量是装配轴方向的偏差。某个物体可以偏心夹持并移动，却没有满足标准夹持位置。因此不能把 `old_no_grip` 或 `new_no_grip` 直接翻译成没有带起物体。若到了释放附近才首次满足全部条件，`moved_before_grip` 也不一定意味着初次接触之前受到碰撞。
 
-[离线工具](../scripts/x650_retention_audit.py)对已核验原始轨迹重算原有判据，要求与已记结果一致。随后用独立的一组观测量描述每个目标。
+[离线工具](../scripts/diagnostics/x650_retention_audit.py)对已核验原始轨迹重算原有判据，要求与已记结果一致。随后用独立的一组观测量描述每个目标。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -16,7 +16,7 @@
 随动诊断在第一次闭合区间检查初始位姿、两侧夹指、横向居中、夹爪开度、相对角度和位移。保留至少 10 厘米带离、半秒持续时间、10 毫米相对漂移和 0.12 弧度转动等检查。单独报告轴向偏差。交付阶段的插接通道和最终工位几何另列。它依靠运动学关联，不能证明双侧接触力，也不能判定任意外力或隐藏铰接。此诊断由异常样本引出，属于事后分析，不应改写已有分数或用于给策略反馈。
 
 ~~~bash
-python -B -m scripts.x650_retention_audit --input "$BATCH/results" \
+python -B -m scripts.diagnostics.x650_retention_audit --input "$BATCH/results" \
   --method mask --seed {2101..2110} --output "$NEW"
 ~~~
 
@@ -24,10 +24,10 @@ python -B -m scripts.x650_retention_audit --input "$BATCH/results" \
 
 ## 单独评估独立抓取
 
-[阶段复核](../scripts/x650_stage_retention.py)只对指定工件计一次。I3 第二抓之前的专家撤出作为前置条件保留，不能重复计作方法的成绩。用相同的随动条件核对目标，另列闭合到带离期间夹爪垫片和圆柱套筒中心线在工具局部 Z 轴上投影重合长度的最小值。套筒碰撞体的轴向中心是 −3 毫米，长度 44 毫米。垫片区间来自机器人几何标定。投影重合不能证明两面接触，也不改变原有的 11 毫米位置上限。
+[阶段复核](../scripts/diagnostics/x650_stage_retention.py)只对指定工件计一次。I3 第二抓之前的专家撤出作为前置条件保留，不能重复计作方法的成绩。用相同的随动条件核对目标，另列闭合到带离期间夹爪垫片和圆柱套筒中心线在工具局部 Z 轴上投影重合长度的最小值。套筒碰撞体的轴向中心是 −3 毫米，长度 44 毫米。垫片区间来自机器人几何标定。投影重合不能证明两面接触，也不改变原有的 11 毫米位置上限。
 
 ~~~bash
-python -B -m scripts.x650_stage_retention --input "$STAGE_RUN" \
+python -B -m scripts.diagnostics.x650_stage_retention --input "$STAGE_RUN" \
   --method stable --seed {1701..1710} --output "$NEW"
 ~~~
 

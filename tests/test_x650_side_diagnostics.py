@@ -6,7 +6,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650 import side_score,side_stages
-from scripts import x650_side_diagnostics as diag
+from scripts.diagnostics import x650_side_diagnostics as diag
 from test_x650_side_stages import lamp_exchange
 
 

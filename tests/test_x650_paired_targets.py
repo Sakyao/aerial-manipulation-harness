@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scripts import x650_paired_targets as tool
+from scripts.diagnostics import x650_paired_targets as tool
 from test_export_x650_benchmark import row, dump
 from test_x650_report import archive  # noqa: F401 - shared synthetic benchmark fixture
 

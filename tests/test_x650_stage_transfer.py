@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from scripts import x650_stage_transfer as study
+from scripts.diagnostics import x650_stage_transfer as study
 
 
 def cases():

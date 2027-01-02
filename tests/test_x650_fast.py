@@ -143,7 +143,7 @@ def test_factory_preserves_default_and_requires_explicit_native_solver():
 @pytest.mark.parametrize("entry", ["flight", "l1", "batch"])
 def test_fast_cli_rejects_missing_native_before_creating_files(entry, tmp_path, monkeypatch, capsys):
     from ambench_harness.x650 import flight, l1
-    from scripts import x650_l1_calibration
+    from scripts.diagnostics import x650_l1_calibration
     dest = tmp_path / "run"
     monkeypatch.setattr(sys, "argv", [entry, "--output", str(dest), "--arc-solver", "unused", "--fast-control"])
     with pytest.raises(SystemExit, match="2"):

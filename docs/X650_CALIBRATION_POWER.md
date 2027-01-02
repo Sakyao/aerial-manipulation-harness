@@ -4,10 +4,10 @@
 
 ## 复现
 
-[规划脚本](../scripts/x650_calibration_power.py)只需 Python、NumPy 和 SciPy。它不导入 Isaac，不读取实验目录，不修改[现行校准器](../src/ambench_harness/x650/calibration.py)或[双组报告](X650_DIAGNOSTICS.md)。在仓库根目录执行，输出目录必须未存在。
+[规划脚本](../scripts/diagnostics/x650_calibration_power.py)只需 Python、NumPy 和 SciPy。它不导入 Isaac，不读取实验目录，不修改[现行校准器](../src/ambench_harness/x650/calibration.py)或[双组报告](X650_DIAGNOSTICS.md)。在仓库根目录执行，输出目录必须未存在。
 
 ```bash
-python scripts/x650_calibration_power.py \
+python scripts/diagnostics/x650_calibration_power.py \
   --order-rates 0.9 0.7 --same-rates 0.8 0.8 \
   --margin-pp 5 10 20 --output /tmp/x650-planning-example
 ```

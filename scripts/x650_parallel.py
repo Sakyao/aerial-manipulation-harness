@@ -1,7 +1,7 @@
 """Schedule independent X650 flights across explicitly selected GPUs on Linux."""
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import json
 import os
@@ -17,6 +17,8 @@ from scripts import x650_benchmark as batch
 
 RUNNERS = {"full": benchmark, "aligned": benchmark_assembly,
            "insertion": benchmark_insert_probe, "sequence": benchmark_sequence}
+
+MODEL_PREFIX = "model:"
 
 
 class Cards(dict):
@@ -74,10 +76,55 @@ def admission(directory=None):
 
 def other_workers(cards, held):
     indices = {uuid:index for index, (uuid, _) in cards.items()}
-    return [(indices.get(uuid), start) for parent, uuid, start in held if parent != os.getpid()]
+    return [(indices.get(uuid), start) for parent, uuid, start in held
+            if parent != os.getpid() and not uuid.startswith(MODEL_PREFIX)]
 
 
-def choose(args, stats, active, now, others=()):
+def reserved_models(held):
+    return {tag.removeprefix(MODEL_PREFIX) for _, tag, _ in held if tag.startswith(MODEL_PREFIX)}
+
+
+@contextmanager
+def model_slot(root, preferred, simulators, *, min_free_mib, min_ram_gib, min_disk_gib,
+               allow_swap=False, wait_s=0, directory=None):
+    """Reserve one model GPU before creating the run. Never run or repeat a flight."""
+    pool = [preferred, *simulators]
+    if len(pool) < 2 or len(set(pool)) != len(pool) or min(pool) < 0 or not 0 <= wait_s < float("inf"):
+        raise ValueError("Expected distinct model and simulation devices and a finite wait")
+    deadline = time.monotonic() + wait_s
+    with ExitStack() as locks:
+        while True:
+            ram, _, disk, cards = resources(root)
+            if not set(pool) <= set(cards):
+                raise ValueError("Unknown GPU in the requested pool")
+            with admission(directory) as (held, lease):
+                models = reserved_models(held)
+                busy = models | {uuid for _, uuid, _ in held}
+                eligible = [i for i in (pool if allow_swap else [preferred])
+                            if cards[i][0] not in busy and cards[i][1] >= min_free_mib
+                            and any(j != i and cards[j][0] not in models for j in pool)]
+                if eligible and ram >= min_ram_gib and disk >= min_disk_gib:
+                    selected = preferred if preferred in eligible else max(eligible, key=lambda i: cards[i][1])
+                    device = cards[selected][0]
+                    json.dump([os.getpid(), MODEL_PREFIX+device, time.monotonic()], lease)
+                    lease.flush()
+                    # Keep the slot locked through model shutdown, releasing the admission guard now.
+                    locks.callback(os.close, os.dup(lease.fileno()))
+                    break
+            remaining = deadline-time.monotonic()
+            free = {i:cards[i][1] for i in pool}
+            reason = (f"GPU free MiB {free} (model needs {min_free_mib}), "
+                      f"RAM {ram:.1f}/{min_ram_gib} GiB, disk {disk:.1f}/{min_disk_gib} GiB, "
+                      f"reserved cards {[i for i in pool if cards[i][0] in busy]}")
+            if remaining <= 0:
+                raise ValueError("No model slot before launch. "+reason)
+            print("Waiting before model startup.", reason, flush=True)
+            time.sleep(min(5., remaining))
+        workers = [preferred if i == selected else i for i in simulators]
+        yield selected, device, workers
+
+
+def choose(args, stats, active, now, others=(), model_devices=()):
     """Avoid admitting a burst of workers before their CUDA contexts become visible."""
     ram, pressure, free, cards = stats
     busy = Counter(gpu for gpu,start in active)
@@ -90,6 +137,8 @@ def choose(args, stats, active, now, others=()):
     usable = []
     for gpu in args.gpu:
         uuid, memory = cards[gpu]
+        if uuid in model_devices:
+            continue
         if any(g == gpu and now-start < 9 for g, start in workers):
             continue
         # Count a 5 GiB peak for each existing PhysX+RTX worker, including
@@ -193,7 +242,8 @@ def schedule(args, cells, *, launch_command=None, inspect_result=None, inherited
                   "RAM GiB, pressure, disk GiB", *(round(x,1) for x in stats[:3]), flush=True)
             status = now
         with admission() as (held, lease):
-            slot = choose(args, stats, [(g,t) for p,c,g,t in live.values()], now, other_workers(stats[3], held))
+            slot = choose(args, stats, [(g,t) for p,c,g,t in live.values()], now,
+                          other_workers(stats[3], held), reserved_models(held))
             kit = available(args.kit_roots, live)
             if slot and kit:
                 gpu, uuid = slot

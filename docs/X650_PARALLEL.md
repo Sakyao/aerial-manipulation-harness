@@ -1,5 +1,7 @@
 # 运行连续任务和配对对照
 
+日常使用[统一评测入口](X650_EVALUATION.md)。下文保留单协议运行和旧记录复核所需的底层命令。
+
 先完成[安装与自检](X650_INSTALL.md)。以下为 Linux Bash 示例。`ROOT` 是新实验的父目录，`KIT_A`、`KIT_B` 是已准备好且没有其他实验占用的独立 Kit 缓存。`X650_ARC_BUILD` 指向编译好的原生求解器。卡号和种子请按本次实验预登记设置。
 
 ~~~bash
@@ -69,6 +71,6 @@ python -B -m scripts.x650_report --track aligned --seed {2101..2110} \
 ~~~bash
 python -B -m scripts.x650_parallel "${common[@]}" --track full --methods geometry \
   --jobs I2 I3 --output "$ROOT/nominal"
-python -B -m scripts.x650_insert_audit --track aligned --seed {2101..2110} \
+python -B -m scripts.diagnostics.x650_insert_audit --track aligned --seed {2101..2110} \
   --baseline "$ROOT/nominal" --diagnostic "$ROOT/assembly" --output "$ROOT/offsets.tsv"
 ~~~

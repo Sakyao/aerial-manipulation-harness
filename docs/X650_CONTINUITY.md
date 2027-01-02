@@ -1,14 +1,14 @@
 # X650 相邻物理步位姿检查
 
-[独立工具](../scripts/x650_continuity.py)读取已核验回合的状态记录，检查机体、夹爪中心、每件作业目标、保护果及滑动柜门的最大相邻位移和转角。它定位需要回查的时刻，保留原来的成功和失败结果。无需 Isaac、求解器、视频解码器或项目模块，仅依赖 Python 和 NumPy。
+[独立工具](../scripts/diagnostics/x650_continuity.py)读取已核验回合的状态记录，检查机体、夹爪中心、每件作业目标、保护果及滑动柜门的最大相邻位移和转角。它定位需要回查的时刻，保留原来的成功和失败结果。无需 Isaac、求解器、视频解码器或项目模块，仅依赖 Python 和 NumPy。
 
 ## 用法
 
 每次只处理同一版、同一种抓姿方法。传入每个分片的目录或 `audit.json`，也可传已核验的合并审计文件。保留对应分片的 `manifest.json`、每个回合的 `case.json`、`result.json` 及动作轨迹。
 
 ```bash
-python scripts/x650_continuity.py --input "$K" "$A" "$A3" "$I" --output "$NEW"
-python scripts/x650_continuity.py --input "$A3/audit.json" --subset --output "$NEW_A3"
+python scripts/diagnostics/x650_continuity.py --input "$K" "$A" "$A3" "$I" --output "$NEW"
+python scripts/diagnostics/x650_continuity.py --input "$A3/audit.json" --subset --output "$NEW_A3"
 ```
 
 - 两组方法分别运行，核对工单、种子、方法、场景、时钟、样本数和位姿有效性。

@@ -8,30 +8,39 @@
 | 农业 | A1 分拣台搬果 | A2 果墙采一颗 | A3 连采三颗 |
 | 工业 | I1 高位拆旧灯回收 | I2 从备件车取新灯安装 | I3 拆旧、回收、换新 |
 
-## 先选择评测问题
+## 从一个入口开始
 
-- [完整任务](docs/X650_BENCHMARK.md)从起飞起点连续执行，统计整单交付、目标覆盖、失败阶段和未进入的机会。`geometry` 和 `mask` 是同一环境下的两种抓姿算法。
-- [独立抓取](docs/X650_GRASP_STAGE.md)固定合格的专家输入，把前序失败与抓取失败分开。每种子有 12 个目标。
-- [决策恢复](docs/X650_RECOVERY_DECISION.md)让被测策略从有偏差的状态做决定，单列触发、动作和恢复结果。
-- [统一自主入口](docs/X650_VISUAL_HARNESS.md)用公开工单和腕图选技能，按测得的工具朝向执行，保留选错和拒绝，单独核对模型侧的每次调用。
-- [侧向自主工单](docs/X650_HORIZONTAL.md)和[远景装配](docs/X650_VISUAL_ASSEMBLY.md)提供独立的视觉开发试验。检查模型动作与输入、观测站位、转腕、拒绝和事后判分。它们的权限和计分不同于九任务几何对照。另见[夹持与随动](docs/X650_RETENTION.md)。
-- [桌面自主搬运](docs/X650_TABLETOP.md)只向策略提供机载 RGB-D、标定、指令和本体反馈。K1、A1 可以在不使用实例掩码和专家动作的条件下对照几何定位、VLM 指点及抵近重规划。
-- [连续采收决策](docs/X650_SEQUENCE_DECISION.md)单独测量失去第一个目标后是否继续。首个目标未完成时，后续交付只能减少损失。
-- [代码与权限边界](docs/X650_ARCHITECTURE.md)区分场景、裁判、专家、控制和被测策略。另见[仓库结构](docs/REPOSITORY_STRUCTURE.md)和[原生基准](docs/NATIVE_BENCHMARKS.md)。
-
-前两组使用专家观测与目标实例掩码。完整任务中的抵近、开门和交付由专家提供。它们能测从抓取到最终交付的影响，不能代表仅凭自然语言和机载视觉执行整单的智能体。评测器本身无需调用大模型。
-
-[公开实现对照](docs/X650_REFERENCE_IMPLEMENTATIONS.md)说明其他实验如何划分抓取、交付、插接和恢复。[验收边界](docs/X650_READINESS.md)记录哪些结论需要额外证据。
-
-## 运行
-
-先读[环境与资产](docs/X650_INSTALL.md)。在项目根目录执行。去掉 `--dry-run` 才会进入仿真，输出目录必须是新目录。
+[统一入口](scripts/x650_eval.py)管理评测计划、启动、进度、复核与报告。查看计划不需要模型、GPU 或 Isaac Lab。
 
 ~~~bash
-./scripts/experts/x650/I1.sh --seed 1701 --arc-solver "$X650_ARC_BUILD" \
-  --kit-root "$KIT_ROOT" --output "$OUT/I1-1701" --dry-run
+python scripts/x650_eval.py list
+python scripts/x650_eval.py plan --suite stage --stages perception operation recovery --seed 41
+python scripts/x650_eval.py plan --suite autonomy --seed 41 42
 ~~~
 
-[批量运行与复核](docs/X650_PARALLEL.md) · [指标和分母](docs/X650_BENCHMARK_METRICS.md) · [控制实现](docs/X650_ARC_PORT.md) · [研究计划](docs/BENCHMARK_ROADMAP.md)
+[评测手册](docs/X650_EVALUATION.md) · [安装和资产](docs/X650_INSTALL.md) · [指标与分母](docs/X650_BENCHMARK_METRICS.md) · [验收边界](docs/X650_READINESS.md)
 
-机器人的物理状态、裁判证据和依赖较大的视频放在独立输出目录。源码包可用 `python scripts/package_review.py --output "$OUT/source.zip"` 生成，用 `python scripts/package_review.py --verify "$OUT/source.zip"` 验证。压缩包不包含模型权重、外部模拟器、全部场景资产或实验归档。
+| 想测什么 | 选项 | 输入和结果 |
+|---|---|---|
+| [独立阶段及依赖](docs/X650_EVALUATION.md) | `--suite stage --stages …` | 固定上游输入，按目标配对指点、分割和抓取。恢复使用正常与中断对照 |
+| [辅助整单](docs/X650_BENCHMARK.md) | `--suite full` | 专家抵近与交付，几何法或掩码中点选抓姿。记录抓取、运输、放置或装配、撤离及最终成败 |
+| [自主整单](docs/X650_VISUAL_HARNESS.md) | `--suite autonomy` | 公开指令与机载观测，模型选择技能，拒绝和提前停止均保留 |
+| [受扰配对](docs/X650_TABLETOP.md) | `--suite recovery` | K1、A1 抵近中断。比较单次与反馈决策，单列救回和干预致败 |
+
+## 一个任务里的五类能力
+
+1. **建图与搜索**，找到目标及可用视点。独立接口已定义，搜索起点和判据待接入。
+2. **识别、分割与三维定位**，判断物体是什么、在哪里。可单测近景指点和分割，三维误差单测待接入。
+3. **导航、抵近与对齐**，让机器人进入可操作位置。可读连续交接记录，独立物理评测待接入。
+4. **抓取或接触操作**，包含推门、采摘、搬运与装配等。九任务已接入[独立抓取](docs/X650_GRASP_STAGE.md)，其他动作依任务在全程中判分。
+5. **核验与恢复**，由被测策略观察偏差并决定是否调整。已有桌面配对，另有 [K3 推门](docs/X650_RECOVERY_DECISION.md)和 [A3 连续采收](docs/X650_SEQUENCE_DECISION.md)专项。
+
+五类能力可重复调用。模型决策、控制执行与独立裁判分开。普通评测不注入失败，不自动重试。辅助与自主结果采用不同输入条件，分表报告。
+
+## 去哪里看代码
+
+- [五阶段接口与配对统计](src/ambench_harness/x650/evaluation) · [运行器与调度](docs/X650_PARALLEL.md) · [专项诊断](scripts/diagnostics)
+- [场景、决策、技能和控制](docs/X650_ARCHITECTURE.md) · [ARC 求解器](docs/X650_ARC_PORT.md) · [可选 ROS 2 Humble 桥接包](integrations/arc_x650)
+- [仓库结构](docs/REPOSITORY_STRUCTURE.md) · [其他基准](docs/NATIVE_BENCHMARKS.md) · [研究计划](docs/BENCHMARK_ROADMAP.md) · [公开实现对照](docs/X650_REFERENCE_IMPLEMENTATIONS.md)
+
+日常仿真由 Python 直接运行 Isaac Lab 和 ARC 原生求解器，无需启动 ROS 2。物理轨迹、大型资产、模型和视频存放在外部目录。[源码打包工具](scripts/package_review.py)用于独立检查源码与清单。

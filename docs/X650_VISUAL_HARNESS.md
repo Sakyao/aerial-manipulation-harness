@@ -23,7 +23,7 @@
 
 只有场景生成、证据复核和物理判分能访问该条件和场景坐标。传给决策端的公开输入不变。报告须按条件分列，比较同一任务、种子和布局下的算法。逐项核对实际目标位置、起点、首图与轨迹的去重数量。该条件只覆盖有限的安装位与小车平移，不能据此宣称任意工厂泛化。
 
-单独排查场景时可用 `scripts.x650_contact_probe --industrial-layout seeded` 检查无机静置，用 `scripts.x650_survey --industrial-layout seeded` 及其 `verify` 子命令核对原始远景。静置和远景检查均不产生整单成绩。
+单独排查场景时可用 `scripts.diagnostics.x650_contact_probe --industrial-layout seeded` 检查无机静置，用 `scripts.diagnostics.x650_survey --industrial-layout seeded` 及其 `verify` 子命令核对原始远景。静置和远景检查均不产生整单成绩。
 
 ## 运行
 
@@ -36,6 +36,15 @@ python -B -m scripts.x650_visual_harness run --seed 2700 \
   --min-disk-gib 8 --video --output "$NEW"
 python -B -m scripts.x650_visual_harness verify --input "$NEW"
 ~~~
+
+### 推理卡在启动前被占用时
+
+默认使用 `--model-gpu` 指定的卡，资源不足会在创建结果目录前退出。共享服务器上可显式追加 `--allow-model-swap --resource-wait-s 180`。这两个选项可分别使用。
+
+- 首选卡仍满足条件时保留原分工。允许交换后，若首选卡不能用，从 `--gpu` 列出的仿真卡中选空闲显存最多的合格卡跑模型，原首选卡转入仿真候选池。仿真仍需逐次通过显存、内存、磁盘和 Kit 目录检查。没有列出的卡不参与分配。
+- 模型启动至少需要 19,500 MiB 空闲显存和 30 GiB 可用主机内存。输出磁盘余量至少为 `--min-disk-gib`。等待只发生在模型启动前，按秒设置上限，默认为 0。等待期间没有飞行、推理或判分。超时后保留错误原因。模型加载或回合执行失败时不会换卡重试。
+- 同一用户使用本版调度器的队列共享本机文件锁，防止两批同时占用同一张推理卡。其他用户和外部程序仍可能占用显存。观察 `nvidia-smi` 时，物理卡号与仿真进程内的 `cuda:0` 含义不同。
+- `--dry-run` 不读取实时资源，展示请求的分工。运行时 `plan.json` 中的 `requested_model_gpu`、`requested_simulation_gpus` 保留请求，`model_gpu`、`simulation_gpus` 记录实际分工。复核只接受原分工或授权的一次交换。单个回合实际使用的卡可在启动日志的 `START` 行查看。
 
 ## 两种定位方法
 

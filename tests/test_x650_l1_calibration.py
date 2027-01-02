@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from scripts import x650_l1_calibration as batch
+from scripts.diagnostics import x650_l1_calibration as batch
 
 
 @pytest.fixture

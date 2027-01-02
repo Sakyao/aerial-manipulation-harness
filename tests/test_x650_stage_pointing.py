@@ -213,7 +213,7 @@ def test_reject_unbound_answers(prepared, key):
 
 
 def test_command_metric_distinguishes_a_proposal_and_an_issued_command(prepared):
-    from scripts import x650_stage_gate as gate
+    from scripts.diagnostics import x650_stage_gate as gate
     root,plan,slots,out,args = prepared
     measured = audit.read(out/"pointing.json")["rows"][0]
     slot = slots[0]
@@ -232,7 +232,7 @@ def test_command_metric_distinguishes_a_proposal_and_an_issued_command(prepared)
 
 
 def test_decision_ablation_identical_camera_and_no_truth_fallback(monkeypatch):
-    from scripts import x650_stage_gate as gate
+    from scripts.diagnostics import x650_stage_gate as gate
     frame = dict(scene(),mask=np.zeros((384,384),bool),view=np.zeros(3))
     sha = sha256(frame["rgb"].tobytes()).hexdigest()
     answer = dict(raw="NOT_VISIBLE",rgb_sha256=sha)
@@ -253,7 +253,7 @@ def test_decision_ablation_identical_camera_and_no_truth_fallback(monkeypatch):
 
 
 def test_gate_rejects_partial_or_non_disjoint_evidence(prepared):
-    from scripts import x650_stage_gate as gate
+    from scripts.diagnostics import x650_stage_gate as gate
     root,plan,slots,out,args = prepared
     plan.update(jobs=["K1"],seeds=[16,17],targets={"K1-16":["one"],"K1-17":["two"]})
     (root/"plan.json").write_text(json.dumps(plan))
@@ -365,7 +365,7 @@ def test_sam_batch_and_stage_bind_every_mask(prepared,monkeypatch):
 
 def test_offline_sam_center_is_an_independent_arm(monkeypatch):
     from ambench_harness.x650 import click_segment as segment
-    from scripts import x650_stage_gate as gate
+    from scripts.diagnostics import x650_stage_gate as gate
     rgb=scene()["rgb"]
     alternatives=np.zeros((3,384,384),bool)
     alternatives[1,182:202,182:202]=True

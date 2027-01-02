@@ -43,7 +43,7 @@ python -m pytest -q -rs tests/test_x650_arc_ocp.py tests/test_x650_arc_nmpc.py \
 
 第一步生成 `x650_arc.json`、`c_generated_code/` 和求解器动态库。第二步用 [arc_native.c](../src/ambench_harness/x650/arc_native.c) 生成 `libx650_step.so`，Mac 上为 `libx650_step.dylib`。保持目录完整。`X650_ARC_BUILD` 供测试发现已编译库，运行器仍需显式传参。
 
-| [飞行](../src/ambench_harness/x650/flight.py)、[单项](../src/ambench_harness/x650/l1.py)或[三项批测](../scripts/x650_l1_calibration.py)参数 | 控制与数据接口 | L1 批测 `solver_interface` |
+| [飞行](../src/ambench_harness/x650/flight.py)、[单项](../src/ambench_harness/x650/l1.py)或[三项批测](../scripts/diagnostics/x650_l1_calibration.py)参数 | 控制与数据接口 | L1 批测 `solver_interface` |
 | --- | --- | --- |
 | 不指定求解器 | 线性 MPC | `linear` |
 | `--arc-solver "$BUILD"` | Python 传参、准备热启动并调用 acados | `python` |

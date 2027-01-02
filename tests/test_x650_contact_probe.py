@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from scripts import x650_contact_probe as probe
+from scripts.diagnostics import x650_contact_probe as probe
 from ambench_harness.x650 import high_lamp as scene
 
 

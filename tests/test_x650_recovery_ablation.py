@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from scripts import x650_recovery_ablation as study
+from scripts.diagnostics import x650_recovery_ablation as study
 
 
 def packet(offset):

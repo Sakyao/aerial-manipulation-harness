@@ -8,7 +8,7 @@ import pytest
 from ambench_harness.unified.stages import digest
 from ambench_harness.x650 import side_survey as survey, side_trial, rgbd, shelf
 from ambench_harness.x650.model import X650Model
-from scripts import x650_survey
+from scripts.diagnostics import x650_survey
 
 
 def test_static_initial_independent_of_seed_target_and_layout():

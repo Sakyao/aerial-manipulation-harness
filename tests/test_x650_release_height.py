@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650.model import X650Model
 from ambench_harness.x650 import workcell
-from scripts import x650_release_height as x
+from scripts.diagnostics import x650_release_height as x
 
 
 def _ref(carry="standard", view=None):

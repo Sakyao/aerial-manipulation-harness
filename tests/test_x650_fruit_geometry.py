@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from scripts import x650_fruit_geometry as audit
+from scripts.diagnostics import x650_fruit_geometry as audit
 
 
 NAME = "/World/lemon"

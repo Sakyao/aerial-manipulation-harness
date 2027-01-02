@@ -141,8 +141,22 @@ def inspect(root, cell, _track=None):
                 method=agent.PROTOCOL, receipt_sha256=digest(folder/"exit.json"))
 
 
+def check_assignment(plan):
+    """Accept only the requested allocation or one declared pre-launch exchange."""
+    preferred, selected = plan.get("requested_model_gpu"), plan.get("model_gpu")
+    original, actual = plan.get("requested_simulation_gpus"), plan.get("simulation_gpus")
+    _assert(type(original) is list and type(actual) is list and original
+            and all(type(i) is int and i >= 0 for i in [preferred, selected, *original, *actual])
+            and len(set([preferred, *original])) == len(original)+1
+            and type(plan.get("allow_model_swap")) is bool
+            and (preferred == selected or plan["allow_model_swap"] and selected in original)
+            and actual == [preferred if i == selected else i for i in original],
+            "Unregistered GPU assignment")
+
+
 def report(root):
     plan = read(root/"plan.json")
+    check_assignment(plan)
     expected = cells(plan["jobs"], plan["seeds"], plan["grounding"])
     limit = agent.budget(plan["grounding"])
     _assert(plan["protocol"] == agent.PROTOCOL and plan["sources"] == _sources()
@@ -173,12 +187,15 @@ def run(args):
     _assert(not root.exists() and len(set(kits)) == len(kits) and min(args.gpu) >= 0
             and len(args.gpu) == len(set(args.gpu)) and args.model_gpu >= 0
             and args.model_gpu not in args.gpu and args.per_gpu >= 1 and 0 < args.min_disk_gib < math.inf
+            and 0 <= args.resource_wait_s < math.inf
             and all(not (root.is_relative_to(k) or k.is_relative_to(root))
                     for k in [*kits, args.arc_solver.resolve(), args.model.resolve()]),
-            "Use independent storage, dedicated Kit paths, and separate graphics and inference cards")
+            "Use independent storage, dedicated Kit paths, separate GPUs and a finite nonnegative wait")
     plan = dict(protocol=agent.PROTOCOL, jobs=args.jobs, seeds=args.seed, cells=grid,
                 industrial_layout=args.industrial_layout,
                 model=str(args.model.resolve()), model_gpu=args.model_gpu,
+                requested_model_gpu=args.model_gpu, requested_simulation_gpus=list(args.gpu),
+                allow_model_swap=args.allow_model_swap, simulation_gpus=list(args.gpu),
                 model_config_sha256=digest(args.model/"config.json"),
                 grounding=args.grounding, calls_per_cell=agent.budget(args.grounding),
                 model_budget=len(grid)*agent.budget(args.grounding), solver=str(args.arc_solver.resolve()),
@@ -186,19 +203,24 @@ def run(args):
     if args.dry_run:
         print(json.dumps(plan, indent=2))
         return 0
-    ram, _, disk, cards = parallel.resources(root.parent)
-    device, free = cards[args.model_gpu]
-    _assert(args.arc_solver.is_dir() and free >= 19500 and ram >= 30 and disk >= args.min_disk_gib
-            and set(args.gpu) <= set(cards), "Insufficient model, simulator or storage resources")
-    root.mkdir()
-    save(root/"plan.json", plan)
-    for p in [*kits, root/MODE]:
-        p.mkdir(parents=True, exist_ok=True)
-    with process.model_process(args.model, device) as ask, process.broker(
-            root, ask, plan["model_budget"], parent="/dev/shm", handler=Handler):
-        status = parallel.schedule(args, grid, launch_command=lambda a, c, k: _launch("_launch", root, c, k),
-                                   inspect_result=inspect)
-        _assert(not status, "At least one cell lacks valid evidence")
+    _assert(args.arc_solver.is_dir(), "Missing ARC solver directory")
+    with parallel.model_slot(root.parent, args.model_gpu, args.gpu, min_free_mib=19500,
+                             min_ram_gib=30, min_disk_gib=args.min_disk_gib,
+                             allow_swap=args.allow_model_swap, wait_s=args.resource_wait_s) as slot:
+        selected, device, workers = slot
+        plan.update(model_gpu=selected, simulation_gpus=workers)
+        check_assignment(plan)
+        print("Model GPU", selected, "simulation GPUs", workers, flush=True)
+        root.mkdir()
+        save(root/"plan.json", plan)
+        for p in [*kits, root/MODE]:
+            p.mkdir(parents=True, exist_ok=True)
+        with process.model_process(args.model, device) as ask, process.broker(
+                root, ask, plan["model_budget"], parent="/dev/shm", handler=Handler):
+            actual = argparse.Namespace(**dict(vars(args), gpu=workers, model_gpu=selected))
+            status = parallel.schedule(actual, grid, launch_command=lambda a, c, k: _launch("_launch", root, c, k),
+                                       inspect_result=inspect)
+            _assert(not status, "At least one cell lacks valid evidence")
     data = report(root)
     save(root/"summary.json", data)
     print(json.dumps(data["summary"], indent=2))
@@ -229,6 +251,10 @@ def main(argv=None):
     launch.add_argument("--gpu", type=int, nargs="+", required=True)
     launch.add_argument("--kit-roots", type=Path, nargs="+", required=True)
     launch.add_argument("--model-gpu", type=int, required=True)
+    launch.add_argument("--allow-model-swap", action="store_true",
+                        help="Before launch only, swap a busy model GPU with an available card from --gpu")
+    launch.add_argument("--resource-wait-s", type=float, default=0.,
+                        help="Maximum wait for model resources before any run files or flights are created")
     launch.add_argument("--per-gpu", type=int, default=1)
     launch.add_argument("--min-disk-gib", type=float, default=8.)
     launch.add_argument("--video", action="store_true")

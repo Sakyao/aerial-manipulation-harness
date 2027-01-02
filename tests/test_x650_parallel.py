@@ -96,3 +96,73 @@ def test_start_slot_held_until_child_exit(tmp_path):
         proc.communicate(timeout=5)
     with p.admission(directory) as (held, _):
         assert not held
+
+
+def model_args(root):
+    return dict(root=root, preferred=3, simulators=[0, 1, 2], directory=root/"leases",
+                min_free_mib=19500, min_ram_gib=30, min_disk_gib=12)
+
+
+def test_swapping_an_occupied_model_card_preserves_reservations(tmp_path, monkeypatch):
+    cards = p.Cards("0, GPU-A, 24063, 24564\n1, GPU-B, 13830, 24564\n"
+                    "2, GPU-C, 13829, 24564\n3, GPU-D, 18883, 24564")
+    observed = (95, 0, 27, cards)
+    monkeypatch.setattr(p, "resources", lambda _: observed)
+    options = model_args(tmp_path)
+    with pytest.raises(ValueError, match="18883"):
+        with p.model_slot(**options):
+            pytest.fail("A pinned model cannot move to another GPU")
+    with p.model_slot(**options, allow_swap=True) as placement:
+        assert placement == (0, "GPU-A", [3, 1, 2])
+        assert options["simulators"] == [0, 1, 2]
+        # Check a fresh reservation even before the model appears in nvidia-smi.
+        with p.admission(options["directory"]) as (held, _):
+            assert p.reserved_models(held) == {"GPU-A"} and not p.other_workers(cards, held)
+            args0 = SimpleNamespace(per_gpu=3, gpu=[0], min_disk_gib=12)
+            assert p.choose(args0, observed, [], 60, model_devices=p.reserved_models(held)) is None
+        with pytest.raises(ValueError, match="No model slot"):
+            with p.model_slot(**options, allow_swap=True):
+                pytest.fail("Duplicate model load")
+    with p.admission(options["directory"]) as (held, _):
+        assert not held
+
+
+def test_preference_pool_and_active_worker_are_respected(tmp_path, monkeypatch):
+    options = model_args(tmp_path)
+    cards = {0:("zero", 23000), 1:("one", 22000), 2:("two", 24000), 3:("three", 19500)}
+    monkeypatch.setattr(p, "resources", lambda _: (30, 0, 12, cards))
+    options.update(allow_swap=True, simulators=[0, 1])
+    with p.model_slot(**options) as placement:
+        assert placement == (3, "three", [0, 1])
+    cards[3] = ("three", 19499)
+    with p.admission(options["directory"]) as (_, worker):
+        json.dump([-1, "zero", 50], worker)
+        worker.flush()
+        fd = p.os.dup(worker.fileno())
+    try:
+        with p.model_slot(**options) as placement:
+            assert placement == (1, "one", [0, 3])
+    finally:
+        p.os.close(fd)
+    with pytest.raises(ValueError, match="Unknown GPU"):
+        with p.model_slot(**dict(options, preferred=4)):
+            pytest.fail("Never substitute an unregistered GPU")
+
+
+@pytest.mark.parametrize("field,bad", [("ram", 29), ("disk", 11)])
+def test_wait_for_resources_is_bounded_and_does_not_overrule_limits(tmp_path, monkeypatch, field, bad):
+    clock = [0.]
+    calls = []
+    monkeypatch.setattr(p, "time", SimpleNamespace(monotonic=lambda: clock[0],
+                       sleep=lambda seconds: clock.__setitem__(0, clock[0]+seconds)))
+    def current(_):
+        calls.append(clock[0])
+        return stats(**{field:bad})
+    monkeypatch.setattr(p, "resources", current)
+    with pytest.raises(ValueError, match="No model slot"):
+        with p.model_slot(**model_args(tmp_path), wait_s=7., allow_swap=True):
+            pytest.fail("Should time out before starting")
+    assert clock[0] == 7. and calls == [0., 5., 7.]
+    monkeypatch.setattr(p, "resources", lambda _: stats(ram=29 if clock[0] < 10 else 36))
+    with p.model_slot(**model_args(tmp_path), wait_s=6.) as placement:
+        assert clock[0] == 12. and placement[0] == 3

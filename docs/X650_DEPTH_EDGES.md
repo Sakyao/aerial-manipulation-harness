@@ -28,7 +28,7 @@
 先完成[独立观测准备、验收和单次 RGB 指点](X650_GRASP_STAGE.md)。离线比较同时计算图像中心对照，不加载仿真器。物理运行使用新的目录。三个预测方法之间只共用原始图片和回答，飞行过程彼此独立。
 
 ~~~bash
-python -B -m scripts.x650_stage_gate --surface --input "$ENTRIES" \
+python -B -m scripts.diagnostics.x650_stage_gate --surface --input "$ENTRIES" \
   --grounding "$GROUNDING" --output "$NEW_OFFLINE"
 python -B -m scripts.x650_grasp_stage run "${args[@]}" --input "$ENTRIES" \
   --methods surface --pointing "$GROUNDING/responses.json" --output "$NEW_PHYSICS"

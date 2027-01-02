@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from scripts import x650_cross_report as report
+from scripts.diagnostics import x650_cross_report as report
 from test_x650_cross_study import _row
 
 

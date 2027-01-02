@@ -20,10 +20,10 @@
 
 ## 独立抓取与连续执行的交叉表
 
-[按目标配对](../scripts/x650_stage_transfer.py)读取已审计完毕的批次。仅允许相同选择器、观测策略、相同工单和同一组种子。实例掩码几何组与中点组分别运行，不能将模型指点与实例掩码的差异记为阶段间误差。
+[按目标配对](../scripts/diagnostics/x650_stage_transfer.py)读取已审计完毕的批次。仅允许相同选择器、观测策略、相同工单和同一组种子。实例掩码几何组与中点组分别运行，不能将模型指点与实例掩码的差异记为阶段间误差。
 
 ~~~bash
-python -B -m scripts.x650_stage_transfer --prepared "$ENTRY" --stage "$GRIP_ARM" \
+python -B -m scripts.diagnostics.x650_stage_transfer --prepared "$ENTRY" --stage "$GRIP_ARM" \
   --comparison "$PAIRED/comparison.json" --wrists "$ORDERS/results/geometry" --output "$STUDY"
 ~~~
 

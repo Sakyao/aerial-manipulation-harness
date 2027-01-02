@@ -30,12 +30,12 @@
 
 在通用转运裁判里，开度使用两指关节行程之和。夹持时它必须严格处于闭合与完全张开两端各留 2 毫米的区间。X650 总行程为 62 毫米，上界为 60 毫米。真实指面间另有残余间隙，不能把指面间距与关节行程混用。空间相对位移、升起或抽出、连续持有时间、到达、释放、落稳、撤离和超时要求保持独立。工业插接使用单独的插深、方向和持物裁判。
 
-曾有转运的张开判据比抓取提前 3 毫米触发，宽物体在保持同样夹持状态时可能被记作丢失。当前输出包含 `transfer_jaw_margin_m`。跨判据的历史数据分别报告，原始结果原样保留。可用[转运核验](../scripts/x650_transfer_audit.py)对现有侧抓记录做离线对照。`cycle_pending` 只说明还有目标没执行。任何需要新动作的结论都要重新飞行验证。
+曾有转运的张开判据比抓取提前 3 毫米触发，宽物体在保持同样夹持状态时可能被记作丢失。当前输出包含 `transfer_jaw_margin_m`。跨判据的历史数据分别报告，原始结果原样保留。可用[转运核验](../scripts/diagnostics/x650_transfer_audit.py)对现有侧抓记录做离线对照。`cycle_pending` 只说明还有目标没执行。任何需要新动作的结论都要重新飞行验证。
 
 ~~~bash
-python -B -m scripts.x650_transfer_audit --input "$OUT/results/geometry" \
+python -B -m scripts.diagnostics.x650_transfer_audit --input "$OUT/results/geometry" \
   --jobs A2 A3 --seed {1701..1710} --output "$REVIEW/transfer.tsv"
-python -B -m scripts.x650_insert_audit --baseline "$OUT/results" \
+python -B -m scripts.diagnostics.x650_insert_audit --baseline "$OUT/results" \
   --diagnostic "$PROBE/results" --seed {1701..1710} --output "$REVIEW/insert.tsv"
 ~~~
 

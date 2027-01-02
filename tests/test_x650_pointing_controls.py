@@ -5,7 +5,7 @@ from hashlib import sha256
 import numpy as np
 import pytest
 
-from scripts import x650_pointing_controls as controls
+from scripts.diagnostics import x650_pointing_controls as controls
 from test_x650_pointing import matrix
 
 point = controls.point

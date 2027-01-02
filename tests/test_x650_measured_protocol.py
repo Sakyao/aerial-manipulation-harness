@@ -5,7 +5,8 @@ import pytest
 
 from ambench_harness.x650 import benchmark, cloud_execution, cloud_grasp, grasp_safety
 from ambench_harness.x650 import handoff, l1, side_plan, side_policy, side_trial
-from scripts import x650_benchmark as batch, x650_continuity, x650_video_release, x650_report
+from scripts import x650_benchmark as batch, x650_report
+from scripts.diagnostics import x650_continuity, x650_video_release
 
 
 @pytest.mark.parametrize("job", batch.JOBS)

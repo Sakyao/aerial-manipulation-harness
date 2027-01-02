@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from ambench_harness.x650 import high_score
-from scripts import x650_retention_audit as audit
+from scripts.diagnostics import x650_retention_audit as audit
 
 
 def signals(offset=.006):

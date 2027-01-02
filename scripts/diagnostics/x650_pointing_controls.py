@@ -11,10 +11,11 @@ from pathlib import Path
 
 import numpy as np
 
-if __package__:
-    from . import x650_pointing as point
-else:
-    import x650_pointing as point
+if not __package__:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts import x650_pointing as point
 
 benchmark = point.benchmark
 PROTOCOL = "x650-first-rgb-controls-v1"

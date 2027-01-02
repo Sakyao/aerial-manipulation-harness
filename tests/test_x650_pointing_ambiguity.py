@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from scripts import x650_pointing_ambiguity as audit
+from scripts.diagnostics import x650_pointing_ambiguity as audit
 
 
 point = audit.point

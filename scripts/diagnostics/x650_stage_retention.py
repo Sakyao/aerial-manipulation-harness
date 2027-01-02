@@ -16,7 +16,7 @@ from ambench_harness.x650 import (
     grasp_stage_audit as replay, high_lamp, high_score, wrist_geometry,
 )
 from ambench_harness.x650.model import X650Model
-from scripts.x650_retention_audit import trace
+from scripts.diagnostics.x650_retention_audit import trace
 
 METHODS = ("stable", "midpoint", "pointed", "segmented", "surface")
 

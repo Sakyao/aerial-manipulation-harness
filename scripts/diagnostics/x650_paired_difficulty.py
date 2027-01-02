@@ -1,6 +1,6 @@
 """Check an audited comparison and explain difficulty without changing task scores.
 
-python scripts/x650_paired_difficulty.py --input PAIRED --output NEW [--margin-pp PP]
+python scripts/diagnostics/x650_paired_difficulty.py --input PAIRED --output NEW [--margin-pp PP]
 """
 import argparse
 from collections import Counter
@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 if not __package__:
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
 from scripts import x650_report as reports

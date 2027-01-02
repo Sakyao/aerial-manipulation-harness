@@ -109,7 +109,7 @@ def test_both_instructions_required_in_paired_schedule(tmp_path,capsys):
         run.main(args+["--jobs","A1"])
 
 def test_public_reply_can_disambiguate_but_unconditioned_choice_is_fixed():
-    from scripts import x650_tabletop_language as lang
+    from scripts.diagnostics import x650_tabletop_language as lang
     y,x=np.indices((384,384))
     z=np.zeros((384,384))
     for y0 in (150,230):
@@ -133,7 +133,7 @@ def test_public_reply_can_disambiguate_but_unconditioned_choice_is_fixed():
 
 
 def test_frozen_language_pairs_are_bound_to_one_exposure_and_two_prompts(tmp_path):
-    from scripts import x650_tabletop_language as lang
+    from scripts.diagnostics import x650_tabletop_language as lang
     case,scene,_,_,poses=world("K1")
     p=tmp_path/lang.ARM/"K1-2301"
     p.mkdir(parents=True)

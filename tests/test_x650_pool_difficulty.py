@@ -5,7 +5,7 @@ from hashlib import sha256
 
 import pytest
 
-from scripts import x650_pool_difficulty as pool
+from scripts.diagnostics import x650_pool_difficulty as pool
 import test_x650_report as fixture
 from test_x650_report import archive
 

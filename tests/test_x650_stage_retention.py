@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from scripts import x650_stage_retention as diag
+from scripts.diagnostics import x650_stage_retention as diag
 
 
 def fixture():

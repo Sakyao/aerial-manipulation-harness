@@ -1,6 +1,6 @@
 """A3 archive audit. Change only XY containment in a shadow copy of the judge.
 
-python scripts/x650_fruit_geometry.py --geometry GEOMETRY_A3_SHARD \
+python scripts/diagnostics/x650_fruit_geometry.py --geometry GEOMETRY_A3_SHARD \
     [--mask MASK_A3_SHARD] [--asset /local/path/lemon_01.usd] [--first-only] --output NEW
 
 Requires the benchmark replay dependencies and USD Python bindings. Does not run
@@ -19,9 +19,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts import export_x650_benchmark as export, x650_side_diagnostics as diagnostics
+from scripts import export_x650_benchmark as export
+from scripts.diagnostics import x650_side_diagnostics as diagnostics
 from ambench_harness.unified import missions
 from ambench_harness.unified.stages import digest
 from ambench_harness.unified.transfer import PlacementJudge

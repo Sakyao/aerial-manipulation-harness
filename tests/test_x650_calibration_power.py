@@ -7,7 +7,7 @@ from math import comb
 import pytest
 
 from ambench_harness.x650 import calibration
-from scripts import x650_calibration_power as planner
+from scripts.diagnostics import x650_calibration_power as planner
 
 
 def test_matches_frozen_calibrator_at_every_count():

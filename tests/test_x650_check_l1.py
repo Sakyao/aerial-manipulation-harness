@@ -181,7 +181,7 @@ def test_calibration_includes_rejected_grasps_in_denominator(episode):
     import runpy
     from pathlib import Path
     summarize = runpy.run_path(str(Path(__file__).resolve().parents[1] /
-                                   "scripts/x650_l1_calibration.py"))["summarize"]
+                                   "scripts/diagnostics/x650_l1_calibration.py"))["summarize"]
     record(episode.parent / "I1-102", 102, visible=False)
     report = check_l1.check(episode.parent, seeds=[101, 102])
     item = summarize(report)

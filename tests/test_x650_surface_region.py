@@ -6,7 +6,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from ambench_harness.x650 import cloud_execution, grasp_stage, surface_region as surface
-from scripts import x650_stage_gate as gate
+from scripts.diagnostics import x650_stage_gate as gate
 
 
 def camera():

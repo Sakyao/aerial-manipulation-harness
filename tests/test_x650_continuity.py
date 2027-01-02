@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scripts import x650_continuity as tool
+from scripts.diagnostics import x650_continuity as tool
 
 
 def _dump(path, data):

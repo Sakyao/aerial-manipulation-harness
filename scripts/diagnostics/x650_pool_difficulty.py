@@ -1,6 +1,6 @@
 """Pool complete, disjoint X650 comparison.json reports at the seed level.
 
-python scripts/x650_pool_difficulty.py --input PAIR_A PAIR_B --output NEW [--margin-pp 10]
+python scripts/diagnostics/x650_pool_difficulty.py --input PAIR_A PAIR_B --output NEW [--margin-pp 10]
 """
 import argparse
 from collections import Counter, defaultdict
@@ -9,10 +9,10 @@ from pathlib import Path
 import sys
 
 if not __package__:
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(root), str(root/"src"), str(root/"benchmarks/ambench/source/ambench_learn")]
 
-from scripts import x650_paired_difficulty as single
+from scripts.diagnostics import x650_paired_difficulty as single
 
 paired, export = single.paired, single.export
 _require = export._require
