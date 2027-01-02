@@ -53,8 +53,8 @@ def test_launch_identity(job):
     assert original == (batch.PROTOCOL, plan.posture, high.make_case)
 
 
-def synthetic(job):
-    case = high.make_case(job, 1401)
+def synthetic(job, *, layout="fixed"):
+    case = high.make_case(job, 1401, layout=layout)
     pieces, last = [], None
     with high.installed("geometry"):
         model = X650Model("tilt")
@@ -86,8 +86,9 @@ def synthetic(job):
 
 
 @pytest.mark.parametrize("job", high.ORDERS)
-def test_synthetic_sequence(job):
-    args = synthetic(job)
+@pytest.mark.parametrize("layout", ["fixed", "seeded"])
+def test_synthetic_sequence(job, layout):
+    args = synthetic(job, layout=layout)
     result = high_score.evaluate(**args)
     assert result["success"], result
     assert len(result["stages"]) == 4*len(high.ORDERS[job])
@@ -97,6 +98,83 @@ def test_synthetic_sequence(job):
     if job == "I2":
         args["new_lamp"][-120:, 0] -= .006
         assert not high_score.evaluate(**args)["success"]
+
+
+def test_seeded_sites_are_shared_across_orders_and_do_not_move_the_survey_start():
+    from ambench_harness.x650 import high_layout, shelf, side_survey, side_trial
+
+    mounts, trolleys = set(), set()
+    fixed = high.make_case("I3", 1907)
+    assert fixed == high.make_case("I3", 1907, layout="fixed")
+    assert not fixed["randomized"] and "fixture_layout" not in fixed
+    start = side_survey.initial(None, fixed, None)
+    for seed in range(3301, 3311):
+        homes = high_layout.fixtures(seed, "seeded")
+        mounts.add(homes["wall"])
+        trolleys.add(homes["spare"])
+        assert homes["wall"][2] == 3.05 and homes["wall"][0] == high.WALL[0]
+        assert abs(homes["wall"][1]-high.WALL[1]) <= .180001
+        shift = np.subtract(homes["spare"], high.SPARE)
+        assert (np.abs(shift) <= [.060001, .080001, 0.]).all()
+        assert np.allclose(shift, np.subtract(homes["return"], high.RETURN))
+        for job in high.ORDERS:
+            with shelf.work_orders():
+                case = side_trial.make_case(job, seed, industrial_layout="seeded")
+            assert case == high.make_case(job, seed, layout="seeded")
+            assert case["randomized"] and np.array_equal(side_survey.initial(None, case, None), start)
+            assert case["seat"] == list(homes["wall"]) and case["supply"] == list(homes["spare"])
+            assert case["recycle"] == list(homes["return"])
+            assert np.allclose(np.subtract(case["socket"], case["seat"]), [.0322, 0., 0.])
+            for part, center in case["objects"].items():
+                assert center == case["seat" if part == "old_lamp" else "supply"]
+    assert len(mounts) > 1 and len(trolleys) > 1
+    with pytest.raises(ValueError):
+        high.make_case("I1", 3301, layout="unregistered")
+    with pytest.raises(ValueError):
+        side_trial.make_case("K3", 3301, industrial_layout="seeded")
+
+
+def test_seeded_judge_checks_the_registered_site_and_unchanged_clearance():
+    case = high.make_case("I2", 1401, layout="seeded")
+    home = np.array([case["seat"]])
+    orientation = Rotation.from_quat([[0., 0., 0., 1.]])
+    assert high_score.geometry(home, orientation, case["seat"])[4].item()
+    assert not high_score.geometry(home+[0., .010, 0.], orientation, case["seat"])[4].item()
+    assert not high_score.geometry(np.array([high.WALL]), orientation, case["seat"])[4].item()
+    for k in ("seat", "socket", "supply", "recycle"):
+        x, y, z = case[k]
+        with pytest.raises(ValueError):
+            high.validate_case(dict(case, **{k:[x, y+.005, z]}))
+    with pytest.raises(ValueError):
+        high.validate_case(dict(case, seed=1402))
+
+
+def test_seeded_fixture_usd_and_evidence_use_the_same_layout(tmp_path):
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    case = high.make_case("I3", 3301, layout="seeded")
+    path, scene = high.compose(case, tmp_path)
+    stage = Usd.Stage.Open(str(path))
+    def xyz(prim):
+        return np.array(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation())
+    for obj, point in {**case["objects"], "Receptacle":case["seat"]}.items():
+        assert np.allclose(xyz(stage.GetPrimAtPath("/World/"+obj)),point)
+    top = stage.GetPrimAtPath("/World/WorktopContact")
+    assert top.HasAPI(UsdPhysics.CollisionAPI)
+    assert np.allclose(xyz(top), [case["supply"][0]+.084, np.mean([case["supply"][1],case["recycle"][1]]),.879])
+    rails = [xyz(p) for p in stage.Traverse() if p.IsA(UsdGeom.Capsule) and p.HasAPI(UsdPhysics.CollisionAPI)]
+    assert len(rails) == 6
+    for k in ("seat", "supply", "recycle"):
+        offsets = np.subtract(rails, case[k])
+        pair = offsets[np.linalg.norm(offsets, axis=1) < .04]
+        assert len(pair) == 2 and np.allclose(sorted(pair[:,1]), [-.011,.011])
+        assert np.allclose(pair[:,2], -.02135)
+    (tmp_path/"case.json").write_text(json.dumps(case))
+    (tmp_path/"scene.json").write_text(json.dumps(scene))
+    assert high.evidence(tmp_path, "I3", 3301, layout="seeded")["job"] == "I3"
+    with pytest.raises(ValueError):
+        high.evidence(tmp_path, "I3", 3301)
 
 
 def test_grip_is_not_inferred_from_extraction():

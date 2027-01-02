@@ -16,7 +16,7 @@ from scripts import x650_rgb_service as service
 from scripts.x650_rgb_service import Handler, _image, question, model_records, audit_calls
 
 from ambench_harness.x650 import (
-    check_l1, horizontal_trial as front, tabletop_trial as overhead,
+    check_l1, high_layout, horizontal_trial as front, tabletop_trial as overhead,
     tabletop_wire as wire, visual_harness as agent, visual_roles, workcell,
 )
 from ambench_harness.x650.model import X650Model
@@ -84,7 +84,8 @@ def run_flight(folder, job, seed, kit, plan):
                             plan["video"], select_skill=selection(folder, order, True, plan["grounding"]),
                             device=physics_device.planned(plan))
     return front.run(job, seed, folder, MODE, kit, plan["solver"], question, _unused,
-                     plan["video"], shared=True, grounding=plan["grounding"], device=physics_device.planned(plan))
+                     plan["video"], shared=True, grounding=plan["grounding"], device=physics_device.planned(plan),
+                     industrial_layout=plan["industrial_layout"])
 
 
 def _launch(action, root, cell, kit):
@@ -145,6 +146,7 @@ def report(root):
     expected = cells(plan["jobs"], plan["seeds"], plan["grounding"])
     limit = agent.budget(plan["grounding"])
     _assert(plan["protocol"] == agent.PROTOCOL and plan["sources"] == _sources()
+            and plan.get("industrial_layout") in high_layout.PROFILES
             and plan["cells"] == expected and plan["model_budget"] == len(expected)*limit
             and plan["calls_per_cell"] == limit,
             "Unexpected experiment plan or sources")
@@ -159,7 +161,8 @@ def report(root):
             choices=dict(Counter(r["selection"]["skill"] for r in group)),
             failures=dict(Counter(r.get("stop_reason") or r["outcome"] for r in group if not r["success"])))
     _assert(count == totals["all"]["model_calls"], "Missing model receipts")
-    return dict(protocol=agent.PROTOCOL, grounding=plan["grounding"], verified=len(rows), summary=totals, rows=rows,
+    return dict(protocol=agent.PROTOCOL, grounding=plan["grounding"], industrial_layout=plan["industrial_layout"],
+                verified=len(rows), summary=totals, rows=rows,
                 **physics_device.options(physics_device.planned(plan)))
 
 
@@ -174,6 +177,7 @@ def run(args):
                     for k in [*kits, args.arc_solver.resolve(), args.model.resolve()]),
             "Use independent storage, dedicated Kit paths, and separate graphics and inference cards")
     plan = dict(protocol=agent.PROTOCOL, jobs=args.jobs, seeds=args.seed, cells=grid,
+                industrial_layout=args.industrial_layout,
                 model=str(args.model.resolve()), model_gpu=args.model_gpu,
                 model_config_sha256=digest(args.model/"config.json"),
                 grounding=args.grounding, calls_per_cell=agent.budget(args.grounding),
@@ -215,6 +219,8 @@ def main(argv=None):
     launch = sub.add_parser("run")
     launch.add_argument("--seed", type=int, required=True, nargs="+")
     launch.add_argument("--jobs", choices=JOBS, nargs="+", default=list(JOBS))
+    launch.add_argument("--industrial-layout", choices=high_layout.PROFILES, default="fixed",
+                        help="Register fixed fixtures or vary the trolley and mounting site by scene seed")
     launch.add_argument("--grounding", choices=("joint", "roles"), default="joint",
                         help="One joint reply or separate public action and role questions")
     for option in ("arc-solver", "output", "model"):

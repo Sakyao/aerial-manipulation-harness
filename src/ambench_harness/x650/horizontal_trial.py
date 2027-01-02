@@ -229,10 +229,13 @@ def _name(stem,index,agenda,suffix):
     return stem+("_"+str(index+1) if agenda else "")+"."+suffix
 
 
-def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,grounding="joint",device=DEFAULT_PHYSICS_DEVICE):
+def run(job,seed,out,mode,kit,solver,ground,segment,video,*,agenda=False,couplings=False,shared=False,
+        grounding="joint",device=DEFAULT_PHYSICS_DEVICE,industrial_layout="fixed"):
     _assert(job in _roles(agenda,couplings,shared)[0] and mode in skills.MODES,"Unexpected experiment cell")
     args=["--job",job,"--seed",str(seed),"--output",str(out),"--kit-root",str(kit),"--device",device,
           "--arc-solver",str(solver),"--arc-native","--fast-control"]
+    if job in high_lamp.ORDERS:
+        args.extend(["--industrial-layout", industrial_layout])
     if video:
         args.append("--video")
     with shelf.work_orders(), missions.mesh_receiver():
@@ -251,15 +254,16 @@ def verify(folder,mode,job,seed,plan):
     result=_read(folder,"result.json")
     recorded=_read(folder,"case.json")
     scene=_read(folder,"scene.json")
+    layout=plan.get("industrial_layout","fixed") if job in high_lamp.ORDERS else "fixed"
     with shelf.work_orders():
-        case=side_trial.make_case(job,seed)
+        case=side_trial.make_case(job,seed,industrial_layout=layout)
     model=X650Model("tilt")
     start=survey.initial(model,case,None)
     agenda=plan.get("protocol")==mission_policy.PROTOCOL
     couplings=plan.get("protocol")==coupling_policy.PROTOCOL
     shared=plan.get("protocol")==visual_harness.PROTOCOL
     if couplings or (shared and job in coupling_score.JOBS):
-        high_lamp.evidence(folder,job,seed)
+        high_lamp.evidence(folder,job,seed,layout=layout)
     _assert(job in _roles(agenda,couplings,shared)[0] and scene["seed"]==seed and np.array_equal(start,recorded["base_init_m"]),
             "Wrong case or survey reset")
     for key in ("job","seed","target","targets","task","family","instruction","mode","version","layout"):

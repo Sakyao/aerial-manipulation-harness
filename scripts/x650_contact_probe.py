@@ -9,7 +9,7 @@ import time
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ambench_harness.x650 import high_lamp, physics_device
+from ambench_harness.x650 import high_lamp, high_layout, physics_device
 from ambench_harness.x650.kit_runtime import prepare, confirm_reporting_off
 
 
@@ -86,7 +86,7 @@ def run(a):
         sim = sim_utils.SimulationContext(sim_utils.SimulationCfg(
             dt=dt, device=a.device, physics=cfg, gravity=(0., 0., -9.81),
             enable_scene_query_support=True, use_fabric=True))
-        case = high_lamp.make_case("I3", a.seed)
+        case = high_lamp.make_case("I3", a.seed, layout=a.industrial_layout)
         scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=5.)
         report = high_lamp.add_scene(scene_cfg, sim_utils, case, a.output)
         shapes = probe_shapes(sim.stage, a.sides, a.rounded)
@@ -115,6 +115,7 @@ def run(a):
         duration = time.perf_counter()-start
         np.savez_compressed(a.output/"states.npz", **traces)
         result = dict(diagnostic="passive_fixture", device=a.device, physx=physx, hz=a.hz, steps=steps,
+                      seed=a.seed, industrial_layout=a.industrial_layout,
                       sides=a.sides, rounded=a.rounded, changed_shapes=shapes,
                       layer_sha256=report["layer_sha256"], physics=json.loads(a.physics),
                       contact_offset=a.contact_offset, wall_s=duration,
@@ -134,6 +135,7 @@ def main():
     parser.add_argument("--kit-root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--seed", type=int, default=2903)
+    parser.add_argument("--industrial-layout", choices=high_layout.PROFILES, default="fixed")
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--hz", type=int, default=120)
     parser.add_argument("--physics", default="{}", help="JSON overrides for diagnostic PhysxCfg")

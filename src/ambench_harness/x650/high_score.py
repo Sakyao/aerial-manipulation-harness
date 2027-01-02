@@ -42,14 +42,14 @@ def _stable(p, r, placed, start):
 tool_rotation = Rotation.from_euler("y", np.pi/2)
 
 
-def geometry(p, r):
+def geometry(p, r, seat=WALL):
     # Outer envelope of the three pins. The plastic plug stops at x = 32 mm.
     mat = r.as_matrix()
     axis = mat[:, :, 0]
-    center = p-WALL+.0395*axis
+    center = p-seat+.0395*axis
     half = np.abs(mat) @ [.0075, .008, .0025]
     gap = np.min([.014, .0075]-np.abs(center[:, 1:])-half[:, 1:], axis=1)
-    depth = p[:, 0]-WALL[0]+.047*axis[:, 0]-.0322
+    depth = p[:, 0]-seat[0]+.047*axis[:, 0]-.0322
     angle = np.arccos(np.clip(axis[:, 0], -1., 1.))
     channel = ((gap >= -FIT_ALLOWANCE) & (angle <= np.deg2rad(6))
                & (mat[:, 1, 1] >= np.cos(np.deg2rad(8)))
@@ -70,7 +70,7 @@ def in_tray(p, r, target):
 
 
 def evaluate(case, t, tcp, fingers, new_lamp, old_lamp=None):
-    high_lamp._validate(case, high_lamp.make_case(case["job"], case["seed"]))
+    high_lamp.validate_case(case)
     steps = []
     for key, trace, action in (("old", old_lamp, "recycle"), ("new", new_lamp, "insert")):
         if (key+"_lamp" in case["objects"]) != (trace is not None):
@@ -108,7 +108,7 @@ def evaluate(case, t, tcp, fingers, new_lamp, old_lamp=None):
         installing = action == "insert"
         source = case["supply"] if spare else seat
         target = seat if installing else case["recycle"]
-        depth, clearance, angle, channel, inserted, _ = geometry(p, r)
+        depth, clearance, angle, channel, inserted, _ = geometry(p, r, seat)
         dz = p[:, 2] - target[2]
         extraction = p[:, 2]-source[2] if spare else source[0]-p[:, 0]
         info = metrics[name] = dict(extraction_axis="+Z" if spare else "-X",

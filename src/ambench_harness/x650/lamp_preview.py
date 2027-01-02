@@ -123,9 +123,9 @@ def _lamp(kit, name, pos):
         _block(kit, root, f"Pin{j}", (.0395, y, 0.), (.015, .002, .005), "cba463")
 
 
-def _receptacle(kit):
+def _receptacle(kit, wall):
     """Open from above to accommodate the wrist. No twist, retaining ring or cover."""
-    x, y, z = WALL
+    x, y, z = wall
     root = "/World/Receptacle"
     UsdGeom.Xform.Define(kit.stage, root).AddTranslateOp().Set(Gf.Vec3d(x, y, z))
 
@@ -155,10 +155,10 @@ def _receptacle(kit):
         kit.rod((x+.141, y, h), (x+.141, y, h+.018), .016, GRAPHITE)
 
 
-def _cart(kit):
+def _cart(kit, spare, recycle):
     """Off-axis service trolley with separate anti-roll nests."""
     b, rod = kit.box, kit.rod
-    x, y = SPARE[0]+.084, (SPARE[1]+RETURN[1])/2
+    x, y = spare[0]+.084, (spare[1]+recycle[1])/2
     b("Top", (x, y, .879), (.54, .96, .042), "", surface="oak", radius=.008)
     b("TopRim", (x, y, .838), (.53, .947, .041), "325962")
     b("LowerShelf", (x, y, .214), (.506, .916, .033), "385962")
@@ -177,7 +177,7 @@ def _cart(kit):
     for j in (-1, 1):
         rod((x+j*.20, y-.464, .837), (x+j*.20, y-.57, .94), .014, STEEL)
     rod((x-.212, y-.57, .94), (x+.212, y-.57, .94), .017, GRAPHITE)
-    for name, (tx, ty, tz), color in (("Spare", SPARE, "464f56"), ("Return", RETURN, GREEN)):
+    for name, (tx, ty, tz), color in (("Spare", spare, "464f56"), ("Return", recycle, GREEN)):
         b(name+"Tray", (tx-.018, ty, .905), (.224, .184, .01), color)
         for j in (-1, 1):
             b(name+"Rail", (tx-.018, ty+j*.089, .919), (.224, .006, .018), color)
@@ -246,7 +246,7 @@ def _room(kit):
         kit.stage.GetPrimAtPath("/World/"+name).GetAttribute("xformOp:translate").Set(pos)
 
 
-def build(job="R3", moment="start"):
+def build(job="R3", moment="start", *, homes=None):
     """Construct one inspection layout. No action or state transitions are executed."""
     if job not in LAYOUT or moment not in LAYOUT[job]:
         raise ValueError(f"No static view for {job} {moment}")
@@ -260,11 +260,12 @@ def build(job="R3", moment="start"):
     world.SetCustomDataByKey("moment", moment)
     kit = Set(stage, lambda path: str(path.resolve(strict=True)))
     _room(kit)
-    _cart(kit)
-    _receptacle(kit)
+    homes = HOME if homes is None else homes
+    _cart(kit, homes["spare"], homes["return"])
+    _receptacle(kit, homes["wall"])
     for name, where in zip(("old_lamp", "new_lamp"), LAYOUT[job][moment], strict=True):
         if where:
-            _lamp(kit, name, HOME[where])
+            _lamp(kit, name, homes[where])
     for label, eye, look_at, focal in (
         ("Overview", *OVERVIEW, FOCAL_MM),
         ("Fixture", (-.401, .204, 3.162), (-.192, .45, 3.05), 33.),

@@ -56,8 +56,8 @@ def work_orders():
     """Use the benchmark assets and work orders without installing an expert transfer."""
     original_case = side_trial.make_case
 
-    def make_case(job, seed):
-        case = original_case(job, seed)
+    def make_case(job, seed, *, industrial_layout="fixed"):
+        case = original_case(job, seed, industrial_layout=industrial_layout)
         if job in JOBS:
             case["version"] = VERSION
             # Retain K2's seeded 3-D perturbation. See over the lid even at

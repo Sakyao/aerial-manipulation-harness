@@ -7,15 +7,17 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ambench_harness.unified.stages import digest
-from ambench_harness.x650 import side_survey as survey, side_trial, rgbd, shelf, tabletop_policy
+from ambench_harness.x650 import high_lamp, high_layout, side_survey as survey, side_trial, rgbd, shelf, tabletop_policy
 from ambench_harness.x650.grasp_stage_audit import read
 from ambench_harness.x650.model import X650Model
 
 
-def verify(root):
+def verify(root, *, industrial_layout="fixed"):
     result=read(root/"result.json")
     with shelf.work_orders():
-        expected=side_trial.make_case(result["job"],result["seed"])
+        expected=side_trial.make_case(result["job"],result["seed"],industrial_layout=industrial_layout)
+    if result["job"] in high_lamp.ORDERS:
+        high_lamp.evidence(root,result["job"],result["seed"],layout=industrial_layout)
     actual=read(root/"case.json")
     if any(actual.get(k)!=v for k,v in expected.items() if k in ("job","seed","target","task","version","destination","targets")):
         raise ValueError("Different work order or fixture")
@@ -42,7 +44,9 @@ def main(argv=None):
     if args[:1]==["verify"]:
         cli=argparse.ArgumentParser(description=__doc__)
         cli.add_argument("--input",type=Path,required=True)
-        print(verify(cli.parse_args(args[1:]).input))
+        cli.add_argument("--industrial-layout",choices=high_layout.PROFILES,default="fixed")
+        params=cli.parse_args(args[1:])
+        print(verify(params.input,industrial_layout=params.industrial_layout))
         return
     if "--arc-native" not in args or "--fast-control" not in args:
         raise ValueError("Use native ARC")

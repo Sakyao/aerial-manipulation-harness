@@ -167,6 +167,10 @@ def test_agent_dry_run_is_one_registered_grid_without_results(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["cells"] == run.cells(run.JOBS, [2700])
     assert result["model_budget"] == 54
+    assert result["industrial_layout"] == "fixed"
+    assert run.main([*argv, "--industrial-layout", "seeded"]) == 0 and not out.exists()
+    seeded = json.loads(capsys.readouterr().out)
+    assert seeded == dict(result, industrial_layout="seeded")
     assert {"surface_region.py","visual_harness.py","x650_visual_harness.py"} <= result["sources"].keys()
     with pytest.raises(ValueError):
         run.main([*argv, "--model-gpu", "0"])

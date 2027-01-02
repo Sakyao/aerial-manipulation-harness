@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 
 from .physics_device import DEFAULT as DEFAULT_PHYSICS_DEVICE
 from ..unified import missions
-from . import high_lamp, rgbd, side_plan as plan, side_policy, side_score, workcell
+from . import high_lamp, high_layout, rgbd, side_plan as plan, side_policy, side_score, workcell
 from .delivery import FPS, skid_height, tcp_pose
 from .flight import HZ, DT, DEFAULT_FORCE_LIMIT_N, DEFAULT_SLEW_REFERENCE, make_control
 from .l1 import save_json
@@ -21,11 +21,13 @@ from .model import X650Model
 from .mpc import LoadCompensation
 
 
-def make_case(job, seed):
+def make_case(job, seed, *, industrial_layout="fixed"):
     if job not in plan.JOBS or type(seed) is not int or seed < 0:
         raise ValueError("Invalid side-entry job or seed")
     if job.startswith("I"):
-        return high_lamp.make_case(job=job, seed=seed)
+        return high_lamp.make_case(job=job, seed=seed, layout=industrial_layout)
+    if industrial_layout != "fixed":
+        raise ValueError("Industrial layout requested outside its environment")
     case, = missions.suite(dict(mission="work_order", jobs=[job], seeds=[seed]))
     return case
 
@@ -208,6 +210,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", choices=plan.JOBS, required=True)
     parser.add_argument("--seed", type=int, default=101)
+    parser.add_argument("--industrial-layout", choices=high_layout.PROFILES, default="fixed")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--video", action="store_true")
     parser.add_argument("--selector", choices=side_policy.SELECTORS, default="stable")
@@ -223,7 +226,7 @@ def main(argv=None, *, trial=None, station=None, sensor_setup=None):
         parser.error("--fast-control requires --arc-native")
     if args.station_jitter and not args.job.startswith("I"):
         parser.error("--station-jitter is for lamp trials")
-    case = make_case(args.job, args.seed)
+    case = make_case(args.job, args.seed, industrial_layout=args.industrial_layout)
     if args.station_jitter:
         case["station_jitter"] = True
     out = args.output.resolve()

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 from . import delivery, side_plan as plan
-from .high_layout import WALL, SPARE, RETURN, OVERVIEW, FOCAL_MM
+from .high_layout import WALL, SPARE, RETURN, OVERVIEW, FOCAL_MM, fixtures
 
 VERSION = "high-lamp"
 MASS = .085
@@ -33,23 +33,37 @@ def _textures():
 
 
 def _validate(case, expected):
-    if any(case.get(k) != v for k, v in expected.items()) or type(case.get("seed")) is not int:
+    if (any(case.get(k) != v for k, v in expected.items()) or type(case.get("seed")) is not int
+            or case.get("fixture_layout") != expected.get("fixture_layout")
+            or type(case.get("randomized")) is not bool):
         raise ValueError("Wrong lamp workbench or trial identity")
     if type(case.get("station_jitter", False)) is not bool:
         raise ValueError("Invalid lamp camera perturbation")
 
 
-def make_case(job, seed):
+def make_case(job, seed, *, layout="fixed"):
     if job not in ORDERS or type(seed) is not int or seed < 0:
         raise ValueError("Expected high service order and nonnegative seed")
-    objects = {k: list(WALL if k == "old_lamp" else SPARE) for k in ORDERS[job]}
-    return dict(version=VERSION, job=job, seed=seed, scene=f"{VERSION}-{job}-{seed}",
-                preview_order="R"+job[1], objects=objects, randomized=False,
-                seat=list(WALL), supply=list(SPARE), recycle=list(RETURN),
-                socket=[WALL[0]+.0322, *WALL[1:]], axis=[1., 0., 0.],
+    homes = fixtures(seed, layout)
+    seat, supply, recycle = homes["wall"], homes["spare"], homes["return"]
+    objects = {k: list(seat if k == "old_lamp" else supply) for k in ORDERS[job]}
+    # Preserve the original fixed case file and scene name byte for byte.
+    extra = {} if layout == "fixed" else {"fixture_layout": layout}
+    scene = f"{VERSION}-{job}-{seed}" + ("" if layout == "fixed" else "-"+layout)
+    return dict(version=VERSION, job=job, seed=seed, scene=scene,
+                preview_order="R"+job[1], objects=objects, randomized=layout != "fixed",
+                seat=list(seat), supply=list(supply), recycle=list(recycle),
+                socket=[seat[0]+.0322, *seat[1:]], axis=[1., 0., 0.],
                 width_m=WIDTH, tip_offset_m=.047, opening_m=[.028, .015],
                 socket_depth_m=.0158, mass_kg=MASS, support_profile="round_ended_rails",
-                overview=dict(eye=list(OVERVIEW[0]), focus=list(OVERVIEW[1]), focal_mm=FOCAL_MM))
+                overview=dict(eye=list(OVERVIEW[0]), focus=list(OVERVIEW[1]), focal_mm=FOCAL_MM), **extra)
+
+
+def validate_case(case):
+    """Rebuild the registered fixture independently of any recorded coordinates."""
+    expected = make_case(case["job"], case["seed"], layout=case.get("fixture_layout", "fixed"))
+    _validate(case, expected)
+    return expected
 
 
 def build(case):
@@ -58,8 +72,9 @@ def build(case):
     from . import lamp_preview
     from ..unified.interiors import Set, STEEL
 
-    _validate(case, make_case(case["job"], case["seed"]))
-    stage = lamp_preview.build(case["preview_order"], "start")
+    validate_case(case)
+    homes = {"wall": case["seat"], "spare": case["supply"], "return": case["recycle"]}
+    stage = lamp_preview.build(case["preview_order"], "start", homes=homes)
     stage.RemovePrim("/World/Cameras")
     world = stage.GetDefaultPrim()
     world.ClearCustomDataByKey("previewOnly")
@@ -114,7 +129,8 @@ def build(case):
         if prim.IsA(UsdGeom.Cube) or prim.IsA(UsdGeom.Cylinder) or prim.IsA(UsdGeom.Capsule):
             solid(prim)
     for name, xyz, size in [
-        ("Worktop", (-1.121, -1.21, .879), (.54, .96, .042)),
+        ("Worktop", (case["supply"][0]+.084, (case["supply"][1]+case["recycle"][1])/2, .879),
+         (.54, .96, .042)),
         ("Floor", (-2.72, 0., -.05), (6., 7.2, .10)),
         ("Wall", (.19, 0., 2.95), (.12, 7.2, 5.9)),
         ("Door", (.07, .45, 1.306), (.058, 1.96, 2.61)),
@@ -123,7 +139,7 @@ def build(case):
         proxy("/World/"+name+"Contact", xyz, size=size)
     # The three pins alone cannot support a cantilever. Two visible rails form
     # the same passive cradle as on the cart, open to the top and to withdrawal.
-    x, y, z = WALL
+    x, y, z = case["seat"]
     for sign in (-1, 1):
         at = (y+sign*.011, z-.02135)
         kit.rod((x-.018, *at), (x+.035, *at), .004, STEEL, True, rounded=True)
@@ -131,7 +147,7 @@ def build(case):
 
 
 def compose(case, output_dir):
-    _validate(case, make_case(case["job"], case["seed"]))
+    validate_case(case)
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     path = root / (case["scene"] + ".usda")
@@ -147,8 +163,7 @@ def compose(case, output_dir):
 
 
 def check_report(case, report):
-    expected = make_case(case["job"], case["seed"])
-    _validate(case, expected)
+    expected = validate_case(case)
     if "station_jitter" in case:
         expected["station_jitter"] = case["station_jitter"]
     if report != dict(expected, layer_sha256=report["layer_sha256"], textures_sha256=_textures()):
@@ -160,7 +175,7 @@ def add_scene(cfg, sim_utils, case, output_dir, *, prepared=None):
     from isaaclab.assets import RigidObjectCfg
     from pxr import UsdGeom
 
-    _validate(case, make_case(case["job"], case["seed"]))
+    validate_case(case)
     path, report = prepared if prepared is not None else compose(case, output_dir)
     check_report(case, report)
     world = UsdGeom.Xform.Define(sim_utils.get_current_stage(), "/World").GetPrim()
@@ -174,9 +189,9 @@ def add_scene(cfg, sim_utils, case, output_dir, *, prepared=None):
     return report
 
 
-def evidence(folder, job, seed):
+def evidence(folder, job, seed, *, layout="fixed"):
     folder = Path(folder)
-    expected = make_case(job, seed)
+    expected = make_case(job, seed, layout=layout)
     name = expected["scene"]
 
     def read(key):
@@ -187,6 +202,7 @@ def evidence(folder, job, seed):
 
     raw, meta, layer = read("case.json"), read(name+".json"), read(name+".usda")
     case, scene = json.loads(raw), json.loads(meta)
+    _validate(case, expected)
     check_report(case, scene)
     digest = sha256(layer).hexdigest()
     if (scene != json.loads(read("scene.json")) or digest != scene["layer_sha256"]
